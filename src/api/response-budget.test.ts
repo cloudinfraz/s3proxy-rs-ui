@@ -160,3 +160,40 @@ describe('operation-selected response budgets', () => {
     await expect(invokeOperation('controlOpenApi', {})).resolves.toMatchObject({ openapi: '3.1.0' })
   })
 })
+
+describe('reader cleanup and budget invariance', () => {
+  it('surfaces a budget rejection even when canceling the source never settles', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(encoder.encode('"' + 'a'.repeat(responseBudgetBytes.object))) },
+      cancel: () => new Promise<void>(() => {}),
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 200, headers: json })))
+    await expect(requestTransport('/admin/health')).rejects.toMatchObject(invalid)
+  })
+
+  it('surfaces caller cancellation even when canceling the source never settles', async () => {
+    const body = new ReadableStream<Uint8Array>({ cancel: () => new Promise<void>(() => {}) })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 200, headers: json })))
+    const controller = new AbortController()
+    const pending = requestTransport('/admin/health', { signal: controller.signal })
+    await Promise.resolve()
+    controller.abort(new DOMException('query cancelled', 'AbortError'))
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('does not let a declared-oversize rejection wait on canceling the body', async () => {
+    const body = new ReadableStream<Uint8Array>({ cancel: () => new Promise<void>(() => {}) })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, {
+      status: 200,
+      headers: { ...json, 'content-length': String(responseBudgetBytes.object + 1) },
+    })))
+    await expect(requestTransport('/admin/health')).rejects.toMatchObject(invalid)
+  })
+
+  it('keeps the budgets immutable and fails closed to the ordinary budget for an unknown class', async () => {
+    expect(Object.isFrozen(responseBudgetBytes)).toBe(true)
+    expect(() => { (responseBudgetBytes as { object: number }).object = Number.MAX_SAFE_INTEGER }).toThrow()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(payload(responseBudgetBytes.object + 1), { status: 200, headers: json })))
+    await expect(requestTransport('/admin/health', {}, 'unbounded' as never)).rejects.toMatchObject(invalid)
+  })
+})

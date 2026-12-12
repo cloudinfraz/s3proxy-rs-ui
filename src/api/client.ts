@@ -119,15 +119,21 @@ async function toApiError(response: Response) {
  * carry policy/trust documents or the OpenAPI document. Callers select a class, never a byte count.
  * See docs/api-response-budgets.md.
  */
-export const responseBudgetBytes = { object: 2 * 1024 * 1024, document: 8 * 1024 * 1024 } as const
+export const responseBudgetBytes = Object.freeze({ object: 2 * 1024 * 1024, document: 8 * 1024 * 1024 } as const)
 export type ResponseBudget = keyof typeof responseBudgetBytes
 
 class ResponseTooLargeError extends Error {}
 
+// Cancel a body or reader without waiting: a source whose cancel() never settles must not delay the
+// rejection (or the abort/timeout error) the caller is waiting for.
+function release(source: { cancel: () => Promise<void> } | null | undefined) {
+  source?.cancel().catch(() => undefined)
+}
+
 async function readBoundedJson(response: Response, maximumBytes: number, signal: AbortSignal): Promise<unknown> {
   const declared = response.headers.get('content-length')
   if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > maximumBytes) {
-    await response.body?.cancel().catch(() => undefined)
+    release(response.body)
     throw new ResponseTooLargeError()
   }
   const reader = response.body?.getReader()
@@ -150,7 +156,7 @@ async function readBoundedJson(response: Response, maximumBytes: number, signal:
       chunks.push(value)
     }
   } catch (cause) {
-    await reader?.cancel().catch(() => undefined)
+    release(reader)
     throw cause
   } finally {
     signal.removeEventListener('abort', onAbort)
@@ -220,7 +226,7 @@ export async function requestTransport(path: string, init: RequestInit = {}, bud
       throw interceptApiError(new ApiError(502, 'The control service returned an invalid response.', null, 'invalid-response'), context)
     }
     try {
-      return { status: response.status, value: await readBoundedJson(response, responseBudgetBytes[budget], controller.signal) }
+      return { status: response.status, value: await readBoundedJson(response, responseBudgetBytes[budget] ?? responseBudgetBytes.object, controller.signal) }
     } catch {
       if (callerSignal?.aborted) throw abortReason(callerSignal)
       if (timedOut) throw interceptApiError(new ApiError(408, 'The control service request timed out. Retry the request.', null, 'timeout'), context)
