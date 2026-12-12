@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { virtualBucketAliasError } from './validation'
+import { virtualBucketAliasError } from './alias-validation'
 
 describe('virtual bucket alias validation', () => {
   it.each(['abc', 'a-1', 'reports-new', 'a'.repeat(63)])('accepts an existing-schema alias: %s', alias => {
