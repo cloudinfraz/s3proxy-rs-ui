@@ -398,3 +398,66 @@ test('UI072-03 cancelled and failed removal preserve the mapping and other owner
   expect(fixture.requests[1]).toEqual(fixture.requests[0])
   fixture.verify()
 })
+test('UI018-01 paging the identity selector keeps the selected identity on the bucket routing form', async ({ page }) => {
+  const fixture = await mappingFixture(page)
+  const base = collections['/admin/ui/identities'].items[0]
+  const pageOne = { ...base, access_mode: 'virtual' as const, default_backend_id: ownerId }
+  const pageTwo = { ...pageOne, credential_id: secondOwnerId, s3_access_key: 'second-owner' }
+  const afterIds: Array<string | null> = []
+  await page.route('**/admin/ui/identity-pages*', route => {
+    const afterId = new URL(route.request().url()).searchParams.get('after_id')
+    afterIds.push(afterId)
+    return route.fulfill({ json: afterId ? { items: [pageTwo], next_after_id: null, default_page_size: 100, max_page_size: 200 } : { items: [pageOne], next_after_id: ownerId, default_page_size: 100, max_page_size: 200 } })
+  })
+  await page.goto('/admin/ui/buckets')
+  await page.getByRole('button', { name: 'Add bucket routing', exact: true }).click()
+  const identity = page.getByRole('combobox', { name: 'Identity', exact: true })
+  await identity.selectOption(ownerId)
+  await page.getByRole('button', { name: 'Next identity page', exact: true }).click()
+  await expect(page.getByText('Identity page 2', { exact: true })).toBeVisible()
+  await expect(identity).toHaveValue(ownerId)
+  await expect(identity.locator('option:checked')).toHaveText('fixture-access')
+  await page.getByRole('button', { name: 'Previous identity page', exact: true }).click()
+  await expect(page.getByText('Identity page 1', { exact: true })).toBeVisible()
+  await expect(identity).toHaveValue(ownerId)
+  expect(afterIds).toContain(ownerId)
+  fixture.verify()
+})
+
+test('UI018-02 the selected identity stays visible while the cross-page detail is delayed or superseded', async ({ page }) => {
+  const fixture = await mappingFixture(page)
+  const base = collections['/admin/ui/identities'].items[0]
+  const pageOne = { ...base, access_mode: 'virtual' as const, default_backend_id: ownerId }
+  const pageTwo = { ...pageOne, credential_id: secondOwnerId, s3_access_key: 'second-owner' }
+  let release: () => void = () => {}
+  let gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/admin/ui/identity-pages*', route => {
+    const afterId = new URL(route.request().url()).searchParams.get('after_id')
+    return route.fulfill({ json: afterId ? { items: [pageTwo], next_after_id: null, default_page_size: 100, max_page_size: 200 } : { items: [pageOne], next_after_id: ownerId, default_page_size: 100, max_page_size: 200 } })
+  })
+  await page.route(`**/admin/ui/identities/${ownerId}`, async route => { await gate; return route.fulfill({ json: pageOne }) })
+  await page.goto('/admin/ui/buckets')
+  await page.getByRole('button', { name: 'Add bucket routing', exact: true }).click()
+  const identity = page.getByRole('combobox', { name: 'Identity', exact: true })
+  await identity.selectOption(ownerId)
+  await page.getByRole('button', { name: 'Next identity page', exact: true }).click()
+  await expect(page.getByText('Identity page 2', { exact: true })).toBeVisible()
+  // Detail response is still held: the selection must already be explicit.
+  await expect(identity).toHaveValue(ownerId)
+  await expect(identity.locator('option:checked')).toHaveText('fixture-access')
+  // Supersede the pending detail with a newer selection, then release the stale response.
+  await identity.selectOption(secondOwnerId)
+  release()
+  await expect(identity).toHaveValue(secondOwnerId)
+  await expect(identity.locator('option:checked')).toHaveText('second-owner')
+  // Page back with the second owner's detail delayed.
+  gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(`**/admin/ui/identities/${secondOwnerId}`, async route => { await gate; return route.fulfill({ json: pageTwo }) })
+  await page.getByRole('button', { name: 'Previous identity page', exact: true }).click()
+  await expect(page.getByText('Identity page 1', { exact: true })).toBeVisible()
+  await expect(identity).toHaveValue(secondOwnerId)
+  await expect(identity.locator('option:checked')).toHaveText('second-owner')
+  release()
+  await expect(identity).toHaveValue(secondOwnerId)
+  fixture.verify()
+})
