@@ -16,17 +16,28 @@ const network = `ui-probe-net-${suffix}`
 const backend = `ui-probe-backend-${suffix}`
 const ui = `ui-probe-ui-${suffix}`
 let dir
+const healthy = `default_type application/json; return 200 '{"status":"healthy","version":"backend-version-marker"}';`
 let uiIp
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+const backendConfig = (location) => `server {
+  listen 8081;
+  location = /health { ${location} }
+}
+`
+let backendConfPath
+function setBackend(location) {
+  writeFileSync(backendConfPath, backendConfig(location)) // in place: keeps the bind-mounted inode
+  docker('exec', backend, 'nginx', '-s', 'reload')
+}
 const quiet = (...args) => { try { docker(...args) } catch { /* best-effort cleanup */ } }
 
 // Returns the HTTP status and body from inside the network, so no host ports are involved.
-function get(path) {
-  const out = docker('run', '--rm', '--network', network, 'alpine:latest', 'sh', '-c',
-    `wget -q -T 6 -S -O - http://${uiIp}:8080${path} 2>&1 || true`)
-  const status = /HTTP\/1\.\d (\d{3})/.exec(out)?.[1]
-  return { status: Number(status), body: out }
+function get(path, deadline = 8) {
+  const out = docker('run', '--rm', '--network', network, '--entrypoint', 'sh', image, '-c',
+    `curl -s -i --max-time ${deadline} http://${uiIp}:8080${path} || true`)
+  const status = /^HTTP\/1\.\d (\d{3})/.exec(out)?.[1]
+  return { status: Number(status), body: out, headers: out.toLowerCase() }
 }
 
 before(() => {
@@ -34,11 +45,8 @@ before(() => {
   mkdirSync(join(dir, 'html'))
   writeFileSync(join(dir, 'html', 'index.html'), '<!doctype html>')
   chmodSync(dir, 0o755)
-  writeFileSync(join(dir, 'backend.conf'), `server {
-  listen 8081;
-  location = /health { default_type application/json; return 200 '{"status":"healthy","version":"backend-version-marker"}'; }
-}
-`)
+  backendConfPath = join(dir, 'backend.conf')
+  writeFileSync(backendConfPath, backendConfig(healthy))
   docker('network', 'create', network)
   docker('run', '-d', '--name', backend, '--network', network, '--network-alias', 's3proxy-control',
     '-v', `${join(dir, 'backend.conf')}:/etc/nginx/conf.d/default.conf:ro`, image)
@@ -82,12 +90,51 @@ test('readiness recovers once the backend returns', () => {
   assert.equal(status, 200)
 })
 
+const upstreamCases = [
+  ['201', "return 201 'backend-body-marker';"],
+  ['204', 'return 204;'],
+  ['301', "return 301 /elsewhere;"],
+  ['401', `add_header WWW-Authenticate 'Basic realm="backend-realm"' always; add_header Set-Cookie 'backend=cookie' always; return 401 'backend-body-marker';`],
+  ['403', "return 403 'backend-body-marker';"],
+  ['404', "return 404 'backend-body-marker';"],
+  ['500', "return 500 'backend-body-marker';"],
+  ['503', "return 503 'backend-body-marker';"],
+]
+for (const [code, location] of upstreamCases) {
+  test(`readiness fails (503) when the backend answers ${code}; liveness is unaffected`, () => {
+    setBackend(location)
+    const ready = get('/health')
+    assert.equal(ready.status, 503)
+    assert.match(ready.body, /"status":"unavailable"/)
+    assert.doesNotMatch(ready.body, /backend-body-marker|backend-realm|www-authenticate|backend=cookie|set-cookie/i,
+      'no upstream body, auth challenge or cookie may reach the client')
+    assert.equal(get('/healthz').status, 200)
+  })
+}
+
+test('a slow backend is bounded by the probe deadline, not by Nginx idle timeouts', () => {
+  // Nginx connect/read timeouts are per-read idle limits, not a total deadline. A drip-fed
+  // response is therefore cut off by the kubelet probe timeoutSeconds, simulated by `timeout`.
+  setBackend(`limit_rate 1; limit_rate_after 0; default_type text/plain; return 200 '${'x'.repeat(200)}';`)
+  const ready = get('/health', 4)
+  assert.notEqual(ready.status, 200)
+  assert.equal(get('/healthz').status, 200)
+  setBackend(healthy)
+  assert.equal(get('/health').status, 200)
+})
+
 test('Kubernetes probes avoid restart loops during backend-only outages', () => {
   const manifest = readFileSync(join(root, 'deploy/k8s/ui/deployment.yaml'), 'utf8')
   const probe = (name) => new RegExp(`${name}:\\n\\s+httpGet: \\{path: (\\S+), port: http\\}`).exec(manifest)?.[1]
   assert.equal(probe('startupProbe'), '/healthz')
   assert.equal(probe('readinessProbe'), '/health')
   assert.equal(probe('livenessProbe'), '/healthz')
+  const timeout = (name) => Number(new RegExp(`${name}:[\\s\\S]*?timeoutSeconds: (\\d+)`).exec(manifest)?.[1])
+  const nginx = readFileSync(join(root, 'nginx.conf'), 'utf8')
+  const idle = Math.max(...[...nginx.matchAll(/proxy_(?:connect|read)_timeout (\d+)s/g)].map((m) => Number(m[1])))
+  // Nginx timeouts are per-operation, so the kubelet timeout is the only total deadline.
+  assert.ok(timeout('readinessProbe') >= idle, 'probe timeoutSeconds must cover one Nginx idle timeout')
+  assert.ok(timeout('readinessProbe') <= 3, 'readiness total deadline stays short')
 })
 
 test('nginx readiness subrequest forwards no client credentials or body', () => {

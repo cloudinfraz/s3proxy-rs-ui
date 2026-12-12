@@ -110,7 +110,9 @@ Nginx proxies admin API requests to `http://s3proxy-control:8081`, keeping brows
 requests same-origin for session cookies and CSRF protection. That backend name
 must resolve from the container. `/healthz` is a local Nginx liveness check.
 `/health` is the readiness check and returns `503` unless the control service's public
-`GET /health` answers `200`; the backend response is not exposed to clients.
+`GET /health` answers exactly `200`; the backend response body and headers are not exposed
+to clients. Nginx timeouts are idle limits, not a total deadline; the Kubernetes probe
+`timeoutSeconds` bounds the check (see docs/deployment.md).
 
 ## Control API boundary
 
