@@ -178,6 +178,20 @@ describe('VirtualMappingsPage', () => {
     expect(invalidateControl).toHaveBeenCalledOnce()
   })
 
+  it('keeps the selected identity while paging the identity selector', async () => {
+    identityOptionsQuery = state({ items: [identity], next_after_id: 'identity-id', default_page_size: 100, max_page_size: 200 })
+    renderPage()
+
+    fireEvent.click(screen.getByRole('button', { name: /add bucket routing/i }))
+    const select = screen.getByLabelText('Identity') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: 'identity-id' } })
+    expect(select.value).toBe('identity-id')
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    expect(select.value).toBe('identity-id')
+    fireEvent.click(screen.getByRole('button', { name: 'Previous identity page' }))
+    expect(select.value).toBe('identity-id')
+  })
+
   it('keeps the form open when backend review fails', async () => {
     vi.mocked(api).mockRejectedValue(new Error('backend review unavailable'))
     renderPage()
