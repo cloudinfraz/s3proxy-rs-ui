@@ -192,6 +192,67 @@ describe('VirtualMappingsPage', () => {
     expect(select.value).toBe('identity-id')
   })
 
+  describe('identity paging while the cross-page owner detail is loading', () => {
+    const other: Schema['IdentityProjection'] = { ...identity, credential_id: 'other-id', s3_access_key: 'other-owner' }
+    let details: Record<string, QueryState<Schema['IdentityProjection']>>
+    beforeEach(() => {
+      details = { 'identity-id': state<Schema['IdentityProjection']>(undefined, { isPending: true, isFetching: true }) }
+      const base = vi.mocked(useQuery).getMockImplementation()!
+      vi.mocked(useQuery).mockImplementation(options => {
+        const key = (options as { queryKey: readonly unknown[] }).queryKey
+        if ((options as { enabled?: boolean }).enabled === false) return state() as never
+        if (key[1] === 'identities' && key[2] === 'page') {
+          const afterId = (key[3] as { afterId: string | null }).afterId
+          return state(afterId ? { items: [other], next_after_id: null, default_page_size: 100, max_page_size: 200 } : { items: [identity], next_after_id: 'identity-id', default_page_size: 100, max_page_size: 200 }) as never
+        }
+        if (key[1] === 'identities' && key[2] === 'detail') return (details[key[3] as string] ?? state()) as never
+        return base(options as never) as never
+      })
+    })
+    const selectedOption = (select: HTMLSelectElement) => select.selectedOptions[0]?.textContent
+    function openAndPage(direction: 'Next' | 'Previous' = 'Next') {
+      const view = renderPage()
+      fireEvent.click(screen.getByRole('button', { name: /add bucket routing/i }))
+      const select = screen.getByLabelText('Identity') as HTMLSelectElement
+      fireEvent.change(select, { target: { value: 'identity-id' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+      if (direction === 'Previous') {
+        details['other-id'] = state<Schema['IdentityProjection']>(undefined, { isPending: true, isFetching: true })
+        fireEvent.change(select, { target: { value: 'other-id' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Previous identity page' }))
+      }
+      return { view, select }
+    }
+
+    it('keeps the selected option visible before the detail response arrives', () => {
+      const { view, select } = openAndPage()
+      expect(screen.getByText('Identity page 2')).toBeTruthy()
+      expect(select.value).toBe('identity-id')
+      expect(selectedOption(select)).toBe('virtual-owner')
+      details['identity-id'] = state(identity)
+      view.rerender(<VirtualMappingsPage />)
+      expect(select.value).toBe('identity-id')
+      expect(selectedOption(select)).toBe('virtual-owner')
+      expect(within(select).getAllByRole('option', { name: 'virtual-owner' })).toHaveLength(1)
+    })
+
+    it('does not let a superseded detail response replace a newer selection', () => {
+      const { view, select } = openAndPage()
+      fireEvent.change(select, { target: { value: 'other-id' } })
+      details['identity-id'] = state(identity)
+      view.rerender(<VirtualMappingsPage />)
+      expect(select.value).toBe('other-id')
+      expect(selectedOption(select)).toBe('other-owner')
+    })
+
+    it('keeps the selected option visible when paging back while detail loads', () => {
+      const { select } = openAndPage('Previous')
+      expect(screen.getByText('Identity page 1')).toBeTruthy()
+      expect(select.value).toBe('other-id')
+      expect(selectedOption(select)).toBe('other-owner')
+    })
+  })
+
   it('keeps the form open when backend review fails', async () => {
     vi.mocked(api).mockRejectedValue(new Error('backend review unavailable'))
     renderPage()

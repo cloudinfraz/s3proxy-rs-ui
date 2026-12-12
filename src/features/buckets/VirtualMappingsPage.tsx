@@ -36,6 +36,7 @@ export default function VirtualMappingsPage() {
   const [operation, setOperation] = useState<Operation | null>(null)
   const [selected, setSelected] = useState<Mapping | null>(null)
   const [draft, setDraft] = useState<MappingDraft>(mappingDraft())
+  const [knownOwner, setKnownOwner] = useState<Schema['IdentityProjection'] | null>(null)
   const [review, setReview] = useState<Review | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<Error | null>(null)
@@ -47,6 +48,7 @@ export default function VirtualMappingsPage() {
   const ownerQuery = useQuery({ ...controlQueries.identity(draft.owner), enabled: Boolean(draft.owner && !ownerFromPage) })
   const requestedIdentityQuery = useQuery({ ...controlQueries.identity(requestedIdentityId ?? ''), enabled: Boolean(mappingIntent && requestedIdentityId) })
   const owner = ownerFromPage ?? ownerQuery.data ?? requestedIdentityQuery.data
+  const ownerOption = owner ?? (knownOwner?.credential_id === draft.owner ? knownOwner : undefined)
   const backendFromPage = backendSelector.query.data?.items.find(item => item.id === draft.backend)
   const backendQuery = useQuery({ ...controlQueries.backendOption(draft.backend), enabled: Boolean(draft.backend && !backendFromPage) })
   const defaultBackendId = owner?.default_backend_id ?? selected?.credential_default_backend_id ?? ''
@@ -162,7 +164,7 @@ export default function VirtualMappingsPage() {
         : (operation === 'create' || (operation === 'edit' && selected)) && !review ? <form className="operation-form" onSubmit={event => { void prepare(event) }}>
           <label>S3 bucket<input required value={draft.alias} readOnly={Boolean(selected)} onChange={event => update('alias', event.target.value)} /></label>
           <label>Azure container<input required value={draft.container} onChange={event => update('container', event.target.value)} /></label>
-          <label>Identity<select required disabled={Boolean(selected)} value={draft.owner} onChange={event => update('owner', event.target.value)}><option value="">Select virtual identity</option>{owner && !ownerOptions.some(item => item.credential_id === owner.credential_id) && <option value={owner.credential_id} disabled={!owner.enabled}>{owner.s3_access_key}{!owner.enabled ? ' (disabled)' : ''}</option>}{ownerOptions.map(item => <option key={item.credential_id} value={item.credential_id} disabled={!item.enabled}>{item.s3_access_key}{!item.enabled ? ' (disabled)' : ''}</option>)}</select></label>
+          <label>Identity<select required disabled={Boolean(selected)} value={draft.owner} onChange={event => { update('owner', event.target.value); setKnownOwner(ownerOptions.find(item => item.credential_id === event.target.value) ?? null) }}><option value="">Select virtual identity</option>{ownerOption && !ownerOptions.some(item => item.credential_id === ownerOption.credential_id) && <option value={ownerOption.credential_id} disabled={!ownerOption.enabled}>{ownerOption.s3_access_key}{!ownerOption.enabled ? ' (disabled)' : ''}</option>}{ownerOptions.map(item => <option key={item.credential_id} value={item.credential_id} disabled={!item.enabled}>{item.s3_access_key}{!item.enabled ? ' (disabled)' : ''}</option>)}</select></label>
           {!selected && <IdentitySelectorPagination page={identitySelector.page} pending={identitySelector.query.isFetching} canPrevious={identitySelector.canPrevious} canNext={identitySelector.canNext} previous={identitySelector.previous} next={identitySelector.next} />}
           <label>Backend override<select value={draft.backend} disabled={!capabilities.data?.backend_routing_enabled} onChange={event => update('backend', event.target.value)}><option value="">Inherit identity default</option>{backendQuery.data && !backendOptions.some(item => item.id === backendQuery.data?.id) && <option value={backendQuery.data.id} disabled={!backendQuery.data.enabled}>{backendQuery.data.name} / {backendQuery.data.azure_account}{!backendQuery.data.enabled ? ' (disabled)' : ''}</option>}{backendOptions.map(item => <option key={item.id} value={item.id} disabled={!item.enabled || !capabilities.data?.usable_registry_auth_modes.includes(item.auth_mode)}>{item.name} / {item.azure_account}{!item.enabled ? ' (disabled)' : ''}</option>)}</select></label>
           <BackendSelectorPagination page={backendSelector.page} pending={backendSelector.query.isFetching} canPrevious={backendSelector.canPrevious} canNext={backendSelector.canNext} previous={backendSelector.previous} next={backendSelector.next} />
