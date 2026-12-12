@@ -5,14 +5,19 @@ import { emptyCollections, mockControlApi } from './control-fixtures'
 test('login and cookie mutation keep credential material out of browser storage', async ({ page }) => {
   const verifyRequests = await mockControlApi(page, true)
   let mutationCsrf: string | null = null
-  const unrelatedRequests: string[] = []
+  const observedRequests: string[] = []
   const consoleMessages: string[] = []
   page.on('console', message => consoleMessages.push(message.text()))
   page.on('request', request => {
-    const path = new URL(request.url()).pathname
-    const expectedCredentialRequest = path === '/admin/session/login'
-      || (path === '/admin/credentials' && request.method() === 'POST')
-    if (!expectedCredentialRequest) unrelatedRequests.push(`${request.url()}\n${request.postData() ?? ''}`)
+    const url = new URL(request.url())
+    let body = request.postData() ?? ''
+    // The login request must carry the admin key in its api_key field; exempt only that field.
+    if (url.pathname === '/admin/session/login') {
+      const parsed = JSON.parse(body) as Record<string, unknown>
+      delete parsed.api_key
+      body = JSON.stringify(parsed)
+    }
+    observedRequests.push(`${request.method()} ${request.url()}\n${body}`)
   })
   const emptyLists = [
     '/admin/credentials', '/admin/ui/identities', '/admin/ui/identity-pages', '/admin/ui/backend-options', '/admin/virtual-buckets', '/admin/backends', '/admin/policies', '/admin/api-keys',
@@ -77,9 +82,9 @@ test('login and cookie mutation keep credential material out of browser storage'
   expect(storage.body).not.toContain('generated-one-time-secret')
   expect(page.url()).not.toContain('generated-access')
   expect(page.url()).not.toContain('generated-one-time-secret')
-  const unrelatedOutput = JSON.stringify({ consoleMessages, unrelatedRequests })
-  expect(unrelatedOutput).not.toContain('browser-test-admin-key')
-  expect(unrelatedOutput).not.toContain('generated-access')
-  expect(unrelatedOutput).not.toContain('generated-one-time-secret')
+  const observedOutput = JSON.stringify({ consoleMessages, observedRequests })
+  expect(observedOutput).not.toContain('browser-test-admin-key')
+  expect(observedOutput).not.toContain('generated-access')
+  expect(observedOutput).not.toContain('generated-one-time-secret')
   verifyRequests()
 })
