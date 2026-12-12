@@ -68,6 +68,17 @@ describe('OverviewPage interactions', () => {
     expect(overviewMocks.invokeOperation.mock.calls.map(([operationId]) => operationId).sort()).toEqual(['adminHealth', 'getAdminOverview', 'getAdminReadiness'])
   })
 
+  it('shows the Ready label and no-issues message when readiness status is ready', async () => {
+    overviewMocks.invokeOperation.mockImplementation(async (operationId: string) => operationId === 'getAdminReadiness' ? ready : emptyResponse(operationId))
+    renderOverview()
+
+    expect(await screen.findByText('No configuration issues found.')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Configuration readiness' }).parentElement?.querySelector('.status-label')?.textContent).toBe('Ready')
+    expect(screen.queryByText('Needs attention')).toBeNull()
+    expect(screen.queryByRole('list')).toBeNull()
+    expect(screen.queryByLabelText('Configuration findings pagination')).toBeNull()
+  })
+
   it('renders bounded backend findings with local links', async () => {
     overviewMocks.invokeOperation.mockImplementation(async (operationId: string) => operationId === 'getAdminReadiness' ? attention : emptyResponse(operationId))
     renderOverview()
