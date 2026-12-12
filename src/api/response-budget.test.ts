@@ -197,3 +197,40 @@ describe('reader cleanup and budget invariance', () => {
     await expect(requestTransport('/admin/health', {}, 'unbounded' as never)).rejects.toMatchObject(invalid)
   })
 })
+
+describe('invalid budget classes fail closed', () => {
+  const invalidClasses: Array<[string, unknown]> = [
+    ['unknown string', 'unbounded'], ['empty string', ''], ['constructor', 'constructor'], ['toString', 'toString'],
+    ['__proto__', '__proto__'], ['hasOwnProperty', 'hasOwnProperty'], ['valueOf', 'valueOf'], ['null', null],
+    ['number', 1], ['object', { object: 1 }], ['array', ['object']], ['capitalized', 'Object'],
+  ]
+
+  it.each(invalidClasses)('applies the ordinary budget to %s at the transport boundary', async (_name, invalidClass) => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(payload(responseBudgetBytes.object), { status: 200, headers: json }))
+      .mockResolvedValueOnce(new Response(payload(responseBudgetBytes.object + 1), { status: 200, headers: json }))
+      .mockResolvedValueOnce(new Response('{}', { status: 200, headers: { ...json, 'content-length': String(responseBudgetBytes.object + 1) } })))
+    await expect(requestTransport('/admin/health', {}, invalidClass as never)).resolves.toMatchObject({ status: 200 })
+    await expect(requestTransport('/admin/health', {}, invalidClass as never)).rejects.toMatchObject(invalid)
+    await expect(requestTransport('/admin/health', {}, invalidClass as never)).rejects.toMatchObject(invalid)
+  })
+
+  it('treats an omitted class (undefined) as the ordinary budget', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(payload(responseBudgetBytes.object + 1), { status: 200, headers: json })))
+    await expect(requestTransport('/admin/health', {}, undefined)).rejects.toMatchObject(invalid)
+  })
+
+  it.each(invalidClasses)('invokeOperation applies the ordinary budget when metadata carries %s', async (_name, invalidClass) => {
+    const metadata = operationMetadata.controlOpenApi as { responseBudget: unknown }
+    const original = metadata.responseBudget
+    metadata.responseBudget = invalidClass
+    try {
+      // Schema-valid and larger than the ordinary budget, so only the budget lookup can reject it.
+      const body = JSON.stringify({ openapi: '3.1.0', info: { pad: 'a'.repeat(responseBudgetBytes.object) }, paths: {} })
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status: 200, headers: json })))
+      await expect(invokeOperation('controlOpenApi', {})).rejects.toMatchObject(invalid)
+    } finally {
+      metadata.responseBudget = original
+    }
+  })
+})

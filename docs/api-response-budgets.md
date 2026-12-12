@@ -5,7 +5,7 @@ before `JSON.parse`; `response.json()` is not used. The budget is selected per o
 generated `operationMetadata[...].responseBudget` (emitted by `scripts/api/generate-operations.mjs`).
 Callers pass only a budget class (`'object'` or `'document'`), never a byte count, and
 `invokeOperation` always supplies the generated class. `responseBudgetBytes` is frozen, and an
-unrecognized class falls back to the smaller `object` budget (fail closed).
+any invalid class (unknown or non-string value, `undefined`/`null`, or an inherited key such as `constructor`, `toString` or `__proto__`) is resolved with an own-property check and falls back to the smaller `object` budget (fail closed).
 
 | Class | Limit | Applies to |
 | --- | --- | --- |
@@ -75,7 +75,11 @@ other invalid responses.
   oversize, abort, timeout, read failure). Cancel is fire-and-forget so a source whose `cancel()` never
   settles cannot delay the rejection, abort, or timeout error. A body read to completion needs no
   release; the stream is closed.
-- Retained, not changed: peak memory is up to about 2x the budget transiently (chunk list, concatenated
-  bytes, then the decoded string) because the body must be fully buffered to parse; invalid UTF-8 is
-  replaced rather than rejected (same as `response.json()`); `JSON.parse` CPU time within the budget is
-  not separately bounded; the budget values are not runtime-configurable by design.
+- **The byte cap is not a heap limit.** It bounds how many response bytes are accepted before parsing,
+  and nothing more. Memory use while a body below the cap is buffered, decoded and parsed has not been
+  measured here and is not bounded or estimated by this change; it is some multiple of the body size
+  that depends on the engine and the JSON shape. Browser heap usage is out of scope of this guarantee.
+- Retained, not changed: the body is fully buffered (chunks, then concatenated bytes, then decoded
+  text, then the parsed value) because it must be parsed as a whole; invalid UTF-8 is replaced rather
+  than rejected (same as `response.json()`); `JSON.parse` CPU time within the budget is not separately
+  bounded; the budget values are not runtime-configurable by design.

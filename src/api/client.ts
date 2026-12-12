@@ -122,6 +122,14 @@ async function toApiError(response: Response) {
 export const responseBudgetBytes = Object.freeze({ object: 2 * 1024 * 1024, document: 8 * 1024 * 1024 } as const)
 export type ResponseBudget = keyof typeof responseBudgetBytes
 
+// Own-property lookup only: inherited keys ('constructor', '__proto__', ...) and non-string values
+// must never select a limit, so any invalid class gets the ordinary finite budget.
+function budgetLimit(budget: unknown): number {
+  return typeof budget === 'string' && Object.hasOwn(responseBudgetBytes, budget)
+    ? responseBudgetBytes[budget as ResponseBudget]
+    : responseBudgetBytes.object
+}
+
 class ResponseTooLargeError extends Error {}
 
 // Cancel a body or reader without waiting: a source whose cancel() never settles must not delay the
@@ -226,7 +234,7 @@ export async function requestTransport(path: string, init: RequestInit = {}, bud
       throw interceptApiError(new ApiError(502, 'The control service returned an invalid response.', null, 'invalid-response'), context)
     }
     try {
-      return { status: response.status, value: await readBoundedJson(response, responseBudgetBytes[budget] ?? responseBudgetBytes.object, controller.signal) }
+      return { status: response.status, value: await readBoundedJson(response, budgetLimit(budget), controller.signal) }
     } catch {
       if (callerSignal?.aborted) throw abortReason(callerSignal)
       if (timedOut) throw interceptApiError(new ApiError(408, 'The control service request timed out. Retry the request.', null, 'timeout'), context)
