@@ -72,7 +72,7 @@ export async function invokeOperation<Id extends OperationId>(
   const path = operationPath(metadata.path, input.parameters) + operationQuery(input.parameters)
   const init: RequestInit = { method: metadata.method, signal: input.signal }
   if ('body' in input && input.body !== undefined) init.body = JSON.stringify(input.body)
-  const response = await requestTransport(path, init)
+  const response = await requestTransport(path, init, metadata.responseBudget)
   const success = metadata.successes.find(candidate => candidate.status === response.status)
   if (!success) throw invalidResponse()
   if (success.kind === 'empty') {

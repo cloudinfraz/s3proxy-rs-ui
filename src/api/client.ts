@@ -113,6 +113,57 @@ async function toApiError(response: Response) {
   return new ApiError(response.status, message, code)
 }
 
+/**
+ * Reviewed byte budgets for successful JSON bodies, chosen per operation from generated metadata.
+ * `object` covers ordinary objects and bounded pages; `document` covers operations whose response can
+ * carry policy/trust documents or the OpenAPI document. Callers select a class, never a byte count.
+ * See docs/api-response-budgets.md.
+ */
+export const responseBudgetBytes = { object: 2 * 1024 * 1024, document: 8 * 1024 * 1024 } as const
+export type ResponseBudget = keyof typeof responseBudgetBytes
+
+class ResponseTooLargeError extends Error {}
+
+async function readBoundedJson(response: Response, maximumBytes: number, signal: AbortSignal): Promise<unknown> {
+  const declared = response.headers.get('content-length')
+  if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > maximumBytes) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new ResponseTooLargeError()
+  }
+  const reader = response.body?.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  // Reads race the abort signal so a stalled body cannot outlive cancellation or the request timeout.
+  let onAbort = () => {}
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => { reject(abortReason(signal)) }
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+  })
+  aborted.catch(() => undefined)
+  try {
+    while (reader) {
+      const { done, value } = await Promise.race([reader.read(), aborted])
+      if (done) break
+      total += value.byteLength
+      if (total > maximumBytes) throw new ResponseTooLargeError()
+      chunks.push(value)
+    }
+  } catch (cause) {
+    await reader?.cancel().catch(() => undefined)
+    throw cause
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return JSON.parse(new TextDecoder().decode(bytes)) as unknown
+}
+
 export type TransportResponse = Readonly<{ status: number; value: unknown }>
 const requestTimeoutMilliseconds = 30_000
 
@@ -120,7 +171,7 @@ function abortReason(signal: AbortSignal) {
   return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
 }
 
-export async function requestTransport(path: string, init: RequestInit = {}): Promise<TransportResponse> {
+export async function requestTransport(path: string, init: RequestInit = {}, budget: ResponseBudget = 'object'): Promise<TransportResponse> {
   const method = (init.method ?? 'GET').toUpperCase()
   const context = { path, method }
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
@@ -169,7 +220,7 @@ export async function requestTransport(path: string, init: RequestInit = {}): Pr
       throw interceptApiError(new ApiError(502, 'The control service returned an invalid response.', null, 'invalid-response'), context)
     }
     try {
-      return { status: response.status, value: await response.json() as unknown }
+      return { status: response.status, value: await readBoundedJson(response, responseBudgetBytes[budget], controller.signal) }
     } catch {
       if (callerSignal?.aborted) throw abortReason(callerSignal)
       if (timedOut) throw interceptApiError(new ApiError(408, 'The control service request timed out. Retry the request.', null, 'timeout'), context)

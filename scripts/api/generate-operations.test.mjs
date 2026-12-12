@@ -41,6 +41,7 @@ test('collects unique OpenAPI operations with exact method, path, and success me
       operationId: 'getAdminOverview',
       method: 'GET',
       path: '/admin/ui/overview',
+      responseBudget: 'object',
       successes: [{ status: 200, kind: 'json', schema: { $ref: '#/components/schemas/AdminOverviewSummary' } }],
     },
   )
@@ -50,9 +51,25 @@ test('collects unique OpenAPI operations with exact method, path, and success me
       operationId: 'logout',
       method: 'DELETE',
       path: '/admin/session',
+      responseBudget: 'object',
       successes: [{ status: 204, kind: 'empty' }],
     },
   )
+})
+
+test('assigns the document budget only to responses that can carry JSON documents', () => {
+  const budgets = Object.fromEntries(collectOperations(contract).map(operation => [operation.operationId, operation.responseBudget]))
+  for (const id of ['getAdminPolicy', 'listPolicies', 'getRole', 'getBucketPolicy', 'getAdminDirectBucketPolicy', 'controlOpenApi']) {
+    assert.equal(budgets[id], 'document', id)
+  }
+  for (const id of ['getAdminOverview', 'listAdminPolicies', 'listIdentityProjectionPage', 'getSession', 'listCredentials']) {
+    assert.equal(budgets[id], 'object', id)
+  }
+  const synthetic = collectOperations({
+    paths: { '/a': { get: { operationId: 'a', responses: { 200: { content: { 'application/json': { schema: { $ref: '#/components/schemas/Wrapper' } } } } } } } },
+    components: { schemas: { Wrapper: { type: 'object', properties: { items: { type: 'array', items: { $ref: '#/components/schemas/Cycle' } } } }, Cycle: { properties: { next: { $ref: '#/components/schemas/Cycle' }, doc: { $ref: '#/components/schemas/JsonValue' } } }, JsonValue: {} } },
+  })
+  assert.equal(synthetic[0].responseBudget, 'document')
 })
 
 test('generates standalone validators for OpenAPI 3.1 response constraints', async () => {
