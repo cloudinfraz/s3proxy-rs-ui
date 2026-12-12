@@ -10,6 +10,11 @@ LABEL org.opencontainers.image.source="$OCI_SOURCE" \
       org.opencontainers.image.revision="$OCI_REVISION" \
       org.opencontainers.image.version="$OCI_VERSION"
 
+# Base image lags Alpine security fixes (CVE-2026-140044); remove once the base ships busybox >= 1.37.0-r32.
+USER root
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client
+USER 101
+
 COPY --chown=101:101 nginx.conf /etc/nginx/conf.d/default.conf
 COPY --chown=101:101 dist /usr/share/nginx/html
 
