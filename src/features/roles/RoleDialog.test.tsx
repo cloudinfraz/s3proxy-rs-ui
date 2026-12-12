@@ -156,3 +156,48 @@ describe('RoleDialog', () => {
     expect(screen.getByRole('button', { name: 'Review change' })).toBeTruthy()
   })
 })
+
+describe('RoleDialog cross-page resource owner selection', () => {
+  const other = { credential_id: '22222222-2222-4222-8222-222222222222', s3_access_key: 'OTHER_KEY', enabled: true }
+  let details: Record<string, unknown>
+  const pending = { data: undefined, isError: false, isPending: true, isFetching: true, refetch: vi.fn() }
+  const ready = (data: unknown) => ({ data, isError: false, isPending: false, isFetching: false, refetch: vi.fn() })
+  function mockPaged() {
+    details = { [credentialId]: pending }
+    vi.mocked(useQuery).mockImplementation(options => {
+      const key = (options as { queryKey?: readonly unknown[] }).queryKey ?? []
+      if ((options as { enabled?: boolean }).enabled === false) return ready(undefined) as never
+      if (key.includes('page')) return ready(key[3] ? { items: [other], next_after_id: null } : { items: [identity], next_after_id: other.credential_id }) as never
+      if (key.includes('detail')) return (details[key.at(-1) as string] ?? ready(undefined)) as never
+      return ready({ items: [], next_after_id: null }) as never
+    })
+  }
+  const label = (select: HTMLSelectElement) => select.selectedOptions[0]?.textContent
+
+  it('keeps the selected owner value and label while the cross-page detail is pending', () => {
+    mockPaged()
+    const view = render(<RoleDialog operation="create" limits={limits} close={vi.fn()} changed={vi.fn()} />)
+    const select = screen.getByLabelText('Resource owner') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: credentialId } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    expect(select.value).toBe(credentialId)
+    expect(label(select)).toBe('OWNER_KEY')
+    details[credentialId] = ready(identity)
+    view.rerender(<RoleDialog operation="create" limits={limits} close={vi.fn()} changed={vi.fn()} />)
+    expect(select.value).toBe(credentialId)
+    expect(label(select)).toBe('OWNER_KEY')
+  })
+
+  it('does not let a superseded detail response replace a newer selection', () => {
+    mockPaged()
+    const view = render(<RoleDialog operation="create" limits={limits} close={vi.fn()} changed={vi.fn()} />)
+    const select = screen.getByLabelText('Resource owner') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: credentialId } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.change(select, { target: { value: other.credential_id } })
+    details[credentialId] = ready(identity)
+    view.rerender(<RoleDialog operation="create" limits={limits} close={vi.fn()} changed={vi.fn()} />)
+    expect(select.value).toBe(other.credential_id)
+    expect(label(select)).toBe('OTHER_KEY')
+  })
+})

@@ -161,3 +161,47 @@ describe('PolicyDiagnostics', () => {
     expect(screen.getByText(/0 persisted policies evaluated/)).toBeTruthy()
   })
 })
+
+describe('PolicyDiagnostics cross-page identity selection', () => {
+  const other = { credential_id: '22222222-2222-4222-8222-222222222222', s3_access_key: 'OTHER_KEY' }
+  let details: Record<string, unknown>
+  const pending = { data: undefined, isError: false, isPending: true, isFetching: true, refetch: vi.fn() }
+  const ready = (data: unknown) => ({ data, isError: false, isPending: false, isFetching: false, refetch: vi.fn() })
+  beforeEach(() => {
+    details = { [identity.credential_id]: pending }
+    vi.mocked(useQuery).mockImplementation(options => {
+      const key = (options as { queryKey?: readonly unknown[] }).queryKey ?? []
+      if ((options as { enabled?: boolean }).enabled === false) return ready(undefined) as never
+      if (key[2] === 'page') return ready((key[3] as { afterId: string | null }).afterId ? { items: [other], next_after_id: null } : { items: [identity], next_after_id: other.credential_id }) as never
+      if (key[2] === 'detail') return (details[key[3] as string] ?? ready(undefined)) as never
+      return ready(undefined) as never
+    })
+  })
+  const label = (select: HTMLSelectElement) => select.selectedOptions[0]?.textContent
+
+  it('keeps the selected identity value and label while the cross-page detail is pending', () => {
+    const view = render(<PolicyDiagnostics />)
+    const select = screen.getByLabelText('Identity') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: identity.credential_id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    expect(screen.getByText('Identity page 2')).toBeTruthy()
+    expect(select.value).toBe(identity.credential_id)
+    expect(label(select)).toBe('SIMULATOR_KEY')
+    details[identity.credential_id] = ready(identity)
+    view.rerender(<PolicyDiagnostics />)
+    expect(select.value).toBe(identity.credential_id)
+    expect(within(select).getAllByRole('option', { name: 'SIMULATOR_KEY' })).toHaveLength(1)
+  })
+
+  it('does not let a superseded detail response replace a newer selection', () => {
+    const view = render(<PolicyDiagnostics />)
+    const select = screen.getByLabelText('Identity') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: identity.credential_id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.change(select, { target: { value: other.credential_id } })
+    details[identity.credential_id] = ready(identity)
+    view.rerender(<PolicyDiagnostics />)
+    expect(select.value).toBe(other.credential_id)
+    expect(label(select)).toBe('OTHER_KEY')
+  })
+})
