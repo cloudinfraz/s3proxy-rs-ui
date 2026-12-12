@@ -67,6 +67,6 @@ applyTo: "**/*.tsx"
 ## Sources
 
 - React: [Rules of React](https://react.dev/reference/rules), [You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-an-effect), [Preserving and Resetting State](https://react.dev/learn/preserving-and-resetting-state), [Reacting to Input with State](https://react.dev/learn/reacting-to-input-with-state), [React 19 release notes](https://react.dev/blog/2024/12/05/react-19)
-- TanStack Query v5: [Overview](https://tanstack.com/query/v5/docs/framework/react/overview), [Query Keys](https://tanstack.com/query/v5/docs/framework/react/guides/query-keys), [Query Cancellation](https://tanstack.com/query/v5/docs/framework/react/guides/query-cancellation), [Dependent Queries](https://tanstack.com/query/v5/docs/framework/react/guides/dependent-queries)
+- TanStack Query v5: [Overview](https://tanstack.com/query/latest/docs/framework/react/overview), [Query Keys](https://tanstack.com/query/latest/docs/framework/react/guides/query-keys), [Query Cancellation](https://tanstack.com/query/latest/docs/framework/react/guides/query-cancellation), [Dependent Queries](https://tanstack.com/query/latest/docs/framework/react/guides/dependent-queries)
 - Accessibility: [WAI-ARIA Authoring Practices Guide](https://www.w3.org/WAI/ARIA/apg/)
 - TypeScript: [React TypeScript Cheatsheet](https://react-typescript-cheatsheet.netlify.app/) and [typescript-eslint rules](https://typescript-eslint.io/rules/)
