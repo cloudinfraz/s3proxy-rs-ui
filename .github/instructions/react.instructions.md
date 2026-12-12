@@ -8,7 +8,7 @@ applyTo: "**/*.tsx"
 
 ## Components and hooks
 
-- Use function components and hooks only. Do not add class components.
+- Use function components and hooks only. The sole exception is an error boundary, which React still requires to be a class (see `src/components/AppErrorLayer.tsx`).
 - Follow the rules of hooks (enforced by `react/rules-of-hooks` in `.oxlintrc.json`): call hooks unconditionally at the top level of components and custom hooks. Name custom hooks `useX`.
 - Keep component files exporting components only (`react/only-export-components`). Move shared helpers and constants to separate modules.
 - Derive values during render instead of syncing them into state with effects. Keep one source of truth; compute filtered, sorted, or formatted data from props, state, or query data.
@@ -50,3 +50,23 @@ applyTo: "**/*.tsx"
 - Mock at the API boundary, not the component internals. Use a fresh `QueryClient` per test, with retries disabled.
 - Add Playwright coverage (`e2e/`) for critical user workflows; it complements, not replaces, component tests.
 - Run `npm run lint`, `npm test`, and `npm run build` after relevant changes.
+
+## Additional practices
+
+- Keep render pure: no mutation of props, state, or module variables, and no side effects while rendering. Components must behave correctly under `StrictMode` (enabled in `src/main.tsx`), which double-invokes renders and effects in development.
+- Run user-triggered work (submit, click, confirm) in event handlers, not in effects that watch state. Use an effect only when the work is caused by the component being displayed.
+- Reset component state by changing `key` (for example the selected record's ID), not by an effect that copies props into state. `Shell.tsx` already remounts the routed page with `key={location.pathname}`.
+- Do not mirror props or query data into `useState`. Store only the user's draft or selection, and derive the rest during render.
+- Do not add `useMemo`, `useCallback`, or `React.memo` speculatively; the codebase uses none. Add them only for a measured cost or when a stable reference is required by a dependency array or memoized child, and say why in a short comment.
+- Pass `ref` as an ordinary prop (React 19); do not introduce `forwardRef`.
+- Generate ids for label, `aria-describedby`, and `aria-controls` links with `useId`, never hard-coded strings that can collide when a component renders twice.
+- Prefer composition (`children`, slot-like props) over passing props through several layers. Use context only for genuinely cross-cutting values, as `SessionRevocationProvider` does.
+- Let `AppErrorLayer` catch render failures; do not add new error boundaries or `Suspense`/`lazy` code-splitting without a concrete need, and keep the fallback free of error details.
+- Use TanStack Query options deliberately: `enabled` for dependent queries (keep the key stable while disabled), `select` for derived shapes, and a `staleTime` only when it differs from the app default in `ControlApp.tsx`. Read `data` directly instead of copying it into state.
+
+## Sources
+
+- React: [Rules of React](https://react.dev/reference/rules), [You Might Not Need an Effect](https://react.dev/learn/you-might-not-need-an-effect), [Preserving and Resetting State](https://react.dev/learn/preserving-and-resetting-state), [Reacting to Input with State](https://react.dev/learn/reacting-to-input-with-state), [React 19 release notes](https://react.dev/blog/2024/12/05/react-19)
+- TanStack Query v5: [Overview](https://tanstack.com/query/v5/docs/framework/react/overview), [Query Keys](https://tanstack.com/query/v5/docs/framework/react/guides/query-keys), [Query Cancellation](https://tanstack.com/query/v5/docs/framework/react/guides/query-cancellation), [Dependent Queries](https://tanstack.com/query/v5/docs/framework/react/guides/dependent-queries)
+- Accessibility: [WAI-ARIA Authoring Practices Guide](https://www.w3.org/WAI/ARIA/apg/)
+- TypeScript: [React TypeScript Cheatsheet](https://react-typescript-cheatsheet.netlify.app/) and [typescript-eslint rules](https://typescript-eslint.io/rules/)
