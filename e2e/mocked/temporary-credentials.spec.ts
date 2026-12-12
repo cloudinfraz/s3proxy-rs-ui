@@ -139,7 +139,7 @@ test('UI074-03 does not collect, persist, request, or render credential values',
   expect(browserState.local).toEqual({})
   expect(browserState.session).toEqual({})
   expect(JSON.stringify(browserState)).not.toContain(secretMarker)
-  expect([...fixture.observed].sort()).toEqual(['GET /admin/capabilities', 'GET /admin/ui/roles?limit=100'])
+  await expect.poll(() => [...fixture.observed].sort()).toEqual(['GET /admin/capabilities', 'GET /admin/ui/roles?limit=100'])
   await expect(page.getByRole('button', { name: /Copy AWS/ })).toHaveCount(3)
   fixture.verify()
 })
