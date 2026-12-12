@@ -108,8 +108,9 @@ Browser -> UI / Nginx :8080 -> s3proxy-control :8081
 
 Nginx proxies admin API requests to `http://s3proxy-control:8081`, keeping browser
 requests same-origin for session cookies and CSRF protection. That backend name
-must resolve from the container. Both `/health` and `/healthz` check Nginx
-availability, not backend health.
+must resolve from the container. `/healthz` is a local Nginx liveness check.
+`/health` is the readiness check and returns `503` unless the control service's public
+`GET /health` answers `200`; the backend response is not exposed to clients.
 
 ## Control API boundary
 

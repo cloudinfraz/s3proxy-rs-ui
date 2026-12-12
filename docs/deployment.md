@@ -154,10 +154,21 @@ the existing policy rules and actual allowed/denied traffic independently.
 
 ## Runtime contract
 
-- `/health` checks that the UI Nginx process is serving requests.
-- `/healthz` checks that the UI Nginx process is serving requests.
+- `/health` is the readiness check. Nginx makes a bounded (2s) subrequest to the control
+  service's public, unauthenticated `GET /health` (`publicHealth` in
+  `contracts/admin-openapi.json`) and returns `200 {"status":"healthy"}` only if the
+  backend answers `200`; otherwise it returns `503 {"status":"unavailable"}`. The backend
+  response body is discarded, and no cookies, `Authorization` header, or request body are
+  forwarded. The backend route is a process/reachability check: it does not verify
+  PostgreSQL (that is authenticated `/admin/health`, which Nginx cannot call).
+- `/healthz` is the liveness check: a local Nginx `200` that never depends on the backend.
 - `/admin/ui/` serves the single-page application.
 - `/admin/*` is proxied to `http://s3proxy-control:8081`.
+
+Kubernetes probes (`deploy/k8s/ui/deployment.yaml`): `startupProbe` and `livenessProbe` use
+`/healthz` and `readinessProbe` uses `/health`. A backend-only outage therefore removes UI
+pods from Service endpoints without restarting them; pods recover automatically when the
+backend returns.
 
 Backend and control-plane probes must use backend `/health` or authenticated `/admin/health`.
 Never use `/admin/ui/readiness` as a Kubernetes, load-balancer, or startup probe: it performs
