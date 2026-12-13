@@ -172,3 +172,105 @@ the caller and is unaffected by paging; no background traversal exists.
   late-completion clearing boundaries must be implemented and verified at the
   page level (existing `UI070`/`UI069` e2e and `IdentitiesPage` tests must stay
   green), not only at the hook level.
+
+## 8. IdentitiesPage (D2a)
+
+`IdentitiesPage` now uses `useReviewedMutation<never>` (pending, error, completion
+generation, unmount cancellation; there is no review step, so the review slot is
+unused), `useOneTimeCredential` for the one-time S3 secret and `useCursorHistory`
+for the page list. Generated `invokeOperation` calls stay in the page; no request,
+path, query or body changed.
+
+### Inventory items adopted
+
+- `pending`/`error`/generation guard/unmount cancellation: from the hook (create, edit,
+  delete, rotate and bulk cleanup all go through `mutation.submit`). `pending` and an
+  actionable failure can no longer be set independently.
+- Indeterminate create/rotate outcome: now an `IndeterminateIdentityError` carried in
+  the failed state (`identity-failures.ts`) instead of a parallel flag. Its message is
+  fixed text. The list refresh for a lost create response still runs only for the
+  current request.
+- `dismiss()`: `mutation.reset()` + `credential.clear()` + page-owned dialog state.
+- Cursor history: `useCursorHistory` with a filter `resetKey`.
+
+### Inventory items that stay different
+
+- Edit/delete call `invalidateControl` inside the operation, not in `onSuccess`: a write
+  that reached the server refreshes the list even when the user has left the dialog
+  (previous behavior; `onSuccess` is skipped for superseded requests).
+- Pre-request validation ("Select an enabled backend...") is page state (`formError`),
+  because no request exists and the mutation state has nothing to represent.
+- Bulk cleanup has no review and shows its outcome as page state; it is not a reviewed mutation.
+
+### Intentional behavior differences introduced by this migration
+
+- A changed view filter arriving through the URL (deep link, back button) now returns the
+  list to page 1 (`resetKey`). Before, a cursor issued for one filter could be sent with
+  the other.
+- Next is disabled when the server offers a cursor already in the history (loop) or past
+  the depth cap (`canAdvance`). A well-behaved server is unaffected.
+- A same-path router change of the view filter or readiness deep link now invalidates the mutation and credential lifecycles and clears displayed material (previously only pagination reacted). See the secret table.
+- A rejected bulk-cleanup completion (for example `invalidateControl` failing) is now
+  handled instead of an unhandled promise rejection. The cleanup dialog does not display
+  the error, as before.
+- `acknowledge` empties the secret slot with `flushSync`; the rest of `dismiss()` (dialog
+  state) is applied in the same event batch right after, then navigation runs. Before,
+  the whole of `dismiss` was inside `flushSync`.
+
+### Secret lifetime on this page
+
+Where it lives: one `useState` slot inside `useOneTimeCredential`, in `IdentitiesPage`.
+The values are copied from the response into that slot once and are not held by any ref,
+context, query data (`invokeOperation` is called directly, not through `useMutation`; the
+page never calls `setQueryData`), URL (`navigate` receives only the credential id), storage,
+log or error text (`identityFailure` builds messages from fixed text and the HTTP status).
+The response object is only referenced by the completion closure until it returns.
+
+| Boundary | What happens | Timing |
+| --- | --- | --- |
+| Acknowledge | `credential.acknowledge(after)`: `flushSync(clear)`, then `after` runs `dismiss()` and, for the virtual mapping workflow, `navigate` | DOM synchronous, before navigation |
+| Plain dismissal: cancel, filter change, paging, opening another row dialog | `dismiss()` calls `credential.clear()`: token invalidated immediately; the queued state update empties the slot at the next render | Token synchronous, DOM at next commit |
+| Same-route navigation (view filter, readiness deep link: router search/history state) | A page-level semantic key (`[direct mode, readiness credential id]`; the mapping flow's own `create`/`return` params and their normalization are excluded) is compared in a layout effect. A change runs the full `dismiss()`: mutation generation cancelled, credential token invalidated, displayed material cleared and the dialogs `dismiss()` owns closed (create/replace, edit, rotate/delete confirmation, details; plus, in the same effect, the bulk-cleanup selection is reset and its confirmation closed; only this boundary closes it, since the confirmation is modal for the other `dismiss()` callers), before paint | Token synchronous; slot emptied by a state update committed before paint |
+| Path change, session end, sign-out | The page unmounts (the shell keys the outlet by pathname, renders nothing after a 403 session, and stops rendering the outlet while signing out). The mutation hook cancels in a layout cleanup, `useOneTimeCredential` invalidates its token in passive cleanup; the state is discarded with the component. An unmount is not itself a logout: it is the mechanism by which these events remove the material | Unmount is passive cleanup for the token; the slot disappears with the component |
+| Cancellation while a request is pending | `dismiss()` cancels the mutation generation and the credential token | Synchronous |
+| Late completion (after any boundary above that calls `dismiss()` or unmounts, or after a newer attempt) | Dropped by the mutation generation before `onSuccess`; `credential.receive(token, ...)` is a second guard, so a late response is never stored. A newer `credential.begin()` invalidates older tokens (A -> B -> A) | Synchronous |
+
+Page-level evidence, stated as asserted. Two different claims are kept apart throughout:
+(a) clearing of a value that is already displayed, and (b) a late result never being shown or stored.
+
+| Boundary | (a) displayed value cleared | (b) late result never shown |
+| --- | --- | --- |
+| Acknowledge | rotate (unit); create in the virtual mapping flow (existing unit test, secret absent when `navigate` runs); create and rotate in `UI070-01`/`UI070-02` (e2e) | not applicable |
+| View filter select | rotate | create, rotate |
+| Opening another dialog (Edit) | rotate | rotate |
+| Next page | not tested | rotate |
+| Cancel (dialog Close) | not applicable (no cancel on the secret dialog) | create |
+| Direct `unmount()` | rotate | create, rotate |
+| Router-state change on the same route (filter, readiness deep link) | rotate | rotate result and failure (filter changed and restored) |
+| A -> B -> A newer attempt | not applicable | create |
+
+Everything not listed is untested: for example a late create after a router-state change or after
+Next page, a late rotate after Close, and clearing a displayed create secret by any boundary other
+than acknowledge. All use synthetic values and assert no secret in URL, storage, query-cache
+arguments (`setQueryData`/`invalidateQueries`), console output or error text.
+
+- `IdentitiesPage.lifecycle.test.tsx` "one-time credential lifetime" rows above. A direct
+  `unmount()` is not a logout and not a route change; it proves only the unmount guard.
+- "semantic navigation boundary" tests: the router is a mock (`useSearchParams` returns a different
+  value on re-render, with `navigate`/`setSearchParams` assertions). It is **not** a real same-route
+  history stack: no real push/back/forward on one pathname is exercised at page level. They also
+  assert that the mapping flow's own `create`/`return` normalization leaves its dialog open.
+- `UI070-04` (mocked Playwright, real browser history): `goBack` leaves the page for a different
+  pathname (unmount), so it covers the path-change row, not same-route navigation. "Session end"
+  **simulates** the session endpoint returning 403 after expiry while the secret is displayed; the
+  shell then stops rendering the page. It does not click `Sign out`, so it does not prove a direct
+  sign-out.
+- `UI070-03` (existing): a late replacement-secret response after logout is not shown. It first
+  navigates away (unmount) and **then** signs out, so on its own it proves late-response rejection
+  after unmount plus logout, not clearing of a displayed secret by logout. The delayed-rotation
+  `UI070-03` covers a late response after history navigation (different pathname).
+
+Not covered: clicking `Sign out` while the secret dialog is displayed (the modal dialog makes the
+control inert), so clearing of a displayed secret by an explicit sign-out is not directly tested; the
+shell's sign-out path removes the outlet (`signingOut`), which is covered only indirectly through the
+unmount tests above. A real same-route history stack at page level is likewise not tested.
