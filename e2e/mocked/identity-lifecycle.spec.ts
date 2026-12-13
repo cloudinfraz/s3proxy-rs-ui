@@ -337,3 +337,36 @@ test('UI070-03 delayed rotation cannot restore a dismissed secret', async ({ pag
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
   verify()
 })
+for (const boundary of ['history navigation', 'session end'] as const) {
+  test(`UI070-04 a displayed one-time secret is removed on ${boundary}`, async ({ page }) => {
+    const verify = await mockControlApi(page)
+    const secret = 'synthetic-displayed-boundary-secret'
+    let sessionEnded = false
+    await page.route('**/admin/session', route => {
+      if (route.request().method() !== 'GET') return route.fulfill({ status: 204 })
+      if (sessionEnded) return route.fulfill({ status: 403 })
+      return route.fulfill({ json: { authenticated: true, csrf_token: 'synthetic-csrf', expires_at: boundary === 'session end' ? new Date(Date.now() + 3_000).toISOString() : '2099-01-01T00:00:00Z' } satisfies components['schemas']['SessionResponse'] })
+    })
+    await page.route('**/admin/credentials/00000000-0000-4000-8000-000000000001/rotate-secret', route => route.fulfill({ json: { credential_id: '00000000-0000-4000-8000-000000000001', s3_access_key: 'fixture-access', s3_secret_key: secret } satisfies components['schemas']['RotateCredentialSecretResponse'] }))
+    await page.goto('/admin/ui/')
+    await navigateTo(page, 'S3 identities')
+    await page.getByRole('button', { name: 'Rotate fixture-access' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Rotate fixture-access', exact: true }).click()
+    await expect(page.getByRole('dialog')).toContainText(secret)
+
+    if (boundary === 'history navigation') {
+      await page.goBack()
+      await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible()
+    } else {
+      sessionEnded = true
+      await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 10_000 })
+    }
+    await expect(page.getByText(secret)).toHaveCount(0)
+    expect(await page.content()).not.toContain(secret)
+    expect(page.url()).not.toContain(secret)
+    expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
+    if (boundary === 'history navigation') await navigateTo(page, 'S3 identities')
+    await expect(page.getByText(secret)).toHaveCount(0)
+    verify()
+  })
+}

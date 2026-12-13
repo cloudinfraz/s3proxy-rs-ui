@@ -264,7 +264,7 @@ describe('RoleDialog mutation lifecycle', () => {
     const { changed } = await reviewDuration()
     fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
     await waitFor(() => expect(api).toHaveBeenLastCalledWith('getAdminRole', { parameters: { path: { role_id: 'role-id' } } }))
-    // Documented difference (docs/mutation-lifecycles.md section 7): the review stays visible, locked, until recovery settles.
+    // Documented difference (docs/mutation-lifecycles.md section 9): the review stays visible, locked, until recovery settles.
     expect((screen.getByRole('button', { name: 'Applying...' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled).toBe(true)
     cleanup()
