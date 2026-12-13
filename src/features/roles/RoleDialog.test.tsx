@@ -201,3 +201,126 @@ describe('RoleDialog cross-page resource owner selection', () => {
     expect(label(select)).toBe('OTHER_KEY')
   })
 })
+
+function deferredCall<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (cause: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+describe('RoleDialog mutation lifecycle', () => {
+  async function reviewDuration(changed = vi.fn(), close = vi.fn()) {
+    render(<RoleDialog operation="settings" initial={detail} limits={limits} close={close} changed={changed} />)
+    fireEvent.change(screen.getByLabelText('Maximum duration (seconds)'), { target: { value: '7200' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    await screen.findByText('3600 to 7200 seconds')
+    return { changed, close }
+  }
+
+  it('sends one request while a save is pending, locks the dialog, then closes once on success', async () => {
+    const save = deferredCall<unknown>()
+    vi.mocked(api).mockResolvedValueOnce(detail).mockReturnValueOnce(save.promise)
+    const { changed, close } = await reviewDuration()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Applying...' }))
+    expect(api.mock.calls.filter(([id]) => id === 'updateReviewedRoleSettings')).toHaveLength(1)
+    expect((screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled).toBe(true)
+    save.resolve({ detail, retired_sessions: null })
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(changed).toHaveBeenCalledOnce()
+  })
+
+  it('requires a new review after a failed save and does not resend the old review', async () => {
+    vi.mocked(api).mockResolvedValueOnce(detail).mockRejectedValueOnce(new Error('update rejected')).mockResolvedValueOnce(detail)
+    await reviewDuration()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    await screen.findByText('update rejected')
+    expect(screen.queryByRole('button', { name: 'Confirm change' })).toBeNull()
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    expect(await screen.findByText('3600 to 7200 seconds')).toBeTruthy()
+    expect(screen.queryByText('update rejected')).toBeNull()
+  })
+
+  it('does not report a late save success or conflict recovery after unmount', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const save = deferredCall<unknown>()
+    vi.mocked(api).mockResolvedValueOnce(detail).mockReturnValueOnce(save.promise)
+    const { changed, close } = await reviewDuration()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    cleanup()
+    save.resolve({ detail, retired_sessions: null })
+    await Promise.resolve(); await Promise.resolve()
+    expect(changed).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
+  it('stays pending through conflict recovery and drops the refreshed detail after unmount', async () => {
+    const latestRead = deferredCall<unknown>()
+    vi.mocked(api).mockResolvedValueOnce(detail).mockRejectedValueOnce(new ApiError(409, 'changed')).mockReturnValueOnce(latestRead.promise)
+    const { changed } = await reviewDuration()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(api).toHaveBeenLastCalledWith('getAdminRole', { parameters: { path: { role_id: 'role-id' } } }))
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement | null)?.disabled).toBe(true)
+    cleanup()
+    latestRead.resolve(detail)
+    await Promise.resolve(); await Promise.resolve()
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('reports when the role changed but the refresh failed', async () => {
+    vi.mocked(api).mockResolvedValueOnce(detail).mockRejectedValueOnce(new ApiError(409, 'changed')).mockRejectedValueOnce(new Error('offline'))
+    const { changed } = await reviewDuration()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('The role changed, but current details could not be refreshed.')
+    expect(changed).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Confirm change' })).toBeNull()
+  })
+
+  it('fails the retirement when the outcome is missing and drops the review', async () => {
+    const disabled = { ...detail, role: { ...role, enabled: false }, retained_sessions: { count: 3, truncated: false, deletion_eligible: false } }
+    vi.mocked(api).mockResolvedValueOnce(disabled).mockResolvedValueOnce({ detail: disabled, retired_sessions: null })
+    render(<RoleDialog operation="retire" initial={disabled} limits={limits} close={vi.fn()} changed={vi.fn()} />)
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire this batch' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Retirement outcome unavailable')
+    expect(screen.queryByRole('button', { name: 'Retire this batch' })).toBeNull()
+  })
+
+  it('discards a late review after unmount and ignores a repeated submit while preparing', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const read = deferredCall<unknown>()
+    vi.mocked(api).mockReturnValueOnce(read.promise)
+    render(<RoleDialog operation="settings" initial={detail} limits={limits} close={vi.fn()} changed={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('Maximum duration (seconds)'), { target: { value: '7200' } })
+    const form = screen.getByRole('button', { name: 'Review change' }).closest('form')!
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    expect(api).toHaveBeenCalledTimes(1)
+    cleanup()
+    read.resolve(detail)
+    await Promise.resolve(); await Promise.resolve()
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
+  it('keeps trust condition values out of the review, storage and request URLs', async () => {
+    const secret = 'external-id-secret-value'
+    localStorage.clear(); sessionStorage.clear()
+    vi.mocked(api).mockResolvedValue(detail)
+    render(<RoleDialog operation="trust" initial={detail} limits={limits} close={vi.fn()} changed={vi.fn()} />)
+    const principal = screen.getByLabelText('Statement 1 principals').querySelector('option') as HTMLOptionElement
+    principal.selected = true
+    fireEvent.change(screen.getByLabelText('Statement 1 principals'))
+    fireEvent.click(screen.getByRole('button', { name: /add condition/i }))
+    fireEvent.change(screen.getByLabelText('New value'), { target: { value: secret } })
+    fireEvent.click(screen.getByLabelText(/Replace all existing trust statements/))
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    await screen.findByText('Write-only')
+    expect(document.body.textContent).not.toContain(secret)
+    expect(JSON.stringify([localStorage, sessionStorage, Object.entries(localStorage)])).not.toContain(secret)
+    for (const [, input] of api.mock.calls) expect(JSON.stringify(input?.parameters ?? {})).not.toContain(secret)
+  })
+})
