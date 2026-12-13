@@ -29,7 +29,7 @@ const consumedOperationIds = [
 
 test('collects unique OpenAPI operations with exact method, path, and success metadata', () => {
   const operations = collectOperations(contract)
-  assert.equal(operations.length, 100)
+  assert.equal(operations.length, 101)
   assert.equal(new Set(operations.map(operation => operation.operationId)).size, operations.length)
   assert.equal(consumedOperationIds.length, 67)
   const identifiers = new Set(operations.map(operation => operation.operationId))

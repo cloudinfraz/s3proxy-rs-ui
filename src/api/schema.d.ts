@@ -1152,7 +1152,8 @@ export interface components {
             development: boolean;
             dirty: boolean | null;
             multipart: components["schemas"]["MultipartHealth"];
-            status: string;
+            /** @enum {string} */
+            status: "healthy" | "unavailable";
             /** Format: date-time */
             timestamp: string;
             version: string;
@@ -1587,7 +1588,7 @@ export interface components {
         };
         DatabaseHealth: {
             connected: boolean;
-            pool: components["schemas"]["DatabasePoolHealth"];
+            pool?: components["schemas"]["DatabasePoolHealth"];
             schema_valid: boolean;
         };
         DatabasePoolHealth: {
@@ -1736,7 +1737,8 @@ export interface components {
             commit_sha: string | null;
             development: boolean;
             dirty: boolean | null;
-            status: string;
+            /** @enum {string} */
+            status: "healthy" | "unavailable";
             /** Format: date-time */
             timestamp: string;
             version: string;
@@ -2784,6 +2786,15 @@ export interface operations {
                 };
             };
             403: components["responses"]["Forbidden"];
+            /** @description Runtime unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminHealthResponse"];
+                };
+            };
             default: components["responses"]["ControlError"];
         };
     };
@@ -4766,8 +4777,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Healthy */
+            /** @description Ready */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicHealthResponse"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
