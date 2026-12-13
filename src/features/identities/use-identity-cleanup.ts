@@ -31,6 +31,7 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   const { pending } = mutation
   const [selection, setSelection] = useState<Set<string>>(() => new Set())
   const [open, setOpen] = useState(false)
+  const [limitReached, setLimitReached] = useState(false)
   /** Counts shown when the confirmation opened; a delete is sent only if the identity still matches them. */
   const [reviewed, setReviewed] = useState<ReadonlyMap<string, Reviewed>>(() => new Map())
   const [result, setResult] = useState<string | null>(null)
@@ -38,25 +39,31 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   const items = [...(data.identities.data ?? []), ...(data.readiness.data && !data.readinessFromPage ? [data.readiness.data] : [])]
   const candidates = items.filter((identity, index, all) => identity.access_mode === 'virtual' && (identity.virtual_bucket_count === 0 || identity.credential_id === readinessIdentityId) && all.findIndex(candidate => candidate.credential_id === identity.credential_id) === index)
   const selected = candidates.filter(identity => selection.has(identity.s3_access_key))
+  // Keys that are no longer cleanup candidates on the displayed page are dropped, not remembered,
+  // so a returning identity can never reclaim a slot and the selection never exceeds the limit.
+  if (selected.length !== selection.size) setSelection(new Set(selected.map(identity => identity.s3_access_key)))
 
   function toggle(accessKey: string) {
     setResult(null)
     setFailures([])
+    setLimitReached(!selection.has(accessKey) && selected.length >= batchOperationLimit)
     setSelection(current => {
       const next = new Set(current)
       if (next.has(accessKey)) next.delete(accessKey)
-      else if (next.size < batchOperationLimit) next.add(accessKey)
+      else if (candidates.filter(identity => current.has(identity.s3_access_key)).length < batchOperationLimit) next.add(accessKey)
       return next
     })
   }
 
   function selectListed() {
     setFailures([])
+    setLimitReached(false)
     setSelection(new Set(candidates.slice(0, batchOperationLimit).map(identity => identity.s3_access_key)))
   }
 
   async function run() {
     if (pending || selected.length === 0) return
+    setLimitReached(false)
     const targets = [...selected]
     const shown = reviewed
     await mutation.submit(() => runBoundedBatch(targets, async identity => {
@@ -97,16 +104,16 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   }
 
   return {
-    candidates, selected, selection, open, result, failures,
+    candidates, selected, selection, open, result, failures, limitReached,
     toggle, selectListed, run,
     openDialog: () => {
       setReviewed(new Map(selected.flatMap(identity => identity.credential_id ? [[identity.credential_id, { mappings: identity.virtual_bucket_count, attachments: identity.policy_attachment_count }] as const] : [])))
       setOpen(true)
     },
     closeDialog: () => setOpen(false),
-    clearSelection: () => setSelection(new Set()),
+    clearSelection: () => { setLimitReached(false); setSelection(new Set()) },
     /** Semantic navigation boundary: drop the selection and close the bulk confirmation. */
-    reset: () => { setSelection(new Set()); setOpen(false) },
+    reset: () => { setLimitReached(false); setSelection(new Set()); setOpen(false) },
   }
 }
 

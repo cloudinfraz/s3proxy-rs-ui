@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T005 (US2): page-scoped summary, per-run limit, partial-selection notice, announced refusal, other-pages hint.
 // Page-level: real page, components, queries and router; only `invokeOperation` is replaced (see the fixtures).
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invokeOperation } from '../../api/operations'
 import { active, backend, checkbox, checkedKeys, deleteSelected, id, identityRow, loaded, renderPage, resetBackend, seedTwentyFiveCandidates, selectListed } from './IdentitiesPage.cleanup.fixtures'

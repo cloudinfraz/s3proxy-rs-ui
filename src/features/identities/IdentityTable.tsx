@@ -3,7 +3,7 @@ import { DataTable } from '../../components/control'
 import { directMappingRows } from './direct-mappings'
 import { dependencyCounts, type Identity, type IdentityAction } from './identity-view'
 
-export function IdentityTable({ rows, loading, directMappingsOnly, selectable, isSelected, toggle, view, act }: {
+export function IdentityTable({ rows, loading, directMappingsOnly, selectable, isSelected, toggle, describedBy, view, act }: {
   rows: readonly Identity[]
   loading: boolean
   directMappingsOnly: boolean
@@ -11,11 +11,13 @@ export function IdentityTable({ rows, loading, directMappingsOnly, selectable, i
   selectable: ReadonlySet<string>
   isSelected: (accessKey: string) => boolean
   toggle: (accessKey: string) => void
+  /** Ids of the limit text and notice that describe the selection controls. */
+  describedBy?: string
   view: (identity: Identity) => void
   act: (action: IdentityAction) => void
 }) {
   return <DataTable rows={directMappingsOnly ? directMappingRows([...rows]) : [...rows]} rowKey={identity => identity.credential_id ?? identity.s3_access_key} loading={loading} columns={[
-    ...(!directMappingsOnly && selectable.size > 0 ? [{ label: 'Select', value: (identity: Identity) => selectable.has(identity.s3_access_key) ? <input type="checkbox" aria-label={`Select ${identity.s3_access_key} for cleanup`} checked={isSelected(identity.s3_access_key)} onChange={() => toggle(identity.s3_access_key)} /> : null }] : []),
+    ...(!directMappingsOnly && selectable.size > 0 ? [{ label: 'Select', value: (identity: Identity) => selectable.has(identity.s3_access_key) ? <input type="checkbox" aria-label={`Select ${identity.s3_access_key} for cleanup`} aria-describedby={describedBy} checked={isSelected(identity.s3_access_key)} onChange={() => toggle(identity.s3_access_key)} /> : null }] : []),
     { label: 'Access key', value: identity => <code>{identity.s3_access_key}</code> },
     { label: 'Mode', value: identity => identity.access_mode },
     { label: 'Azure account', value: identity => identity.azure_account },
