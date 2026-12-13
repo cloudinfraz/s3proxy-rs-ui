@@ -156,10 +156,9 @@ Confirm that your ingress controller, gateway, or administrative client has the
 appropriate label before enabling the policy. Rendering without the policy does
 not remove a previously applied NetworkPolicy, and neither does the deployment
 workflow. The default `network_policy_enabled=false` leaves existing isolation
-under operator control; it does not disable isolation. Production deployments
-with this option require an existing `allow-ui-admin` policy before applying
-resources. For the first production deployment, provision the policy separately
-or explicitly set `network_policy_enabled=true` after configuring access labels.
+under operator control; it does not disable isolation, and the workflow does not
+require a policy to exist. In the dev AKS environment no UI NetworkPolicy is in
+place today, so UI pods are not network-isolated.
 The cluster network plugin must enforce NetworkPolicy; operators must verify
 the existing policy rules and actual allowed/denied traffic independently.
 
@@ -201,22 +200,29 @@ default seccomp profile.
 
 ## GitHub release workflows
 
+This project has exactly one deployment environment: the dev environment, AKS
+cluster context `aks-storage-test`, namespace `s3proxy`. There is no separate
+staging or production environment. In GitHub its environment is named
+`staging` for historical reasons; that name is the dev AKS environment, not a
+staging tier.
+
 **Publish UI image** and **Deploy UI** run only from `main` in the canonical
-repository and accept only the `staging` and `production` environments. Before
-Azure login they verify that the requested source revision belongs to `main`.
-**Deploy UI** accepts only the exact Cosign identity of **Publish UI image** at
-`refs/heads/main`, not signatures from arbitrary branches or tags.
+repository and accept only the `staging` GitHub environment (the dev AKS
+environment). Before Azure login they verify that the requested source revision
+belongs to `main`. **Deploy UI** accepts only the exact Cosign identity of
+**Publish UI image** at `refs/heads/main`, not signatures from arbitrary branches
+or tags.
 
 Both image publication entrypoints use `scripts/release/validate-ui.sh` for
 dependency audit, pinned API contract validation, lint, unit/deployment/release
 tests, build, and browser acceptance. ACR validation runs in a separate job with
-only `contents: read`, no protected environment, and no OIDC permission. Only
-after success does the protected publisher download the validated static assets,
+only `contents: read`, no GitHub environment, and no OIDC permission. Only
+after success does the environment-scoped publisher download the validated static assets,
 build the image without npm execution, scan it, and sign its immutable digest.
 GitHub Release also reuses its validation job's static assets instead of
 rebuilding them in the privileged publishing job.
 
-Each protected `staging` or `production` GitHub environment requires:
+The `staging` GitHub environment requires:
 
 | Type | Name | Purpose |
 | --- | --- | --- |
@@ -227,21 +233,59 @@ Each protected `staging` or `production` GitHub environment requires:
 | Variable | `S3PROXY_AKS_NAME` | AKS cluster name |
 | Variable | `S3PROXY_AKS_RG` | AKS resource group |
 
-The Azure identity must trust the environment-specific GitHub OIDC subject. For
-staging, it is:
+The Azure identity must trust the environment-specific GitHub OIDC subject:
 
 ```text
 repo:cloudinfraz/s3proxy-rs-ui:environment:staging
 ```
 
-Configure an equivalent protected subject for production. Restrict both GitHub
-environments to the protected `main` branch, require production approval, and
-disable approval bypass where available. These server-side protections are
-required: workflow checks alone cannot stop an actor who can modify a workflow
-on another branch from removing those checks. Protect workflow and release-script
-changes through review. Grant only the ACR and AKS permissions required by the
-workflows; prefer separate publishing and deployment identities. These settings
-are managed outside this repository and are not provisioned by the workflows.
+The `staging` GitHub environment is protected server-side:
+
+- a required reviewer approves each deployment job;
+- the deployment branch policy allows only the `main` branch, with no tag rules;
+- administrators cannot bypass these rules.
+
+Verify the configured protection with:
+
+```bash
+gh api repos/cloudinfraz/s3proxy-rs-ui/environments/staging
+gh api repos/cloudinfraz/s3proxy-rs-ui/environments/staging/deployment-branch-policies
+```
+
+Expected: a `required_reviewers` protection rule, `can_admins_bypass: false`,
+`deployment_branch_policy.custom_branch_policies: true`, and exactly one branch
+policy, `main` of type `branch`, with no `tag` entries.
+
+These server-side protections are required: workflow checks alone cannot stop an
+actor who can modify a workflow on another branch from removing those checks.
+Protect workflow and release-script changes through review. Grant only the ACR
+and AKS permissions required by the workflows; prefer separate publishing and
+deployment identities. These settings are managed outside this repository and
+are not provisioned by the workflows.
+
+If the environment protection or configuration ever has to change, never leave an
+unprotected window:
+
+1. Pause publication: stop both the manual dispatch and the reusable-workflow
+   (`workflow_call`) entry points of **Publish UI image** and **Deploy UI**, and
+   let queued or running jobs drain or cancel them.
+2. Before resuming, verify the required reviewer, that the actual deployment
+   branch allowlist is `main` only with no tags, that the required variables and
+   secrets are present, and that the Azure OIDC federated credential subject
+   matches the environment name.
+3. Keep the current protected environment and its credentials until any
+   replacement configuration is verified.
+4. To roll back, stay paused until `main` again references the original protected
+   environment, re-verify its protection and configuration, then resume.
+5. If protection cannot be kept, stay paused. Never restore service by removing
+   protection rules.
+
+The workflows accept only the `staging` environment name. **Publish UI image**
+checks it in the validation job, which has no GitHub environment, before the
+environment-bound publish job starts. **Deploy UI** called as a reusable workflow
+binds its job to the passed environment name first (GitHub creates a missing
+environment without protection) and only then rejects a wrong name, before Azure
+login, so no cloud credential is requested.
 
 ## Rollback
 

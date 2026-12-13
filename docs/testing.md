@@ -136,7 +136,9 @@ create or revoke administrator material.
 - Use only a disposable local environment: separately managed disposable
   PostgreSQL and Redis, plus a built s3proxy backend at `http://127.0.0.1:8080`
   whose database permits administrator bootstrap.
-- Never point it at production, staging, a shared service, or data you must keep.
+- Never point it at the dev AKS environment, a shared service, or data you must
+  keep. The dev AKS cluster is exercised only through the approved
+  credential-bearing AKS live Job below.
 
 ```bash
 npm run build
@@ -252,8 +254,8 @@ each suite's test root, browser matrix, server, and artifact policy stay explici
   inspect, upload, or publish `job.log` or any browser output that may contain
   cookies, CSRF tokens, keys, private endpoints, or request data; if such an artifact exists, delete it uninspected and
   rotate potentially exposed credentials through an operator-controlled process.
-- Live tests need a disposable backend; never run them against production,
-  staging, shared services, or retained data.
+- Live tests need a disposable backend, or the dev AKS cluster through the approved
+  AKS live Job; never run them against shared services or retained data.
 - The AKS live approval phrase is an execution interlock; run that Job only with
   the environment owner's authorization for the specific run.
 - Deployment is CI/CD-only. Local scripts render and validate manifests; they do
