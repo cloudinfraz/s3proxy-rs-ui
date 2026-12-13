@@ -273,7 +273,11 @@ unprotected window:
    branch allowlist is `main` only with no tags, that the required variables and
    secrets are present, and that the Azure OIDC federated credential subject
    matches the environment name.
-3. If protection cannot be kept, stay paused. Never restore service by removing
+3. Keep the current protected environment and its credentials until any
+   replacement configuration is verified.
+4. To roll back, stay paused until `main` again references the original protected
+   environment, re-verify its protection and configuration, then resume.
+5. If protection cannot be kept, stay paused. Never restore service by removing
    protection rules.
 
 The workflows accept only the `staging` environment name. **Publish UI image**
