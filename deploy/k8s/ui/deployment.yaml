@@ -43,7 +43,7 @@ spec:
             - name: http
               containerPort: 8080
           startupProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /healthz, port: http}
             periodSeconds: 5
             failureThreshold: 30
           readinessProbe:

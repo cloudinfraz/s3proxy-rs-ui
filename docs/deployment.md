@@ -154,10 +154,30 @@ the existing policy rules and actual allowed/denied traffic independently.
 
 ## Runtime contract
 
-- `/health` checks that the UI Nginx process is serving requests.
-- `/healthz` checks that the UI Nginx process is serving requests.
+- `/health` is the readiness check. Nginx makes a subrequest to the control service's
+  public, unauthenticated `GET /health` (`publicHealth` in `contracts/admin-openapi.json`)
+  and returns `200 {"status":"healthy"}` only if the backend answers exactly `200`. Any
+  other upstream status (including other 2xx, 3xx, 401, 4xx, 5xx) and any unreachable
+  backend return `503 {"status":"unavailable"}`. The synthesized failure carries no upstream
+  body or headers (including `WWW-Authenticate`), and no cookies, `Authorization` header,
+  or request body are forwarded. The route is verified in the backend source and OpenAPI
+  (pinned revision and `main`); the deployed artifact and route are not verified by this
+  repository's tests. The backend route is a process/reachability check: it does not verify
+  PostgreSQL (that is authenticated `/admin/health`, which Nginx cannot call).
+- `/healthz` is the liveness check: a local Nginx `200` that never depends on the backend.
 - `/admin/ui/` serves the single-page application.
 - `/admin/*` is proxied to `http://s3proxy-control:8081`.
+
+The Nginx subrequest uses `proxy_connect_timeout 2s` and `proxy_read_timeout 2s`. These are
+per-operation idle limits, not a total deadline: a backend that keeps sending bytes slowly
+can outlast them. The readiness probe `timeoutSeconds: 3` is the only total deadline, so it
+must stay at or above the Nginx idle timeouts. With `periodSeconds: 10` and
+`failureThreshold: 3`, a backend outage removes a pod from endpoints after about 30 seconds.
+
+Kubernetes probes (`deploy/k8s/ui/deployment.yaml`): `startupProbe` and `livenessProbe` use
+`/healthz` and `readinessProbe` uses `/health`. A backend-only outage therefore removes UI
+pods from Service endpoints without restarting them; pods recover automatically when the
+backend returns.
 
 Backend and control-plane probes must use backend `/health` or authenticated `/admin/health`.
 Never use `/admin/ui/readiness` as a Kubernetes, load-balancer, or startup probe: it performs
