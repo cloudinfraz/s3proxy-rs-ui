@@ -1,0 +1,212 @@
+import { expect, test, type Page } from '@playwright/test'
+import type { components } from '../../src/api/schema'
+import { mockControlApi, navigateTo, policySummaryFixture } from './control-fixtures'
+
+type Summary = components['schemas']['AdminPolicySummary']
+
+// Page order: 1 unattached, 2 attached to an identity, 3 unattached, 4 built in, 5 unattached, 6 attached to a role, 7 unattached.
+const rows: Summary[] = [
+  policySummaryFixture(1),
+  policySummaryFixture(2, { credential_attachment_count: 2 }),
+  policySummaryFixture(3),
+  policySummaryFixture(4, { built_in: true, deletable: false, name: 'BuiltInSynthetic' }),
+  policySummaryFixture(5),
+  policySummaryFixture(6, { role_attachment_count: 1 }),
+  policySummaryFixture(7),
+]
+
+const token = (row: Summary) => String(Number(row.id.slice(-4)) - 400).padStart(64, 'a')
+
+async function mockPolicyCleanup(page: Page, pageRows: Summary[] = rows, nextAfterId: string | null = null) {
+  const verify = await mockControlApi(page)
+  const deleted = new Set<string>()
+  const requests: string[] = []
+  const unexpected: string[] = []
+  await page.route('**/admin/ui/policies**', route => {
+    const request = route.request()
+    if (!['fetch', 'xhr'].includes(request.resourceType())) return route.fallback()
+    const url = new URL(request.url())
+    const method = request.method()
+    if (url.pathname === '/admin/ui/policies' && method === 'GET') {
+      return route.fulfill({ json: { items: pageRows.filter(row => !deleted.has(row.id)), next_after_id: nextAfterId, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] })
+    }
+    const id = url.pathname.replace('/admin/ui/policies/', '')
+    const row = pageRows.find(candidate => candidate.id === id)
+    if (!row) { unexpected.push(`${method} ${url.pathname}`); return route.abort() }
+    requests.push(`${method} ${url.pathname}`)
+    if (method === 'GET') return route.fulfill({ json: { policy: row, document: { Version: '2012-10-17', Statement: [] }, impact_token: token(row) } satisfies components['schemas']['AdminPolicyDetail'] })
+    if (method === 'DELETE') {
+      expect(request.headers()['x-csrf-token']).toBe('synthetic-csrf')
+      expect(request.postDataJSON()).toEqual({ expected_impact_token: token(row) })
+      deleted.add(row.id)
+      return route.fulfill({ json: { changed: true, deleted: true, detail: null } satisfies components['schemas']['AdminPolicyMutationResult'] })
+    }
+    unexpected.push(`${method} ${url.pathname}`)
+    return route.abort()
+  })
+  return { requests, deleted, hide(id: string) { deleted.add(id) }, show(id: string) { deleted.delete(id) }, verify() { expect(unexpected).toEqual([]); verify() } }
+}
+
+test('policy bulk cleanup rechecks then deletes exactly the selected policies in order', async ({ page }) => {
+  const state = await mockPolicyCleanup(page)
+  await page.goto('/admin/ui/')
+  await navigateTo(page, 'Policies')
+  await expect(page.getByRole('checkbox')).toHaveCount(4)
+  await expect(page.getByRole('checkbox', { name: 'Select BuiltInSynthetic for cleanup' })).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'Select CleanupPolicy02 for cleanup' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await expect(page.getByRole('button', { name: 'Delete selected (4)' })).toBeVisible()
+  await page.getByRole('checkbox', { name: 'Select CleanupPolicy05 for cleanup' }).uncheck()
+  await expect(page.getByRole('button', { name: 'Delete selected (3)' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Delete selected (3)' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete unattached policies' })
+  await expect(dialog.getByRole('listitem')).toHaveText([
+    'CleanupPolicy01: 0 identity attachments, 0 role attachments',
+    'CleanupPolicy03: 0 identity attachments, 0 role attachments',
+    'CleanupPolicy07: 0 identity attachments, 0 role attachments',
+  ])
+  expect(state.requests).toEqual([])
+  await dialog.getByRole('button', { name: 'Delete 3 policies' }).click()
+
+  await expect(page.getByRole('status').filter({ hasText: 'deleted' })).toHaveText('3 deleted, 0 failed, 0 need verification.')
+  const path = (index: number) => `/admin/ui/policies/${policySummaryFixture(index).id}`
+  expect(state.requests).toEqual([1, 3, 7].flatMap(index => [`GET ${path(index)}`, `DELETE ${path(index)}`]))
+  expect([...state.deleted]).toEqual([1, 3, 7].map(index => policySummaryFixture(index).id))
+  await expect(page.getByText('CleanupPolicy05', { exact: true })).toBeVisible()
+  await expect(page.getByText('CleanupPolicy01', { exact: true })).toHaveCount(0)
+  state.verify()
+})
+
+async function openPolicies(page: Page) {
+  await page.goto('/admin/ui/')
+  await navigateTo(page, 'Policies')
+}
+
+test('page summary is labelled for this page and the other-pages hint follows next_after_id', async ({ page }) => {
+  const state = await mockPolicyCleanup(page, rows, '00000000-0000-4000-8000-000000000999')
+  await openPolicies(page)
+  await expect(page.getByText('4 unattached of 7 policies on this page')).toBeVisible()
+  await expect(page.getByText('attached to identities: 1, attached to roles: 1, built in: 1')).toBeVisible()
+  await expect(page.getByText('Up to 20 per run')).toBeVisible()
+  await expect(page.getByText('Other pages may contain more unattached policies')).toBeVisible()
+  state.verify()
+})
+
+test('more candidates than the per-run limit: partial-selection notice and an announced refusal of the 21st', async ({ page }) => {
+  const many = Array.from({ length: 34 }, (_, index) => policySummaryFixture(index + 1))
+  const state = await mockPolicyCleanup(page, many)
+  await openPolicies(page)
+  await expect(page.getByText('34 unattached of 34 policies on this page')).toBeVisible()
+  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
+  await expect(page.getByText('20 of 34 unattached policies on this page selected; select the rest after this run')).toBeVisible()
+  const twentyFirst = page.getByRole('checkbox', { name: 'Select CleanupPolicy21 for cleanup' })
+  await twentyFirst.check({ force: true }).catch(() => {})
+  await expect(twentyFirst).not.toBeChecked()
+  await expect(page.getByText('Limit of 20 per run reached; the policy was not selected.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
+  expect(state.requests).toEqual([])
+  state.verify()
+})
+
+test('a page without candidates shows no selection controls', async ({ page }) => {
+  const state = await mockPolicyCleanup(page, rows.filter(row => row.credential_attachment_count > 0 || row.role_attachment_count > 0 || !row.deletable), '00000000-0000-4000-8000-000000000999')
+  await openPolicies(page)
+  await expect(page.getByText('No unattached policies on this page')).toBeVisible()
+  await expect(page.getByText('Other pages may contain more unattached policies')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Select unattached' })).toHaveCount(0)
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  state.verify()
+})
+
+test('keyboard only: select, open the confirmation, cancel, and focus returns to the trigger', async ({ page }) => {
+  const state = await mockPolicyCleanup(page)
+  await openPolicies(page)
+  const selectAll = page.getByRole('button', { name: 'Select unattached' })
+  await selectAll.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Delete selected (4)' })).toBeVisible()
+  const first = page.getByRole('checkbox', { name: 'Select CleanupPolicy01 for cleanup' })
+  await first.focus()
+  await page.keyboard.press('Space')
+  await expect(first).not.toBeChecked()
+  await page.keyboard.press('Space')
+  await expect(first).toBeChecked()
+  const trigger = page.getByRole('button', { name: 'Delete selected (4)' })
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('alertdialog', { name: 'Delete unattached policies' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('button', { name: /Delete 4 policies/ })).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  expect(state.requests).toEqual([])
+  state.verify()
+})
+
+test('WCAG 2.2: new and selection controls meet target size (2.5.8) and are not obscured when focused (2.4.11)', async ({ page }) => {
+  const state = await mockPolicyCleanup(page)
+  await openPolicies(page)
+  const controls = [page.getByRole('button', { name: 'Select unattached' }), ...(await page.getByRole('checkbox').all())]
+  // 2.5.8 over every visible target in the policy section (adjacent rows, toolbar, row actions, pagination):
+  // a target is at least 24x24 CSS px, or a 24px circle on its center touches no other target (or that target's own circle).
+  const violations = await page.locator('.policy-section').evaluate(section => {
+    const targets = [...section.querySelectorAll<HTMLElement>('button, input, a[href], [role="button"]')]
+      .map(element => ({ label: element.getAttribute('aria-label') ?? element.textContent?.trim() ?? element.tagName, rect: element.getBoundingClientRect() }))
+      .filter(target => target.rect.width > 0 && target.rect.height > 0)
+    const found: string[] = []
+    for (const target of targets) {
+      if (target.rect.width >= 24 && target.rect.height >= 24) continue
+      const cx = target.rect.left + target.rect.width / 2
+      const cy = target.rect.top + target.rect.height / 2
+      for (const other of targets) {
+        if (other === target) continue
+        const small = other.rect.width < 24 || other.rect.height < 24
+        const distance = small
+          ? Math.hypot(cx - (other.rect.left + other.rect.width / 2), cy - (other.rect.top + other.rect.height / 2))
+          : Math.hypot(Math.max(other.rect.left - cx, 0, cx - other.rect.right), Math.max(other.rect.top - cy, 0, cy - other.rect.bottom)) + 12
+        if (distance < 24) found.push(`${target.label} / ${other.label}`)
+      }
+    }
+    return { count: targets.length, found }
+  })
+  expect(violations.count).toBeGreaterThan(10)
+  expect(violations.found, 'undersized targets without 24px spacing').toEqual([])
+  for (const control of controls) {
+    await control.scrollIntoViewIfNeeded()
+    await control.focus()
+    const unobscured = await control.evaluate(element => {
+      const rect = element.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return hit === element || element.contains(hit)
+    })
+    expect(unobscured, 'focused control is the topmost element at its center').toBe(true)
+  }
+  state.verify()
+})
+
+test('a policy missing during a refresh does not reclaim its slot when it returns: selection never exceeds 20', async ({ page }) => {
+  const many = Array.from({ length: 34 }, (_, index) => policySummaryFixture(index + 1))
+  const state = await mockPolicyCleanup(page, many)
+  await openPolicies(page)
+  await page.getByRole('button', { name: 'Select unattached' }).click()
+  state.hide(many[0].id)
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.getByRole('button', { name: 'Delete selected (19)' })).toBeVisible()
+  await page.getByRole('checkbox', { name: 'Select CleanupPolicy21 for cleanup' }).check()
+  await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
+  state.show(many[0].id)
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.getByRole('checkbox', { name: 'Select CleanupPolicy01 for cleanup' })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Select CleanupPolicy01 for cleanup' })).not.toBeChecked()
+  await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: /for cleanup/ }).and(page.locator(':checked'))).toHaveCount(20)
+  expect(state.requests).toEqual([])
+  state.verify()
+})

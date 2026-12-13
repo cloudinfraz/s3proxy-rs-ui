@@ -59,3 +59,18 @@ test('authenticated pages and critical dialogs are accessible', async ({ page })
 
   verifyRequests()
 })
+
+test('policy cleanup summary, selection and confirmation are accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  await expect(page.getByText('1 unattached of 1 policies on this page')).toBeVisible()
+  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await expect(page.getByRole('button', { name: 'Delete selected (1)' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Delete selected (1)' }).click()
+  await expect(page.getByRole('alertdialog', { name: 'Delete unattached policies' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  verifyRequests()
+})
