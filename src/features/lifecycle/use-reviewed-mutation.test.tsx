@@ -200,4 +200,119 @@ describe('useReviewedMutation', () => {
     await running
     expect(onSuccess).not.toHaveBeenCalled()
   })
+  describe('prepare (request that produces the review)', () => {
+    it('stores a frozen snapshot of the result as the review and reports it before it becomes visible', async () => {
+      const { result } = setup()
+      const live: Review = { name: 'a', nested: { token: 't1' } }
+      const onPrepared = vi.fn()
+      await act(() => result.current.prepare(async () => live, { onPrepared, toError }))
+      live.nested.token = 'changed'
+      expect(result.current.state.status).toBe('reviewed')
+      expect(result.current.review).toEqual(review)
+      expect(Object.isFrozen(result.current.review?.nested)).toBe(true)
+      expect(onPrepared).toHaveBeenCalledWith(review)
+    })
+
+    it('is pending without a review while running, and a rejection leaves no review', async () => {
+      const { result } = setup()
+      const slow = deferred<Review>()
+      let running!: Promise<boolean>
+      act(() => { running = result.current.prepare(() => slow.promise, { toError }) })
+      expect(result.current).toMatchObject({ pending: true, review: null })
+      await act(async () => { slow.reject(new Error('read failed')); await running })
+      expect(result.current).toMatchObject({ pending: false, review: null })
+      expect(result.current.error?.message).toBe('read failed')
+    })
+
+    it('fails synchronously for a synchronous throw without an intermediate pending render', async () => {
+      const { result } = setup()
+      const seen: string[] = []
+      const { result: probe } = renderHook(() => { const mutation = useReviewedMutation<Review>(); seen.push(mutation.state.status); return mutation })
+      await act(() => probe.current.prepare(() => { throw new Error('invalid') }, { toError }))
+      expect(seen).not.toContain('pending')
+      expect(probe.current.error?.message).toBe('invalid')
+      expect(result.current.state.status).toBe('idle')
+    })
+
+    it('refuses to prepare while pending or stale, and moves to stale on a conflict', async () => {
+      const { result } = setup()
+      const slow = deferred<Review>()
+      let running!: Promise<boolean>
+      act(() => { running = result.current.prepare(() => slow.promise, { toError, isConflict }) })
+      const second = vi.fn()
+      let accepted = true
+      await act(async () => { accepted = await result.current.prepare(second, { toError }) })
+      expect(accepted).toBe(false)
+      expect(second).not.toHaveBeenCalled()
+      await act(async () => { slow.reject(new Conflict('changed')); await running })
+      expect(result.current.stale).toBe(true)
+      await act(async () => { accepted = await result.current.prepare(second, { toError }) })
+      expect(accepted).toBe(false)
+    })
+
+    it('drops a late preparation after reset, input change (A -> B -> A) and unmount', async () => {
+      const { result, rerender, unmount } = setup({ inputKey: 'a' })
+      const late = deferred<Review>()
+      const onPrepared = vi.fn()
+      let running!: Promise<boolean>
+      act(() => { running = result.current.prepare(() => late.promise, { onPrepared, toError }) })
+      rerender({ inputKey: 'b' })
+      rerender({ inputKey: 'a' })
+      await act(async () => { late.resolve(review); await running })
+      expect(onPrepared).not.toHaveBeenCalled()
+      expect(result.current.state.status).toBe('idle')
+      const lateAfterReset = deferred<Review>()
+      act(() => { running = result.current.prepare(() => lateAfterReset.promise, { onPrepared, toError }) })
+      act(() => result.current.reset())
+      await act(async () => { lateAfterReset.resolve(review); await running })
+      expect(onPrepared).not.toHaveBeenCalled()
+      const lateAfterUnmount = deferred<Review>()
+      act(() => { running = result.current.prepare(() => lateAfterUnmount.promise, { onPrepared, toError }) })
+      unmount()
+      lateAfterUnmount.resolve(review)
+      await running
+      expect(onPrepared).not.toHaveBeenCalled()
+    })
+
+    it('does not let a superseded preparation overwrite the newer one', async () => {
+      const { result } = setup()
+      const first = deferred<Review>()
+      const second = deferred<Review>()
+      let one!: Promise<boolean>
+      let two!: Promise<boolean>
+      act(() => { one = result.current.prepare(() => first.promise, { toError }) })
+      act(() => result.current.reset())
+      act(() => { two = result.current.prepare(() => second.promise, { toError }) })
+      await act(async () => { first.resolve({ name: 'old', nested: { token: 'x' } }); await one })
+      expect(result.current.pending).toBe(true)
+      await act(async () => { second.resolve(review); await two })
+      expect(result.current.review).toEqual(review)
+    })
+  })
+
+  describe('dropReviewOnFailure and onFailed', () => {
+    it('drops the review on an ordinary failure when asked, so a new review is required', async () => {
+      const { result } = setup()
+      act(() => result.current.setReview(review))
+      const onFailed = vi.fn()
+      await act(() => result.current.submit(async () => { throw new Error('nope') }, { onSuccess: vi.fn(), toError, isConflict, dropReviewOnFailure: true, onFailed }))
+      expect(result.current).toMatchObject({ review: null, pending: false })
+      expect(result.current.error?.message).toBe('nope')
+      expect(onFailed).toHaveBeenCalledTimes(1)
+      act(() => result.current.setReview(review))
+      expect(result.current.review).toEqual(review)
+      expect(result.current.error).toBeNull()
+    })
+
+    it('does not run onFailed for a superseded request', async () => {
+      const { result } = setup()
+      const late = deferred()
+      const onFailed = vi.fn()
+      let running!: Promise<boolean>
+      act(() => { running = result.current.submit(() => late.promise, { onSuccess: vi.fn(), toError, isConflict, onFailed }) })
+      act(() => result.current.reset())
+      await act(async () => { late.reject(new Error('late')); await running })
+      expect(onFailed).not.toHaveBeenCalled()
+    })
+  })
 })

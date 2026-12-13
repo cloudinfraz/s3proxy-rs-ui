@@ -70,4 +70,15 @@ describe('mutation state model', () => {
     expect(apply({ status: 'stale', error: boom }, { type: 'reset' })).toBe(idleMutation)
     expect(apply(apply(idleMutation, { type: 'begin' }), { type: 'reset' })).toBe(idleMutation)
   })
+  it('ends a prepare request in reviewed when the success event carries a review', () => {
+    const pending = apply(idleMutation, { type: 'begin' })
+    expect(apply(pending, { type: 'succeed', review })).toEqual({ status: 'reviewed', review })
+    expect(apply(idleMutation, { type: 'succeed', review })).toBe(idleMutation)
+  })
+
+  it('drops the review on failure only when asked', () => {
+    const pending = apply(idleMutation, { type: 'review', review }, { type: 'begin' })
+    expect(apply(pending, { type: 'fail', error: boom, dropReview: true })).toEqual({ status: 'failed', error: boom, review: null })
+    expect(apply(pending, { type: 'fail', error: boom })).toEqual({ status: 'failed', error: boom, review })
+  })
 })
