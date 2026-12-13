@@ -8,6 +8,24 @@ import { fileURLToPath } from 'node:url'
 const methods = new Set(['get', 'put', 'post', 'delete', 'patch', 'head', 'options', 'trace'])
 const contractId = 'urn:s3proxy:admin-openapi'
 
+// Schemas that carry arbitrary JSON (policy/trust documents) or a whole OpenAPI document.
+// A successful response that can reach one of these is document-bearing and gets the larger,
+// reviewed byte budget; every other response gets the ordinary page/object budget.
+const documentSchemas = new Set(['JsonValue', 'OpenApiDocument'])
+
+function reachesDocumentSchema(node, schemas, seen = new Set()) {
+  if (!node || typeof node !== 'object') return false
+  if (Array.isArray(node)) return node.some(item => reachesDocumentSchema(item, schemas, seen))
+  if (typeof node.$ref === 'string') {
+    const name = node.$ref.split('/').pop()
+    if (documentSchemas.has(name)) return true
+    if (seen.has(name)) return false
+    seen.add(name)
+    return reachesDocumentSchema(schemas?.[name], schemas, seen)
+  }
+  return Object.values(node).some(value => reachesDocumentSchema(value, schemas, seen))
+}
+
 function validatorName(operationId, status) {
   return `validate_${operationId.replaceAll(/[^A-Za-z0-9_$]/g, '_')}_${status}`
 }
@@ -38,7 +56,10 @@ export function collectOperations(document) {
             : { status: Number(status), kind: 'empty' }
         })
       if (successes.length === 0) throw new Error(`${operationId} must define a successful response`)
-      operations.push({ operationId, method: method.toUpperCase(), path, successes })
+      const responseBudget = successes.some(success => success.kind === 'json' && reachesDocumentSchema(success.schema, document.components?.schemas))
+        ? 'document'
+        : 'object'
+      operations.push({ operationId, method: method.toUpperCase(), path, responseBudget, successes })
     }
   }
   return operations
@@ -78,9 +99,10 @@ export function generateArtifacts(document) {
   const metadata = Object.fromEntries(operations.map(operation => [operation.operationId, {
     method: operation.method,
     path: operation.path,
+    responseBudget: operation.responseBudget,
     successes: operation.successes.map(({ status, kind }) => ({ status, kind })),
   }]))
-  const operationSource = `// Generated from contracts/admin-openapi.json. Do not edit.\nimport type { operations as OpenApiOperations } from '../schema'\n\nexport type OperationId = keyof OpenApiOperations\nexport const operationMetadata = ${JSON.stringify(metadata, null, 2)} as const satisfies Record<OperationId, { readonly method: string; readonly path: string; readonly successes: readonly { readonly status: number; readonly kind: 'json' | 'empty' }[] }>\n`
+  const operationSource = `// Generated from contracts/admin-openapi.json. Do not edit.\nimport type { operations as OpenApiOperations } from '../schema'\n\nexport type OperationId = keyof OpenApiOperations\nexport const operationMetadata = ${JSON.stringify(metadata, null, 2)} as const satisfies Record<OperationId, { readonly method: string; readonly path: string; readonly responseBudget: 'object' | 'document'; readonly successes: readonly { readonly status: number; readonly kind: 'json' | 'empty' }[] }>\n`
   const validatorDeclaration = `// Generated from contracts/admin-openapi.json. Do not edit.\nexport type ResponseValidator = ((value: unknown) => boolean) & { errors?: readonly unknown[] | null }\nexport const responseValidators: Partial<Record<string, Readonly<Record<number, ResponseValidator>>>>\n`
   return { operations, operationSource, validators, validatorDeclaration }
 }

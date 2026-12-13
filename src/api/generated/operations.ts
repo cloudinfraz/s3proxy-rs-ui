@@ -6,6 +6,7 @@ export const operationMetadata = {
   "listAdminKeys": {
     "method": "GET",
     "path": "/admin/api-keys",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -16,6 +17,7 @@ export const operationMetadata = {
   "createAdminKey": {
     "method": "POST",
     "path": "/admin/api-keys",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 201,
@@ -26,6 +28,7 @@ export const operationMetadata = {
   "deleteAdminKey": {
     "method": "DELETE",
     "path": "/admin/api-keys/{key_name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -36,6 +39,7 @@ export const operationMetadata = {
   "getAdminKey": {
     "method": "GET",
     "path": "/admin/api-keys/{key_name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -46,6 +50,7 @@ export const operationMetadata = {
   "updateAdminKey": {
     "method": "PUT",
     "path": "/admin/api-keys/{key_name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -56,6 +61,7 @@ export const operationMetadata = {
   "listAuditEvents": {
     "method": "GET",
     "path": "/admin/audit",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -66,6 +72,7 @@ export const operationMetadata = {
   "listBackends": {
     "method": "GET",
     "path": "/admin/backends",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -76,6 +83,7 @@ export const operationMetadata = {
   "createBackend": {
     "method": "POST",
     "path": "/admin/backends",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 201,
@@ -86,6 +94,7 @@ export const operationMetadata = {
   "deleteBackend": {
     "method": "DELETE",
     "path": "/admin/backends/{name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -96,6 +105,7 @@ export const operationMetadata = {
   "getBackend": {
     "method": "GET",
     "path": "/admin/backends/{name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -106,6 +116,7 @@ export const operationMetadata = {
   "updateBackend": {
     "method": "PUT",
     "path": "/admin/backends/{name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -116,6 +127,7 @@ export const operationMetadata = {
   "bootstrapAdminKey": {
     "method": "POST",
     "path": "/admin/bootstrap/api-key",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -126,6 +138,7 @@ export const operationMetadata = {
   "deleteBucketPolicy": {
     "method": "DELETE",
     "path": "/admin/buckets/{bucket}/policy",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -136,6 +149,7 @@ export const operationMetadata = {
   "getBucketPolicy": {
     "method": "GET",
     "path": "/admin/buckets/{bucket}/policy",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -146,6 +160,7 @@ export const operationMetadata = {
   "setBucketPolicy": {
     "method": "PUT",
     "path": "/admin/buckets/{bucket}/policy",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -156,6 +171,7 @@ export const operationMetadata = {
   "getCapabilities": {
     "method": "GET",
     "path": "/admin/capabilities",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -166,6 +182,7 @@ export const operationMetadata = {
   "listCredentials": {
     "method": "GET",
     "path": "/admin/credentials",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -176,6 +193,7 @@ export const operationMetadata = {
   "createCredential": {
     "method": "POST",
     "path": "/admin/credentials",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 201,
@@ -186,6 +204,7 @@ export const operationMetadata = {
   "deleteCredential": {
     "method": "DELETE",
     "path": "/admin/credentials/{access_key}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -196,6 +215,7 @@ export const operationMetadata = {
   "getCredential": {
     "method": "GET",
     "path": "/admin/credentials/{access_key}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -206,6 +226,7 @@ export const operationMetadata = {
   "updateCredential": {
     "method": "PUT",
     "path": "/admin/credentials/{access_key}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -216,6 +237,7 @@ export const operationMetadata = {
   "attachPolicy": {
     "method": "POST",
     "path": "/admin/credentials/{access_key}/policies",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -230,6 +252,7 @@ export const operationMetadata = {
   "detachPolicy": {
     "method": "DELETE",
     "path": "/admin/credentials/{access_key}/policies/{name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -240,6 +263,7 @@ export const operationMetadata = {
   "rotateCredentialSecret": {
     "method": "POST",
     "path": "/admin/credentials/{credential_id}/rotate-secret",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -250,6 +274,7 @@ export const operationMetadata = {
   "adminHealth": {
     "method": "GET",
     "path": "/admin/health",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -260,6 +285,7 @@ export const operationMetadata = {
   "controlOpenApi": {
     "method": "GET",
     "path": "/admin/openapi.json",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -270,6 +296,7 @@ export const operationMetadata = {
   "listPolicies": {
     "method": "GET",
     "path": "/admin/policies",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -280,6 +307,7 @@ export const operationMetadata = {
   "createPolicy": {
     "method": "POST",
     "path": "/admin/policies",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 201,
@@ -290,6 +318,7 @@ export const operationMetadata = {
   "policyPreflight": {
     "method": "GET",
     "path": "/admin/policies/preflight",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -300,6 +329,7 @@ export const operationMetadata = {
   "deletePolicy": {
     "method": "DELETE",
     "path": "/admin/policies/{name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -310,6 +340,7 @@ export const operationMetadata = {
   "getPolicy": {
     "method": "GET",
     "path": "/admin/policies/{name}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -320,6 +351,7 @@ export const operationMetadata = {
   "updatePolicy": {
     "method": "PUT",
     "path": "/admin/policies/{name}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -330,6 +362,7 @@ export const operationMetadata = {
   "simulatePolicy": {
     "method": "POST",
     "path": "/admin/policy/simulate",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -340,6 +373,7 @@ export const operationMetadata = {
   "listRoles": {
     "method": "GET",
     "path": "/admin/roles",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -350,6 +384,7 @@ export const operationMetadata = {
   "createRole": {
     "method": "POST",
     "path": "/admin/roles",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 201,
@@ -360,6 +395,7 @@ export const operationMetadata = {
   "deleteRole": {
     "method": "DELETE",
     "path": "/admin/roles/{role_id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -370,6 +406,7 @@ export const operationMetadata = {
   "getRole": {
     "method": "GET",
     "path": "/admin/roles/{role_id}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -380,6 +417,7 @@ export const operationMetadata = {
   "setRoleEnabled": {
     "method": "PUT",
     "path": "/admin/roles/{role_id}/enabled",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -390,6 +428,7 @@ export const operationMetadata = {
   "attachRolePolicy": {
     "method": "POST",
     "path": "/admin/roles/{role_id}/policies",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -400,6 +439,7 @@ export const operationMetadata = {
   "detachRolePolicy": {
     "method": "DELETE",
     "path": "/admin/roles/{role_id}/policies/{policy_name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -410,6 +450,7 @@ export const operationMetadata = {
   "retireRoleSessions": {
     "method": "POST",
     "path": "/admin/roles/{role_id}/retire-sessions",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -420,6 +461,7 @@ export const operationMetadata = {
   "updateRoleSettings": {
     "method": "PUT",
     "path": "/admin/roles/{role_id}/settings",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -430,6 +472,7 @@ export const operationMetadata = {
   "updateRoleTrust": {
     "method": "PUT",
     "path": "/admin/roles/{role_id}/trust",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -440,6 +483,7 @@ export const operationMetadata = {
   "logout": {
     "method": "DELETE",
     "path": "/admin/session",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -450,6 +494,7 @@ export const operationMetadata = {
   "getSession": {
     "method": "GET",
     "path": "/admin/session",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -460,6 +505,7 @@ export const operationMetadata = {
   "login": {
     "method": "POST",
     "path": "/admin/session/login",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -470,6 +516,7 @@ export const operationMetadata = {
   "listBackendOptions": {
     "method": "GET",
     "path": "/admin/ui/backend-options",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -480,6 +527,7 @@ export const operationMetadata = {
   "getBackendOption": {
     "method": "GET",
     "path": "/admin/ui/backend-options/{backend_id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -490,6 +538,7 @@ export const operationMetadata = {
   "listBackendProjections": {
     "method": "GET",
     "path": "/admin/ui/backends",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -500,6 +549,7 @@ export const operationMetadata = {
   "createBackendForUi": {
     "method": "POST",
     "path": "/admin/ui/backends",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 201,
@@ -510,6 +560,7 @@ export const operationMetadata = {
   "getBackendProjection": {
     "method": "GET",
     "path": "/admin/ui/backends/{name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -520,6 +571,7 @@ export const operationMetadata = {
   "updateBackendForUi": {
     "method": "PUT",
     "path": "/admin/ui/backends/{name}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -530,6 +582,7 @@ export const operationMetadata = {
   "listAdminBucketPolicies": {
     "method": "GET",
     "path": "/admin/ui/bucket-policies",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -540,6 +593,7 @@ export const operationMetadata = {
   "deleteReviewedAdminDirectBucketPolicy": {
     "method": "DELETE",
     "path": "/admin/ui/bucket-policies/direct/{bucket}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -550,6 +604,7 @@ export const operationMetadata = {
   "getAdminDirectBucketPolicy": {
     "method": "GET",
     "path": "/admin/ui/bucket-policies/direct/{bucket}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -560,6 +615,7 @@ export const operationMetadata = {
   "updateReviewedAdminDirectBucketPolicy": {
     "method": "PUT",
     "path": "/admin/ui/bucket-policies/direct/{bucket}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -570,6 +626,7 @@ export const operationMetadata = {
   "deleteReviewedAdminVirtualBucketPolicy": {
     "method": "DELETE",
     "path": "/admin/ui/bucket-policies/virtual/{bucket_id}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -580,6 +637,7 @@ export const operationMetadata = {
   "getAdminVirtualBucketPolicy": {
     "method": "GET",
     "path": "/admin/ui/bucket-policies/virtual/{bucket_id}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -590,6 +648,7 @@ export const operationMetadata = {
   "updateReviewedAdminVirtualBucketPolicy": {
     "method": "PUT",
     "path": "/admin/ui/bucket-policies/virtual/{bucket_id}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -600,6 +659,7 @@ export const operationMetadata = {
   "listIdentityProjections": {
     "method": "GET",
     "path": "/admin/ui/identities",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -610,6 +670,7 @@ export const operationMetadata = {
   "getIdentityProjection": {
     "method": "GET",
     "path": "/admin/ui/identities/{credential_id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -620,6 +681,7 @@ export const operationMetadata = {
   "detachReviewedAdminIdentityPolicy": {
     "method": "DELETE",
     "path": "/admin/ui/identities/{credential_id}/policies",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -630,6 +692,7 @@ export const operationMetadata = {
   "listAdminIdentityPolicies": {
     "method": "GET",
     "path": "/admin/ui/identities/{credential_id}/policies",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -640,6 +703,7 @@ export const operationMetadata = {
   "attachReviewedAdminIdentityPolicy": {
     "method": "POST",
     "path": "/admin/ui/identities/{credential_id}/policies",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -650,6 +714,7 @@ export const operationMetadata = {
   "listIdentityProjectionPage": {
     "method": "GET",
     "path": "/admin/ui/identity-pages",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -660,6 +725,7 @@ export const operationMetadata = {
   "reviewMappingBackend": {
     "method": "GET",
     "path": "/admin/ui/mapping-backends/{id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -670,6 +736,7 @@ export const operationMetadata = {
   "getAdminOverview": {
     "method": "GET",
     "path": "/admin/ui/overview",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -680,6 +747,7 @@ export const operationMetadata = {
   "listAdminPolicies": {
     "method": "GET",
     "path": "/admin/ui/policies",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -690,6 +758,7 @@ export const operationMetadata = {
   "createAdminPolicy": {
     "method": "POST",
     "path": "/admin/ui/policies",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 201,
@@ -700,6 +769,7 @@ export const operationMetadata = {
   "preflightAdminPolicies": {
     "method": "GET",
     "path": "/admin/ui/policies/preflight",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -710,6 +780,7 @@ export const operationMetadata = {
   "simulateAdminIdentityPolicies": {
     "method": "POST",
     "path": "/admin/ui/policies/simulate",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -720,6 +791,7 @@ export const operationMetadata = {
   "validateAdminPolicyDraft": {
     "method": "POST",
     "path": "/admin/ui/policies/validate",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -730,6 +802,7 @@ export const operationMetadata = {
   "deleteReviewedAdminPolicy": {
     "method": "DELETE",
     "path": "/admin/ui/policies/{policy_id}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -740,6 +813,7 @@ export const operationMetadata = {
   "getAdminPolicy": {
     "method": "GET",
     "path": "/admin/ui/policies/{policy_id}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -750,6 +824,7 @@ export const operationMetadata = {
   "updateReviewedAdminPolicy": {
     "method": "PUT",
     "path": "/admin/ui/policies/{policy_id}",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -760,6 +835,7 @@ export const operationMetadata = {
   "getAdminReadiness": {
     "method": "GET",
     "path": "/admin/ui/readiness",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -770,6 +846,7 @@ export const operationMetadata = {
   "listRolePolicyOptions": {
     "method": "GET",
     "path": "/admin/ui/role-policies",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -780,6 +857,7 @@ export const operationMetadata = {
   "listAdminRoles": {
     "method": "GET",
     "path": "/admin/ui/roles",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -790,6 +868,7 @@ export const operationMetadata = {
   "createAdminRole": {
     "method": "POST",
     "path": "/admin/ui/roles",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 201,
@@ -800,6 +879,7 @@ export const operationMetadata = {
   "deleteReviewedRole": {
     "method": "DELETE",
     "path": "/admin/ui/roles/{role_id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -810,6 +890,7 @@ export const operationMetadata = {
   "getAdminRole": {
     "method": "GET",
     "path": "/admin/ui/roles/{role_id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -820,6 +901,7 @@ export const operationMetadata = {
   "setReviewedRoleEnabled": {
     "method": "PUT",
     "path": "/admin/ui/roles/{role_id}/enabled",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -830,6 +912,7 @@ export const operationMetadata = {
   "detachReviewedRolePolicy": {
     "method": "DELETE",
     "path": "/admin/ui/roles/{role_id}/policies",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -840,6 +923,7 @@ export const operationMetadata = {
   "attachReviewedRolePolicy": {
     "method": "POST",
     "path": "/admin/ui/roles/{role_id}/policies",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -850,6 +934,7 @@ export const operationMetadata = {
   "retireReviewedRoleSessions": {
     "method": "POST",
     "path": "/admin/ui/roles/{role_id}/retire-sessions",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -860,6 +945,7 @@ export const operationMetadata = {
   "updateReviewedRoleSettings": {
     "method": "PUT",
     "path": "/admin/ui/roles/{role_id}/settings",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -870,6 +956,7 @@ export const operationMetadata = {
   "replaceReviewedRoleTrust": {
     "method": "PUT",
     "path": "/admin/ui/roles/{role_id}/trust",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -880,6 +967,7 @@ export const operationMetadata = {
   "listVirtualMappings": {
     "method": "GET",
     "path": "/admin/ui/virtual-buckets",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -890,6 +978,7 @@ export const operationMetadata = {
   "createVirtualMapping": {
     "method": "POST",
     "path": "/admin/ui/virtual-buckets",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 201,
@@ -900,6 +989,7 @@ export const operationMetadata = {
   "deleteVirtualMapping": {
     "method": "DELETE",
     "path": "/admin/ui/virtual-buckets/{id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -910,6 +1000,7 @@ export const operationMetadata = {
   "getVirtualMapping": {
     "method": "GET",
     "path": "/admin/ui/virtual-buckets/{id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -920,6 +1011,7 @@ export const operationMetadata = {
   "updateVirtualMapping": {
     "method": "PUT",
     "path": "/admin/ui/virtual-buckets/{id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -930,6 +1022,7 @@ export const operationMetadata = {
   "listVirtualBuckets": {
     "method": "GET",
     "path": "/admin/virtual-buckets",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -940,6 +1033,7 @@ export const operationMetadata = {
   "createVirtualBucket": {
     "method": "POST",
     "path": "/admin/virtual-buckets",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 201,
@@ -950,6 +1044,7 @@ export const operationMetadata = {
   "deleteVirtualBucket": {
     "method": "DELETE",
     "path": "/admin/virtual-buckets/{bucket_id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -960,6 +1055,7 @@ export const operationMetadata = {
   "updateVirtualBucket": {
     "method": "PUT",
     "path": "/admin/virtual-buckets/{bucket_id}",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -970,6 +1066,7 @@ export const operationMetadata = {
   "deleteVirtualBucketPolicy": {
     "method": "DELETE",
     "path": "/admin/virtual-buckets/{bucket_id}/policy",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 204,
@@ -980,6 +1077,7 @@ export const operationMetadata = {
   "getVirtualBucketPolicy": {
     "method": "GET",
     "path": "/admin/virtual-buckets/{bucket_id}/policy",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -990,6 +1088,7 @@ export const operationMetadata = {
   "setVirtualBucketPolicy": {
     "method": "PUT",
     "path": "/admin/virtual-buckets/{bucket_id}/policy",
+    "responseBudget": "document",
     "successes": [
       {
         "status": 200,
@@ -1000,6 +1099,7 @@ export const operationMetadata = {
   "publicHealth": {
     "method": "GET",
     "path": "/health",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -1010,6 +1110,7 @@ export const operationMetadata = {
   "liveness": {
     "method": "GET",
     "path": "/healthz",
+    "responseBudget": "object",
     "successes": [
       {
         "status": 200,
@@ -1017,4 +1118,4 @@ export const operationMetadata = {
       }
     ]
   }
-} as const satisfies Record<OperationId, { readonly method: string; readonly path: string; readonly successes: readonly { readonly status: number; readonly kind: 'json' | 'empty' }[] }>
+} as const satisfies Record<OperationId, { readonly method: string; readonly path: string; readonly responseBudget: 'object' | 'document'; readonly successes: readonly { readonly status: number; readonly kind: 'json' | 'empty' }[] }>
