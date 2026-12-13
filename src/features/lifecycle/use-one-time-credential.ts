@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { completionGuard } from '../operations/state'
 
@@ -12,9 +12,7 @@ import { completionGuard } from '../operations/state'
  * tokens, so a late completion is dropped and its material is never stored.
  */
 export function useOneTimeCredential<Material>() {
-  const guard = useRef<ReturnType<typeof completionGuard> | null>(null)
-  guard.current ??= completionGuard()
-  const owner = guard.current
+  const [owner] = useState(completionGuard)
   const [material, setMaterial] = useState<Material | null>(null)
 
   useEffect(() => () => owner.cancel(), [owner])

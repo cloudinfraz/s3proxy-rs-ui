@@ -49,7 +49,7 @@ describe('useReviewedMutation', () => {
     const { result } = setup()
     const onSuccess = vi.fn()
     act(() => result.current.setReview(review))
-    const operation = vi.fn(async (input: Review) => input.name)
+    const operation = vi.fn(async (input: Readonly<Review> | null) => input?.name ?? '')
     await act(() => result.current.submit(operation, { onSuccess, toError, isConflict }))
     expect(operation).toHaveBeenCalledWith(review)
     expect(onSuccess).toHaveBeenCalledWith('a', review)

@@ -34,9 +34,7 @@ export type RecoverHandlers<Result> = {
  * was superseded, reset, the `inputKey` changed, or the component unmounted.
  */
 export function useReviewedMutation<Review>({ inputKey }: { inputKey?: string } = {}) {
-  const guard = useRef<ReturnType<typeof completionGuard> | null>(null)
-  guard.current ??= completionGuard()
-  const owner = guard.current
+  const [owner] = useState(completionGuard)
   const latest = useRef<MutationState<Review>>(idleMutation)
   const [state, setState] = useState<MutationState<Review>>(idleMutation)
 

@@ -1,20 +1,17 @@
-import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { controlQueries } from '../../api/control'
+import { useCursorHistory } from '../lifecycle/use-cursor-history'
 
 export function useBackendSelectorPage(enabled = true) {
-  const [cursors, setCursors] = useState<Array<string | null>>([null])
-  const cursor = cursors[cursors.length - 1]
-  const query = useQuery({ ...controlQueries.backendOptionPage(cursor), enabled })
+  const history = useCursorHistory()
+  const query = useQuery({ ...controlQueries.backendOptionPage(history.cursor), enabled })
   return {
     query,
-    page: cursors.length,
-    previous: () => setCursors(current => current.slice(0, -1)),
-    next: () => {
-      if (query.data?.next_after_id) setCursors(current => [...current, query.data.next_after_id])
-    },
-    canPrevious: cursors.length > 1,
+    page: history.page,
+    previous: history.previous,
+    next: () => { history.advance(query.data?.next_after_id) },
+    canPrevious: history.canPrevious,
     canNext: Boolean(query.data?.next_after_id),
   }
 }
