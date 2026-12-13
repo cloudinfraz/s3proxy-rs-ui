@@ -329,7 +329,7 @@ copy, roles/labels and CSS are unchanged; no change under `src/features/lifecycl
 | File | Owns |
 | --- | --- |
 | `IdentitiesPage.tsx` | Reads the URL view/readiness params, wires the hooks, renders. Passes the one-time material only to `EphemeralCredentials` |
-| `use-identity-workflow.ts` | Dialog state, `dismiss()`, create/rotate/update/delete requests, `useOneTimeCredential` (the only holder of the secret), `acknowledgeCredentials`, the semantic navigation layout effect |
+| `use-identity-workflow.ts` | Dialog state, `dismiss()`, create/rotate/update/delete requests, `useOneTimeCredential` (owns the one state slot that holds the material), `acknowledgeCredentials`, the semantic navigation layout effect |
 | `use-identity-cleanup.ts` | Bulk-cleanup selection, result and confirmation; runs on the page's shared mutation (`mutation` is created by the page and passed to both hooks) |
 | `use-identity-data.ts` | Read-only queries and cursor history; no mutation, secret or dialog state |
 | `use-backend-choice.ts` | Selected default backend and the submit-able options |
@@ -339,7 +339,11 @@ copy, roles/labels and CSS are unchanged; no change under `src/features/lifecycl
 Secret ownership after the split: the material is returned by the workflow as `oneTime` and is
 rendered only by `EphemeralCredentials`. No presentation component, `use-identity-data`,
 `use-identity-cleanup` or `use-backend-choice` receives it. It is not placed in props of the
-dialogs, context, refs, query data, URLs, storage, logs or errors.
+dialogs, context, refs, query data, URLs, storage, logs or errors. What the code guarantees is
+ownership and lifetime of that state slot: the page does not copy the material into any other
+state, and the slot is emptied at the boundaries listed above. This says nothing about other
+references the runtime may hold for a moment (the completion closure, the rendered element tree
+or the response object) and nothing about erasing memory; neither is claimed or tested.
 
 Clearing semantics (unchanged; do not read all of them as synchronous DOM clearing):
 only acknowledgement clears the DOM synchronously (`flushSync`); a plain cancel or any other
@@ -355,6 +359,9 @@ Evidence per item after the split (all existing tests unchanged and green):
 | Acknowledge clears synchronously | rotate; virtual-mapping create (secret absent when `navigate` runs); e2e `UI070-01/02` | `use-one-time-credential.test.tsx` | |
 | Same-route semantic change clears before paint | rotate, via mock `useSearchParams`; closes the bulk confirmation | | Real history stack (push/back/forward) |
 | Late response after cancel/unmount/filter/page/other dialog | create, rotate | token admission in `use-one-time-credential.test.tsx` | Late create after Next page |
-| A -> B -> A newer attempt | create, rotate (added in D3), failure not entering a newer dialog | | Real same-route history |
+| A -> B -> A newer attempt, create | page-level: a response from an attempt that was dismissed (view select `dismiss()`) is rejected and the newer attempt's result stays | | Real history; the semantic navigation key is not changed (the router is a mock, `setSearchParams` does not alter the params) |
+| A -> B -> A newer attempt, rotate | page-level (added in D3), same mechanism and same limits as create: only "after dismiss, a stale result is rejected" | | Same as create |
+| A -> B -> A newer attempt, replace | | | Not covered at page level (replace is the create form opened from a row; no A -> B -> A test) |
+| A stale failure entering a newer dialog | page-level, existing test "does not report a stale failure into a newer dialog" | | |
 | Session end / sign-out | unmount only (not a logout) | | Shell-level sign-out is outside this page |
 | Layout-effect timing (cleared before paint) | indirectly: material absent after the router rerender; not a paint measurement | | Actual paint timing |
