@@ -219,7 +219,7 @@ path, query or body changed.
 
 ### Secret lifetime on this page
 
-Where it lives: one `useState` slot inside `useOneTimeCredential`, in `IdentitiesPage`.
+Where it lives: one `useState` slot inside `useOneTimeCredential`, called from `useIdentityWorkflow` (D3; before D3 directly in `IdentitiesPage`).
 The values are copied from the response into that slot once and are not held by any ref,
 context, query data (`invokeOperation` is called directly, not through `useMutation`; the
 page never calls `setQueryData`), URL (`navigate` receives only the credential id), storage,
@@ -232,7 +232,7 @@ The response object is only referenced by the completion closure until it return
 | Plain dismissal: cancel, filter change, paging, opening another row dialog | `dismiss()` calls `credential.clear()`: token invalidated immediately; the queued state update empties the slot at the next render | Token synchronous, DOM at next commit |
 | Same-route navigation (view filter, readiness deep link: router search/history state) | A page-level semantic key (`[direct mode, readiness credential id]`; the mapping flow's own `create`/`return` params and their normalization are excluded) is compared in a layout effect. A change runs the full `dismiss()`: mutation generation cancelled, credential token invalidated, displayed material cleared and the dialogs `dismiss()` owns closed (create/replace, edit, rotate/delete confirmation, details; plus, in the same effect, the bulk-cleanup selection is reset and its confirmation closed; only this boundary closes it, since the confirmation is modal for the other `dismiss()` callers), before paint | Token synchronous; slot emptied by a state update committed before paint |
 | Path change, session end, sign-out | The page unmounts (the shell keys the outlet by pathname, renders nothing after a 403 session, and stops rendering the outlet while signing out). The mutation hook cancels in a layout cleanup, `useOneTimeCredential` invalidates its token in passive cleanup; the state is discarded with the component. An unmount is not itself a logout: it is the mechanism by which these events remove the material | Unmount is passive cleanup for the token; the slot disappears with the component |
-| Cancellation while a request is pending | `dismiss()` cancels the mutation generation and the credential token | Synchronous |
+| Cancellation while a request is pending | `dismiss()` cancels the mutation generation and the credential token | Token synchronous; the DOM is not touched synchronously (only acknowledgement uses `flushSync`) |
 | Late completion (after any boundary above that calls `dismiss()` or unmounts, or after a newer attempt) | Dropped by the mutation generation before `onSuccess`; `credential.receive(token, ...)` is a second guard, so a late response is never stored. A newer `credential.begin()` invalidates older tokens (A -> B -> A) | Synchronous |
 
 Page-level evidence, stated as asserted. Two different claims are kept apart throughout:
@@ -247,7 +247,7 @@ Page-level evidence, stated as asserted. Two different claims are kept apart thr
 | Cancel (dialog Close) | not applicable (no cancel on the secret dialog) | create |
 | Direct `unmount()` | rotate | create, rotate |
 | Router-state change on the same route (filter, readiness deep link) | rotate | rotate result and failure (filter changed and restored) |
-| A -> B -> A newer attempt | not applicable | create |
+| A -> B -> A newer attempt (mock router; same route and mounted page, not a real history stack) | not applicable | create, rotate |
 
 Everything not listed is untested: for example a late create after a router-state change or after
 Next page, a late rotate after Close, and clearing a displayed create secret by any boundary other
@@ -307,7 +307,7 @@ Kept different on purpose:
 | Role persists from a stable draft plus a frozen authoritative review | The review pane has no inputs, so the draft cannot change while a review is open; the request body is built at save time from the draft and the frozen detail/policy. Trust condition values are not copied into the snapshot (no second in-memory copy of write-only values) |
 | Policy persists a frozen request | The request is built when the review is prepared and stored in the snapshot; every draft edit supersedes in-flight validation and drops the review, and the test "requires revalidation after a managed create draft changes during validation" asserts that over the whole scenario exactly one `createAdminPolicy` call is sent and none contains the stale document. This covers that scenario only, not a proof for every interleaving |
 | Batch cleanup in ManagedPolicies stays on `runBoundedBatch` | Separate bounded flow, not a reviewed mutation |
-| Identity/one-time credential material | Not touched (sibling PR D2a) |
+| Identity/one-time credential material | Not touched in D2b (D2a; split in D3, section 10) |
 
 Intentional differences introduced:
 
@@ -320,3 +320,41 @@ Intentional differences introduced:
   `canAdvance` rule); a non-looping server is unaffected.
 - VirtualMappings and Policies review snapshots are deep copies (`structuredClone`),
   so later reads of the review can no longer alias live objects.
+
+## 10. D3: IdentitiesPage split into workflow and presentation units
+
+`IdentitiesPage.tsx` (283 lines, one component) is now composition only. Behavior, requests,
+copy, roles/labels and CSS are unchanged; no change under `src/features/lifecycle/`.
+
+| File | Owns |
+| --- | --- |
+| `IdentitiesPage.tsx` | Reads the URL view/readiness params, wires the hooks, renders. Passes the one-time material only to `EphemeralCredentials` |
+| `use-identity-workflow.ts` | Dialog state, `dismiss()`, create/rotate/update/delete requests, `useOneTimeCredential` (the only holder of the secret), `acknowledgeCredentials`, the semantic navigation layout effect |
+| `use-identity-cleanup.ts` | Bulk-cleanup selection, result and confirmation; runs on the page's shared mutation (`mutation` is created by the page and passed to both hooks) |
+| `use-identity-data.ts` | Read-only queries and cursor history; no mutation, secret or dialog state |
+| `use-backend-choice.ts` | Selected default backend and the submit-able options |
+| `identity-view.ts` | `Identity`/`IdentityAction` types, dependency count text |
+| `IdentityTable.tsx`, `IdentityCleanup.tsx`, `IdentityDialogs.tsx` | Presentation only (props in, callbacks out) |
+
+Secret ownership after the split: the material is returned by the workflow as `oneTime` and is
+rendered only by `EphemeralCredentials`. No presentation component, `use-identity-data`,
+`use-identity-cleanup` or `use-backend-choice` receives it. It is not placed in props of the
+dialogs, context, refs, query data, URLs, storage, logs or errors.
+
+Clearing semantics (unchanged; do not read all of them as synchronous DOM clearing):
+only acknowledgement clears the DOM synchronously (`flushSync`); a plain cancel or any other
+`dismiss()` invalidates the token immediately and the DOM clears with the commit; a same-route
+semantic change clears before paint (layout effect, now inside `useIdentityWorkflow`, which calls
+the cleanup reset and then `dismiss()` exactly as before); unmount discards component state; a late
+response is not accepted (mutation generation, then token).
+
+Evidence per item after the split (all existing tests unchanged and green):
+
+| Item | Page-level (`IdentitiesPage.lifecycle.test.tsx`, mocked router/API) | Hook-level only | Not covered |
+| --- | --- | --- | --- |
+| Acknowledge clears synchronously | rotate; virtual-mapping create (secret absent when `navigate` runs); e2e `UI070-01/02` | `use-one-time-credential.test.tsx` | |
+| Same-route semantic change clears before paint | rotate, via mock `useSearchParams`; closes the bulk confirmation | | Real history stack (push/back/forward) |
+| Late response after cancel/unmount/filter/page/other dialog | create, rotate | token admission in `use-one-time-credential.test.tsx` | Late create after Next page |
+| A -> B -> A newer attempt | create, rotate (added in D3), failure not entering a newer dialog | | Real same-route history |
+| Session end / sign-out | unmount only (not a logout) | | Shell-level sign-out is outside this page |
+| Layout-effect timing (cleared before paint) | indirectly: material absent after the router rerender; not a paint measurement | | Actual paint timing |

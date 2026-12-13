@@ -234,6 +234,25 @@ describe('IdentitiesPage one-time credential lifetime', () => {
     expect(screen.getByText(new RegExp(other))).toBeTruthy()
   })
 
+  it('does not let a superseded rotation response replace the newer attempt (A -> B -> A)', async () => {
+    mockQueries(query({ data: [identity] }))
+    const first = deferred<unknown>()
+    const second = deferred<unknown>()
+    vi.mocked(api).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    render(<IdentitiesPage />)
+    startRotation()
+    fireEvent.change(screen.getByLabelText('View'), { target: { value: 'direct' } })
+    fireEvent.change(screen.getByLabelText('View'), { target: { value: 'all' } })
+    startRotation()
+
+    second.resolve(rotated(other))
+    expect(await screen.findByText(new RegExp(other))).toBeTruthy()
+    first.resolve(rotated(secret))
+    await flush()
+    expectNoSecretAnywhere(secret)
+    expect(screen.getByText(new RegExp(other))).toBeTruthy()
+  })
+
   it('does not reveal an earlier secret when the later request fails with the secret in the response', async () => {
     mockQueries(query({ data: [identity] }))
     vi.mocked(api).mockResolvedValueOnce({ ...rotated(secret), credential_id: '33333333-3333-4333-8333-333333333333' })
