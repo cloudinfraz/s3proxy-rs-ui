@@ -506,6 +506,25 @@ describe('VirtualMappingsPage mutation lifecycle', () => {
     expect(screen.getByLabelText('S3 bucket')).toHaveProperty('value', 'new-photos')
   })
 
+  it('saves the value changed after Back, not the earlier review (input change)', async () => {
+    vi.mocked(api).mockResolvedValueOnce(mapping).mockResolvedValueOnce(mapping)
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit photos' }))
+    await screen.findByDisplayValue('photos-container')
+    fireEvent.change(screen.getByLabelText('Azure container'), { target: { value: 'first-container' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    await screen.findByRole('button', { name: 'Confirm change' })
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.change(screen.getByLabelText('Azure container'), { target: { value: 'second-container' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const updates = vi.mocked(api).mock.calls.filter(([id]) => id === 'updateVirtualMapping')
+    expect(updates).toHaveLength(1)
+    expect(JSON.stringify(updates[0][1]?.body)).toContain('second-container')
+    expect(JSON.stringify(updates[0][1]?.body)).not.toContain('first-container')
+  })
+
   it('shows a validation error without any request and keeps the form editable', async () => {
     renderPage()
     fireEvent.click(screen.getByRole('button', { name: /add bucket routing/i }))
@@ -559,6 +578,19 @@ describe('VirtualMappingsPage mutation lifecycle', () => {
     renderPage()
     expect((screen.getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: 'Previous page' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('retries a failed page through its query and keeps the cursor of that page', () => {
+    const view = renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    const refetch = vi.fn()
+    mappingsQuery = state<Schema['VirtualMappingPage']>(undefined, { isError: true, error: new Error('page 2 failed'), refetch })
+    view.rerender(<VirtualMappingsPage />)
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(screen.getByText('Page 2')).toBeTruthy()
+    const listKeys = vi.mocked(useQuery).mock.calls.map(([options]) => (options as { queryKey: readonly unknown[] }).queryKey).filter(key => key[1] === 'buckets')
+    expect(JSON.stringify(listKeys.at(-1))).toContain('next-id')
   })
 
   it('refuses a cursor the server repeats for the displayed page and walks back to the first page', () => {

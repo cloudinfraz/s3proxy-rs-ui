@@ -246,6 +246,33 @@ describe('RoleDialog mutation lifecycle', () => {
     expect(JSON.stringify(api.mock.calls.find(([id]) => id === 'updateReviewedRoleSettings')?.[1]?.body)).toContain('10800')
   })
 
+  it('does not let a late save from a closed dialog reach a reopened one (A -> B -> A across unmount)', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const save = deferredCall<unknown>()
+    vi.mocked(api).mockResolvedValueOnce(detail).mockReturnValueOnce(save.promise)
+    const first = await reviewDuration()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    expect(api.mock.calls.filter(([id]) => id === 'updateReviewedRoleSettings')).toHaveLength(1)
+    cleanup()
+    // B: another action on the same role, then back to A.
+    const other = { close: vi.fn(), changed: vi.fn() }
+    render(<RoleDialog operation="enabled" initial={detail} limits={limits} close={other.close} changed={other.changed} />)
+    cleanup()
+    const again = { close: vi.fn(), changed: vi.fn() }
+    render(<RoleDialog operation="settings" initial={detail} limits={limits} close={again.close} changed={again.changed} />)
+
+    save.resolve({ detail, retired_sessions: null })
+    await Promise.resolve(); await Promise.resolve()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    for (const callback of [first.close, first.changed, other.close, other.changed, again.close, again.changed]) expect(callback).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Review change' })).toHaveProperty('disabled', false)
+    expect(screen.getByLabelText('Maximum duration (seconds)')).toHaveProperty('value', '3600')
+    expect(screen.queryByText('3600 to 7200 seconds')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
   it('requires a new review after a failed save and does not resend the old review', async () => {
     vi.mocked(api).mockResolvedValueOnce(detail).mockRejectedValueOnce(new Error('update rejected')).mockResolvedValueOnce(detail)
     await reviewDuration()

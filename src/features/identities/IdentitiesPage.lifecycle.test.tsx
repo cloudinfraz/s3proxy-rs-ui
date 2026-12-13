@@ -428,6 +428,20 @@ describe('IdentitiesPage cursor history', () => {
     expect(screen.getByText('Page 1')).toBeTruthy()
   })
 
+  it('retries a failed page through its query and keeps the cursor of that page', () => {
+    mockQueries(pageOf([identity], 'cursor-2'))
+    const view = render(<IdentitiesPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    const refetch = vi.fn()
+    mockQueries(query({ isError: true, error: new Error('page 2 failed'), refetch }))
+    view.rerender(<IdentitiesPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(screen.getByText('Page 2')).toBeTruthy()
+    const listKeys = vi.mocked(useQuery).mock.calls.map(([options]) => JSON.stringify((options as { queryKey?: readonly unknown[] }).queryKey)).filter(key => key.includes('"identities"') && key.includes('afterId'))
+    expect(listKeys.at(-1)).toContain('cursor-2')
+  })
+
   it('refuses a repeated server cursor instead of looping', () => {
     mockQueries(pageOf([identity], 'cursor-2'))
     render(<IdentitiesPage />)
