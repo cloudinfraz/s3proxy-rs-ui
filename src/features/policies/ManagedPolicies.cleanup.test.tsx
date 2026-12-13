@@ -487,7 +487,6 @@ describe('outcomes, guidance and retry (T008)', () => {
     await screen.findByText(verifyGuidance)
     fireEvent.click(checkbox('Candidate002'))
     expect(screen.queryByText(verifyGuidance)).toBeNull()
-    fireEvent.click(checkbox('Candidate001'))
     fireEvent.click(checkbox('Candidate002'))
     world.deleteError.delete('cand-001')
     await confirm(1)
@@ -579,7 +578,7 @@ describe('outcomes, guidance and retry (T008)', () => {
     const open = await screen.findByRole('alertdialog', { name: 'Delete unattached policies' })
     world.deleted.add('cand-002') // vanishes from the refreshed list while the confirmation is open
     await act(async () => { await client.refetchQueries() })
-    await waitFor(() => expect(screen.queryByText('Candidate002')).toBeNull())
+    await waitFor(() => expect(screen.queryAllByText('Candidate002')).toHaveLength(1)) // only the frozen confirmation still lists it
     expect(within(open).getAllByRole('listitem').map(item => item.textContent)).toEqual([
       'Candidate001: 0 identity attachments, 0 role attachments',
       'Candidate002: 0 identity attachments, 0 role attachments',

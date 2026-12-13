@@ -5,6 +5,8 @@ import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
 import type { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
 import { batchOperationLimit, runBoundedBatch } from '../operations/batch'
+import { useResultFocus } from '../operations/cleanup-run'
+import { progressText, verificationGuidanceText } from '../policies/cleanup-summary'
 import type { Identity } from './identity-view'
 import type { IdentityData } from './use-identity-data'
 
@@ -34,6 +36,9 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
    * use this one frozen set (never the live list), so the operator confirms exactly what is acted on. Null = closed.
    */
   const [review, setReview] = useState<readonly Identity[] | null>(null)
+  const { regionRef, focusResult } = useResultFocus()
+  const [progress, setProgress] = useState<{ index: number; total: number } | null>(null)
+  const [needsVerification, setNeedsVerification] = useState(false)
   const [result, setResult] = useState<string | null>(null)
   const [failures, setFailures] = useState<readonly string[]>([])
   const items = [...(data.identities.data ?? []), ...(data.readiness.data && !data.readinessFromPage ? [data.readiness.data] : [])]
@@ -45,6 +50,7 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
 
   function toggle(accessKey: string) {
     setResult(null)
+    setNeedsVerification(false)
     setFailures([])
     setLimitReached(!selection.has(accessKey) && selected.length >= batchOperationLimit)
     setSelection(current => {
@@ -64,8 +70,9 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   async function run() {
     if (pending || !review || review.length === 0) return
     setLimitReached(false)
+    setProgress(null)
     const targets = [...review]
-    await mutation.submit(() => runBoundedBatch(targets, async identity => {
+    await mutation.submit((_, isCurrent) => runBoundedBatch(targets, async identity => {
       // Recheck immediately before the delete: the backend delete has no review token and also removes
       // the identity's mappings and policy attachments.
       let current: Identity
@@ -85,25 +92,31 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
         if (cause instanceof ApiError && cause.status === 404) return
         throw cause
       }
-    }), {
+    }, (index, total) => { if (isCurrent()) setProgress({ index, total }) }), {
       onSuccess: async outcome => {
         setReview(null)
+        setProgress(null)
         setSelection(new Set(outcome.failed.map(item => item.key.s3_access_key).concat(outcome.indeterminate.map(item => item.key.s3_access_key))))
         setResult(`${outcome.succeeded.length} deleted, ${outcome.failed.length} failed, ${outcome.indeterminate.length} need verification.`)
+        setNeedsVerification(outcome.indeterminate.length > 0)
         setFailures([
           ...outcome.failed.map(failureText),
           ...outcome.indeterminate.map(item => `${item.key.s3_access_key}: deletion outcome needs verification`),
         ])
+        focusResult()
         await invalidateControl(client)
       },
       toError: () => new Error('Identity cleanup failed'),
       isConflict: () => false,
+      onFailed: () => setProgress(null),
     })
   }
 
   return {
     candidates, selected, selection, review, open: review !== null, result, failures, limitReached,
-    toggle, selectListed, run,
+    toggle, selectListed, run, regionRef,
+    guidance: needsVerification ? verificationGuidanceText : null,
+    progressLabel: pending && progress ? progressText(progress.index, progress.total) : '',
     openDialog: () => { if (selected.length > 0) setReview(Object.freeze([...selected])) },
     closeDialog: () => setReview(null),
     clearSelection: () => { setLimitReached(false); setSelection(new Set()) },
