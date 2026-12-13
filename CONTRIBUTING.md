@@ -7,6 +7,10 @@ Thank you for helping improve the s3proxy administration experience.
 - Search existing issues and pull requests before opening a duplicate.
 - Use an issue for significant behavior or contract changes so the approach can
   be discussed before implementation.
+- Features and planned changes follow the
+  [SDD workflow](.github/instructions/sdd-workflow.instructions.md). Spec
+  artifacts under `specs/` are local and gitignored; do not commit or push them.
+  Task issues are created after the owner approves the plan.
 - Report vulnerabilities privately according to [SECURITY.md](SECURITY.md).
 - Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in all project spaces.
 

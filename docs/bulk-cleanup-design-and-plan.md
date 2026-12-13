@@ -157,7 +157,7 @@ Scope, per page (policies first, then identities):
 ### Phase 2 — backend-first (only if the product owner wants cross-page counts / select-all)
 
 Dependency order:
-1. File the backend issue (text below) in `cloudinfraz/s3proxy-rs` and a tracking UI issue (like #42/#70). Not filed yet.
+1. After owner approval, file the backend issue (text below) in `cloudinfraz/s3proxy-rs`; the UI task issue is blocked by it (like #42/#70). Not filed yet.
 2. Backend implements, publishes OpenAPI, deploys to dev; contract probed against the real endpoint.
 3. UI PR re-pins `contracts/backend-contract.json` + `contracts/admin-openapi.json` via the documented process, `npm run generate:api`, then adds the filtered view/count behind the new operation.
 4. UI deploy after backend deploy; smoke on deployed target.
@@ -231,11 +231,13 @@ Risks:
 Rollback: each Phase 1 PR is UI-only and revertible; redeploy the previous image digest (`docs/deployment.md`). Phase 2: revert the UI pin PR first, backend change is additive and can stay.
 
 Delivery (see [SDD workflow](../.github/instructions/sdd-workflow.instructions.md); stories are defined by user value, and PR grouping follows the story, not size):
+Issues follow the workflow: created only after the owner approves the plan and tasks (existing draft issues are kept and rewritten then); each story issue is the parent of one self-contained issue per task; a story PR closes its task issues (`Closes #n`). Specs stay local and are never committed.
+
 1. Characterization tests (policies + identities, unit + mocked e2e) are early commits inside each story PR, written against the old code before any production change.
 2. Policies Phase 1 UI story.
 3. Identities Phase 1 UI story.
 4. (Optional) `runBoundedBatch` progress callback + progress text on both pages.
-5. Phase 2 UI after backend deploy (separate issue).
+5. Phase 2 UI after backend deploy (blocked-by task issue on the backend change).
 
 Done criteria (Phase 1): Step 1 tests green on old and new code unchanged; Step 2 tests green; `make check` green; a11y and mocked suites green; post-deploy smoke of both pages on disposable data; PR states what was not verified.
 
