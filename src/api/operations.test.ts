@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, setCsrfToken } from './client'
+import { operationMetadata, type OperationId } from './generated/operations'
+import { responseValidators } from './generated/validators.js'
 import { invokeOperation } from './operations'
 
 const json = (body: unknown, status = 200) => Response.json(body, { status })
@@ -58,5 +60,24 @@ describe('OpenAPI operation facade', () => {
 
     await expect(invokeOperation('logout', {})).resolves.toBeUndefined()
     await expect(invokeOperation('logout', {})).rejects.toMatchObject({ status: 502 })
+  })
+
+  const jsonSuccesses = (Object.entries(operationMetadata) as Array<[OperationId, { path: string; successes: ReadonlyArray<{ status: number; kind: string }> }]>)
+    .flatMap(([operationId, metadata]) => metadata.successes.filter(success => success.kind === 'json').map(success => ({ operationId, metadata, status: success.status })))
+
+  it('has a generated response validator for every JSON success response', () => {
+    expect(jsonSuccesses.length).toBeGreaterThan(0)
+    const validators = responseValidators as Record<string, Record<number, unknown> | undefined>
+    const missing = jsonSuccesses.filter(({ operationId, status }) => typeof validators[operationId]?.[status] !== 'function').map(({ operationId, status }) => `${operationId}:${status}`)
+    expect(missing).toEqual([])
+  })
+
+  it.each(jsonSuccesses.map(item => [`${item.operationId}:${item.status}`, item] as const))('invokes the response validator for %s', async (_name, { operationId, metadata, status }) => {
+    setCsrfToken('csrf')
+    const path = Object.fromEntries([...metadata.path.matchAll(/\{([^}]+)\}/g)].map(match => [match[1], 'synthetic']))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json('not-a-valid-response-body', status)))
+    const error = await invokeOperation(operationId, { parameters: { path }, body: {} } as never).catch(cause => cause)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 502, message: 'The control service returned an invalid response.' })
   })
 })

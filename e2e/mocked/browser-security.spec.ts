@@ -1,19 +1,12 @@
 import { expect, test } from '@playwright/test'
 import type { components } from '../../src/api/schema'
 import { emptyCollections, mockControlApi } from './control-fixtures'
+import { assertNoLeaks, recordLeakScan } from './leak-scan'
 
 test('login and cookie mutation keep credential material out of browser storage', async ({ page }) => {
   const verifyRequests = await mockControlApi(page, true)
   let mutationCsrf: string | null = null
-  const unrelatedRequests: string[] = []
-  const consoleMessages: string[] = []
-  page.on('console', message => consoleMessages.push(message.text()))
-  page.on('request', request => {
-    const path = new URL(request.url()).pathname
-    const expectedCredentialRequest = path === '/admin/session/login'
-      || (path === '/admin/credentials' && request.method() === 'POST')
-    if (!expectedCredentialRequest) unrelatedRequests.push(`${request.url()}\n${request.postData() ?? ''}`)
-  })
+  const recorder = recordLeakScan(page)
   const emptyLists = [
     '/admin/credentials', '/admin/ui/identities', '/admin/ui/identity-pages', '/admin/ui/backend-options', '/admin/virtual-buckets', '/admin/backends', '/admin/policies', '/admin/api-keys',
   ]
@@ -71,15 +64,10 @@ test('login and cookie mutation keep credential material out of browser storage'
     session: Object.keys(sessionStorage),
     body: document.body.textContent,
   }))
-  expect(storage.local).toEqual([])
-  expect(storage.session).toEqual([])
-  expect(storage.body).not.toContain('browser-test-admin-key')
-  expect(storage.body).not.toContain('generated-one-time-secret')
-  expect(page.url()).not.toContain('generated-access')
-  expect(page.url()).not.toContain('generated-one-time-secret')
-  const unrelatedOutput = JSON.stringify({ consoleMessages, unrelatedRequests })
-  expect(unrelatedOutput).not.toContain('browser-test-admin-key')
-  expect(unrelatedOutput).not.toContain('generated-access')
-  expect(unrelatedOutput).not.toContain('generated-one-time-secret')
+  assertNoLeaks(storage, () => page.url(), recorder, {
+    adminKey: 'browser-test-admin-key',
+    oneTimeSecret: 'generated-one-time-secret',
+    accessKey: 'generated-access',
+  })
   verifyRequests()
 })

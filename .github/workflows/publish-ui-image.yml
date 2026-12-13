@@ -5,7 +5,7 @@ on:
   workflow_call:
     inputs:
       release_environment:
-        description: Protected release environment
+        description: GitHub environment for the single dev AKS environment (named staging)
         required: true
         type: string
       deploy_to_aks:
@@ -28,10 +28,10 @@ on:
   workflow_dispatch:
     inputs:
       release_environment:
-        description: Protected release environment
+        description: GitHub environment for the single dev AKS environment (named staging)
         required: true
         type: choice
-        options: [staging, production]
+        options: [staging]
         default: staging
       deploy_to_aks:
         description: Deploy the published image to AKS

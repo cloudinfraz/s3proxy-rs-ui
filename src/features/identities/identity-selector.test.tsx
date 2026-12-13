@@ -74,4 +74,69 @@ describe('identity selector pagination', () => {
     await waitFor(() => expect(screen.getByText('Identity page 1')).toBeTruthy())
     expect(operationMocks.invokeOperation).toHaveBeenCalledWith('listIdentityProjectionPage', expect.objectContaining({ parameters: { query: expect.objectContaining({ access_mode: 'virtual', after_id: undefined }) } }))
   })
+
+  it('ignores a late page response for a superseded access-mode filter', async () => {
+    let releaseDirect: (page: unknown) => void = () => {}
+    const directPage = new Promise(resolve => { releaseDirect = resolve })
+    operationMocks.invokeOperation.mockImplementation(async (operationId: string, input: { parameters?: { query?: { access_mode?: string } } }) => {
+      if (operationId !== 'listIdentityProjectionPage') throw new Error(`Unexpected operation: ${operationId}`)
+      if (input.parameters?.query?.access_mode === 'virtual') return { items: [second], next_after_id: null, default_page_size: 100, max_page_size: 200 }
+      return directPage
+    })
+    renderSelector()
+    await waitFor(() => expect(operationMocks.invokeOperation).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Change mode' }))
+    await screen.findByRole('option', { name: 'SECOND' })
+    releaseDirect({ items: [first], next_after_id: null, default_page_size: 100, max_page_size: 200 })
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(screen.queryByRole('option', { name: 'FIRST' })).toBeNull()
+    expect(screen.getByRole('option', { name: 'SECOND' })).toBeTruthy()
+  })
+
+  it('does not surface a stale detail response after the selection changes', async () => {
+    const third: Schema['IdentityProjection'] = { ...first, credential_id: '33333333-3333-4333-8333-333333333333', s3_access_key: 'THIRD' }
+    let releaseThird: (identity: unknown) => void = () => {}
+    const thirdDetail = new Promise(resolve => { releaseThird = resolve })
+    operationMocks.invokeOperation.mockImplementation(async (operationId: string, input: { parameters?: { path?: { credential_id?: string } } }) => {
+      if (operationId === 'listIdentityProjectionPage') return { items: [first], next_after_id: null, default_page_size: 100, max_page_size: 200 }
+      if (operationId !== 'getIdentityProjection') throw new Error(`Unexpected operation: ${operationId}`)
+      return input.parameters?.path?.credential_id === third.credential_id ? thirdDetail : second
+    })
+    function Harness() {
+      const [selected, setSelected] = useState(third.credential_id)
+      const selector = useIdentitySelectorPage('direct', true, selected)
+      return <>
+        <button onClick={() => setSelected(second.credential_id)}>Select second</button>
+        <ul>{selector.items.map(identity => <li key={identity.credential_id}>{identity.s3_access_key}</li>)}</ul>
+      </>
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>)
+    await screen.findByText('FIRST')
+    fireEvent.click(screen.getByRole('button', { name: 'Select second' }))
+    await screen.findByText('SECOND')
+    releaseThird(third)
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(screen.queryByText('THIRD')).toBeNull()
+    expect(screen.getByText('SECOND')).toBeTruthy()
+  })
+
+  it('forwards an abort signal on page and detail requests', async () => {
+    operationMocks.invokeOperation.mockImplementation(async (operationId: string) => operationId === 'getIdentityProjection'
+      ? second
+      : { items: [first], next_after_id: null, default_page_size: 100, max_page_size: 200 })
+    function Harness() {
+      const selector = useIdentitySelectorPage('direct', true, second.credential_id)
+      return <span>{selector.items.length} identities</span>
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>)
+    await screen.findByText('2 identities')
+
+    for (const operationId of ['listIdentityProjectionPage', 'getIdentityProjection']) {
+      expect(operationMocks.invokeOperation).toHaveBeenCalledWith(operationId, expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    }
+  })
 })

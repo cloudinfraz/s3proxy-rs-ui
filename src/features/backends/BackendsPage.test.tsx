@@ -205,4 +205,133 @@ describe('BackendsPage', () => {
     expect(invokeOperation).toHaveBeenLastCalledWith('deleteBackend', { parameters: { path: { name: 'archive' } } })
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
+
+  async function openImpactReview() {
+    fireEvent.click(screen.getByRole('button', { name: 'Edit archive' }))
+    fireEvent.change(screen.getByLabelText('Azure account'), { target: { value: 'replacement' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review and save' }))
+    expect(screen.getByRole('dialog', { name: 'Confirm routing impact' })).toBeTruthy()
+  }
+
+  it('keeps the impact review after a failed update and retries with the same reviewed token', async () => {
+    vi.mocked(invokeOperation).mockRejectedValueOnce(new ApiError(503, 'unavailable')).mockResolvedValueOnce({} as never)
+    render(<BackendsPage />)
+    await openImpactReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('Backend update failed (HTTP 503)')
+    expect(screen.getByRole('dialog', { name: 'Confirm routing impact' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(invokeOperation).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(invokeOperation).mock.calls[1]).toEqual(vi.mocked(invokeOperation).mock.calls[0])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('saves the input changed after Back, not the earlier review (input change)', async () => {
+    vi.mocked(invokeOperation).mockResolvedValue({} as never)
+    render(<BackendsPage />)
+    await openImpactReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.change(screen.getByLabelText('Azure account'), { target: { value: 'secondaccount' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review and save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(invokeOperation).toHaveBeenCalledOnce())
+    expect(invokeOperation).toHaveBeenCalledWith('updateBackendForUi', {
+      parameters: { path: { name: 'archive' } },
+      body: expect.objectContaining({ azure_account: 'secondaccount' }),
+    })
+  })
+
+  it('cancelling the impact review sends nothing and a reopened edit starts without the review (cancellation)', async () => {
+    render(<BackendsPage />)
+    await openImpactReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit archive' }))
+    expect(screen.getByRole('dialog', { name: 'Edit backend' })).toBeTruthy()
+    expect(screen.getByLabelText('Azure account')).toHaveProperty('value', 'archiveaccount')
+    expect(invokeOperation).not.toHaveBeenCalled()
+  })
+
+  it('ignores a second confirmation while the update is pending', async () => {
+    let finish!: (value: never) => void
+    vi.mocked(invokeOperation).mockReturnValue(new Promise<never>(resolve => { finish = resolve }))
+    render(<BackendsPage />)
+    await openImpactReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Saving...' }))
+    expect(invokeOperation).toHaveBeenCalledTimes(1)
+    finish({} as never)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('requires reload after a 409 and then offers the current backend for a fresh review', async () => {
+    const current = { ...backend, azure_account: 'currentaccount', impact_token: 'fresh-token' }
+    vi.mocked(invokeOperation)
+      .mockRejectedValueOnce(new ApiError(409, 'changed'))
+      .mockResolvedValueOnce(current as never)
+      .mockResolvedValueOnce({} as never)
+    render(<BackendsPage />)
+    await openImpactReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    expect(await screen.findByRole('dialog', { name: 'Backend changed' })).toBeTruthy()
+    expect(screen.queryByRole('dialog', { name: 'Confirm routing impact' })).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('HTTP 409')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reload backend' }))
+    expect(await screen.findByRole('dialog', { name: 'Edit backend' })).toBeTruthy()
+    expect(screen.getByLabelText('Azure account')).toHaveProperty('value', 'currentaccount')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(invokeOperation).toHaveBeenNthCalledWith(2, 'getBackendProjection', { parameters: { path: { name: 'archive' } } })
+
+    fireEvent.change(screen.getByLabelText('Azure account'), { target: { value: 'another' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review and save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(invokeOperation).toHaveBeenLastCalledWith('updateBackendForUi', {
+      parameters: { path: { name: 'archive' } },
+      body: expect.objectContaining({ expected_impact_token: 'fresh-token' }),
+    }))
+  })
+
+  it('stays on the stale dialog with the reload error when reload fails, and blocks other actions while loading', async () => {
+    let fail!: (cause: unknown) => void
+    vi.mocked(invokeOperation)
+      .mockRejectedValueOnce(new ApiError(409, 'changed'))
+      .mockReturnValueOnce(new Promise<never>((_, reject) => { fail = reject }))
+    render(<BackendsPage />)
+    await openImpactReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    await screen.findByRole('dialog', { name: 'Backend changed' })
+    fireEvent.click(screen.getByRole('button', { name: 'Reload backend' }))
+    expect(screen.getByRole('button', { name: 'Loading...' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('alert').textContent).toContain('HTTP 409')
+    fail(new ApiError(500, 'gone'))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Backend reload failed (HTTP 500)'))
+    expect(screen.getByRole('dialog', { name: 'Backend changed' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reload backend' })).toHaveProperty('disabled', false)
+  })
+
+  it('does not apply a late completion after the page unmounted', async () => {
+    let finish!: (value: never) => void
+    vi.mocked(invokeOperation).mockReturnValue(new Promise<never>(resolve => { finish = resolve }))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { unmount } = render(<BackendsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete archive' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete archive' }))
+    unmount()
+    finish(undefined as never)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(error).not.toHaveBeenCalled()
+    error.mockRestore()
+  })
+
+  it('switching from one backend action to another (A -> B -> A) discards the previous error', async () => {
+    vi.mocked(invokeOperation).mockRejectedValueOnce(new Error('network'))
+    render(<BackendsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete archive' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete archive' }))
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete archive' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
 })

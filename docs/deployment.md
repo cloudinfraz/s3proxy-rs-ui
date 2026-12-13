@@ -85,22 +85,34 @@ environment approvals, and main-branch revision checks described below.
 The credential-bearing live Job is separate from the anonymous deployed Job.
 Building or publishing its image does not authorize execution. Run it only
 after the dev environment owner explicitly approves that specific invocation.
-It creates and removes virtual identities, bucket mappings, and managed
-policies through the UI, then verifies allow and explicit-deny behavior through
-the S3 data Service.
+By default it runs only the live scenarios tagged `UI068-LIVE` and `UI078-LIVE`
+(real login and session behavior, contract reads, logout revocation, and the
+administrator-key lifecycle) on desktop and mobile viewports; the wrapper requires
+exactly four passing tests. The backend-orchestrated `UI077-LIVE` scenario (virtual
+identity, bucket mapping and policy changes with S3 allow and explicit-deny
+assertions) is excluded unless `UI_E2E_BACKEND_COORDINATED=1` is set for the test
+run, and this wrapper does not set it. `S3_ENDPOINT` is passed through for that
+scenario but the default run does not exercise it.
 
 Build the test image from the pinned Playwright base image and publish it to ACR
 using the repository's approved image workflow. Pass the resulting immutable
 digest as `LIVE_TEST_IMAGE`; mutable tags are rejected.
 
-The administrator key must already be stored in a dedicated Kubernetes Secret.
-Label that Secret `s3proxy.rs/purpose=ui-live-test`. The script reads the key
-through `secretKeyRef` and never reads, decodes, or writes the value locally.
-The key must be the current plaintext key returned once by backend bootstrap or
-authenticated key creation for the deployed control database; a key name, hash,
-or key from another database returns HTTP 403. The Job performs a read-only
-authenticated health preflight and does not start Playwright when this check
-fails.
+The wrapper generates a random temporary administrator key locally, stores it in
+a run-owned Secret labeled `s3proxy.rs/purpose=ui-live-test`, and registers its
+hash through a one-off Job that uses the deployed migrator Secret
+(`MIGRATOR_SECRET`, default `s3proxy-migrator-secrets`). The test Job reads the key
+through `secretKeyRef`. You do not supply an administrator key.
+
+On the normal path the wrapper revokes the key (waiting for the revoke Job), deletes
+the run-owned Secrets and Jobs, and checks that the test Job is gone before reporting
+success. On any failure or interruption, cleanup runs from an exit trap on a best-effort
+basis with its output suppressed. An exit, even a clean-looking one, is never proof of
+cleanup: after any failure the operator must confirm that the temporary key is revoked
+and that the run-owned Secret and Jobs (names containing the run ID, for example
+`s3proxy-ui-live-test-*`, `s3proxy-ui-live-key-*`) are deleted, and remove them
+manually if not.
+
 Record the target cluster identity from the `kube-system` namespace UID during
 the approval review and pass it as `EXPECTED_CLUSTER_UID`.
 
@@ -111,7 +123,6 @@ UI_LIVE_TEST_APPROVAL=I_APPROVE_DEV_AKS_LIVE_MUTATION \
 EXPECTED_KUBE_CONTEXT=aks-storage-test \
 EXPECTED_CLUSTER_UID='<approved-kube-system-uid>' \
 LIVE_TEST_IMAGE='<acr>/s3proxy-ui-live-test@sha256:<digest>' \
-ADMIN_KEY_SECRET='<dedicated-live-test-secret>' \
 UI_BASE_URL='http://s3proxy-ui:8080' \
 S3_ENDPOINT='http://s3proxy-data:8080' \
 make aks-ui-live-test-job
@@ -145,19 +156,38 @@ Confirm that your ingress controller, gateway, or administrative client has the
 appropriate label before enabling the policy. Rendering without the policy does
 not remove a previously applied NetworkPolicy, and neither does the deployment
 workflow. The default `network_policy_enabled=false` leaves existing isolation
-under operator control; it does not disable isolation. Production deployments
-with this option require an existing `allow-ui-admin` policy before applying
-resources. For the first production deployment, provision the policy separately
-or explicitly set `network_policy_enabled=true` after configuring access labels.
+under operator control; it does not disable isolation, and the workflow does not
+require a policy to exist. In the dev AKS environment no UI NetworkPolicy is in
+place today, so UI pods are not network-isolated.
 The cluster network plugin must enforce NetworkPolicy; operators must verify
 the existing policy rules and actual allowed/denied traffic independently.
 
 ## Runtime contract
 
-- `/health` checks that the UI Nginx process is serving requests.
-- `/healthz` checks that the UI Nginx process is serving requests.
+- `/health` is the readiness check. Nginx makes a subrequest to the control service's
+  public, unauthenticated `GET /health` (`publicHealth` in `contracts/admin-openapi.json`)
+  and returns `200 {"status":"healthy"}` only if the backend answers exactly `200`. Any
+  other upstream status (including other 2xx, 3xx, 401, 4xx, 5xx) and any unreachable
+  backend return `503 {"status":"unavailable"}`. The synthesized failure carries no upstream
+  body or headers (including `WWW-Authenticate`), and no cookies, `Authorization` header,
+  or request body are forwarded. The route is verified in the backend source and OpenAPI
+  (pinned revision and `main`); the deployed artifact and route are not verified by this
+  repository's tests. The backend route is a process/reachability check: it does not verify
+  PostgreSQL (that is authenticated `/admin/health`, which Nginx cannot call).
+- `/healthz` is the liveness check: a local Nginx `200` that never depends on the backend.
 - `/admin/ui/` serves the single-page application.
 - `/admin/*` is proxied to `http://s3proxy-control:8081`.
+
+The Nginx subrequest uses `proxy_connect_timeout 2s` and `proxy_read_timeout 2s`. These are
+per-operation idle limits, not a total deadline: a backend that keeps sending bytes slowly
+can outlast them. The readiness probe `timeoutSeconds: 3` is the only total deadline, so it
+must stay at or above the Nginx idle timeouts. With `periodSeconds: 10` and
+`failureThreshold: 3`, a backend outage removes a pod from endpoints after about 30 seconds.
+
+Kubernetes probes (`deploy/k8s/ui/deployment.yaml`): `startupProbe` and `livenessProbe` use
+`/healthz` and `readinessProbe` uses `/health`. A backend-only outage therefore removes UI
+pods from Service endpoints without restarting them; pods recover automatically when the
+backend returns.
 
 Backend and control-plane probes must use backend `/health` or authenticated `/admin/health`.
 Never use `/admin/ui/readiness` as a Kubernetes, load-balancer, or startup probe: it performs
@@ -170,22 +200,29 @@ default seccomp profile.
 
 ## GitHub release workflows
 
+This project has exactly one deployment environment: the dev environment, AKS
+cluster context `aks-storage-test`, namespace `s3proxy`. There is no separate
+staging or production environment. In GitHub its environment is named
+`staging` for historical reasons; that name is the dev AKS environment, not a
+staging tier.
+
 **Publish UI image** and **Deploy UI** run only from `main` in the canonical
-repository and accept only the `staging` and `production` environments. Before
-Azure login they verify that the requested source revision belongs to `main`.
-**Deploy UI** accepts only the exact Cosign identity of **Publish UI image** at
-`refs/heads/main`, not signatures from arbitrary branches or tags.
+repository and accept only the `staging` GitHub environment (the dev AKS
+environment). Before Azure login they verify that the requested source revision
+belongs to `main`. **Deploy UI** accepts only the exact Cosign identity of
+**Publish UI image** at `refs/heads/main`, not signatures from arbitrary branches
+or tags.
 
 Both image publication entrypoints use `scripts/release/validate-ui.sh` for
 dependency audit, pinned API contract validation, lint, unit/deployment/release
 tests, build, and browser acceptance. ACR validation runs in a separate job with
-only `contents: read`, no protected environment, and no OIDC permission. Only
-after success does the protected publisher download the validated static assets,
+only `contents: read`, no GitHub environment, and no OIDC permission. Only
+after success does the environment-scoped publisher download the validated static assets,
 build the image without npm execution, scan it, and sign its immutable digest.
 GitHub Release also reuses its validation job's static assets instead of
 rebuilding them in the privileged publishing job.
 
-Each protected `staging` or `production` GitHub environment requires:
+The `staging` GitHub environment requires:
 
 | Type | Name | Purpose |
 | --- | --- | --- |
@@ -196,21 +233,59 @@ Each protected `staging` or `production` GitHub environment requires:
 | Variable | `S3PROXY_AKS_NAME` | AKS cluster name |
 | Variable | `S3PROXY_AKS_RG` | AKS resource group |
 
-The Azure identity must trust the environment-specific GitHub OIDC subject. For
-staging, it is:
+The Azure identity must trust the environment-specific GitHub OIDC subject:
 
 ```text
 repo:cloudinfraz/s3proxy-rs-ui:environment:staging
 ```
 
-Configure an equivalent protected subject for production. Restrict both GitHub
-environments to the protected `main` branch, require production approval, and
-disable approval bypass where available. These server-side protections are
-required: workflow checks alone cannot stop an actor who can modify a workflow
-on another branch from removing those checks. Protect workflow and release-script
-changes through review. Grant only the ACR and AKS permissions required by the
-workflows; prefer separate publishing and deployment identities. These settings
-are managed outside this repository and are not provisioned by the workflows.
+The `staging` GitHub environment is protected server-side:
+
+- a required reviewer approves each deployment job;
+- the deployment branch policy allows only the `main` branch, with no tag rules;
+- administrators cannot bypass these rules.
+
+Verify the configured protection with:
+
+```bash
+gh api repos/cloudinfraz/s3proxy-rs-ui/environments/staging
+gh api repos/cloudinfraz/s3proxy-rs-ui/environments/staging/deployment-branch-policies
+```
+
+Expected: a `required_reviewers` protection rule, `can_admins_bypass: false`,
+`deployment_branch_policy.custom_branch_policies: true`, and exactly one branch
+policy, `main` of type `branch`, with no `tag` entries.
+
+These server-side protections are required: workflow checks alone cannot stop an
+actor who can modify a workflow on another branch from removing those checks.
+Protect workflow and release-script changes through review. Grant only the ACR
+and AKS permissions required by the workflows; prefer separate publishing and
+deployment identities. These settings are managed outside this repository and
+are not provisioned by the workflows.
+
+If the environment protection or configuration ever has to change, never leave an
+unprotected window:
+
+1. Pause publication: stop both the manual dispatch and the reusable-workflow
+   (`workflow_call`) entry points of **Publish UI image** and **Deploy UI**, and
+   let queued or running jobs drain or cancel them.
+2. Before resuming, verify the required reviewer, that the actual deployment
+   branch allowlist is `main` only with no tags, that the required variables and
+   secrets are present, and that the Azure OIDC federated credential subject
+   matches the environment name.
+3. Keep the current protected environment and its credentials until any
+   replacement configuration is verified.
+4. To roll back, stay paused until `main` again references the original protected
+   environment, re-verify its protection and configuration, then resume.
+5. If protection cannot be kept, stay paused. Never restore service by removing
+   protection rules.
+
+The workflows accept only the `staging` environment name. **Publish UI image**
+checks it in the validation job, which has no GitHub environment, before the
+environment-bound publish job starts. **Deploy UI** called as a reusable workflow
+binds its job to the passed environment name first (GitHub creates a missing
+environment without protection) and only then rejects a wrong name, before Azure
+login, so no cloud credential is requested.
 
 ## Rollback
 

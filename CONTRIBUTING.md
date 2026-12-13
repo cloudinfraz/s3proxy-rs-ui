@@ -57,7 +57,10 @@ generated from `contracts/admin-openapi.json`.
 Follow Red-Green-Refactor for boundary changes. Run generator tests with
 `node --test scripts/api/generate-operations.test.mjs`. Every React Query
 function must forward its `signal`; caller cancellation remains distinct from
-the sanitized 30-second timeout error.
+the sanitized 30-second timeout error. Successful JSON is validated before it
+enters feature state; malformed or undocumented success responses fail with a
+sanitized client error. A backend contract change must be implemented, deployed,
+and probed in the backend before dependent UI behavior is enabled.
 
 ## Testing
 
@@ -67,29 +70,14 @@ Run the complete local validation gate before opening a pull request:
 make check
 ```
 
-To iterate on a smaller change, use the relevant commands first:
-
-```bash
-npm run lint
-npm test
-npm run test:deploy
-npm run test:release
-npm run build
-npm run test:e2e
-npm run test:e2e:a11y
-npm run test:e2e:cross-browser
-```
-
-Install the required engines once with
-`npx playwright install --with-deps chromium firefox webkit` before running
-browser tests. Do not add axe rule exclusions to make a check pass; fix the
-rendered accessibility problem or document a narrowly scoped, expiring exception
-in a separately reviewed change. The live suite has additional isolation requirements in
-[`e2e/README.md`](e2e/README.md).
-
-If local WebKit dependencies are unavailable, run
-`npm run test:e2e:cross-browser:container`. The fallback is pinned to an
-immutable official Playwright image digest and does not modify host packages.
+To iterate on a smaller change, use `npm run lint`, `npm test`, `npm run build`,
+and `npm run test:e2e` first. The [testing guide](docs/testing.md) covers every
+suite, prerequisites (including `npx playwright install --with-deps chromium firefox webkit`),
+the WSL/WebKit container fallback, coverage thresholds, CI, safety rules for the
+live suites, and the rule that bug fixes start with a failing regression test.
+Do not add axe rule exclusions to make a check pass; fix the rendered
+accessibility problem or document a narrowly scoped, expiring exception in a
+separately reviewed change.
 
 ## Pull requests
 

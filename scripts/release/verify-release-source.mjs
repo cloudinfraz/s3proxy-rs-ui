@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 
 export function verifyReleaseSource({ environment, revision, ref, repository, runCommand = execFileSync }) {
-  if (!['staging', 'production'].includes(environment)) throw new Error('Unsupported protected environment')
+  // The project has one environment: the dev AKS environment, whose GitHub environment is named `staging`.
+  if (environment !== 'staging') throw new Error('Unsupported protected environment')
   if (repository !== 'cloudinfraz/s3proxy-rs-ui' || ref !== 'refs/heads/main') {
     throw new Error('Release and deployment workflows must run from the canonical repository main branch')
   }
