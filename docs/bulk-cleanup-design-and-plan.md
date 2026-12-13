@@ -145,7 +145,7 @@ Consequences if the backend is not changed: Phase 1 is the end state; no cross-p
 
 ### Phase 1 — UI-only (ships on the pinned contract)
 
-Scope, per page (policies first, identities in a separate PR):
+Scope, per page (policies first, then identities):
 1. Page summary line (live region `role="status"` with `aria-live="polite"`; do not reuse the result status element): policies "On this page: X unattached of Y policies (A attached to identities, R attached to roles, B built in)"; identities "On this page: X cleanup candidates of Y identities". Counts are computed from the loaded page only and labelled "on this page". Note: A and R overlap (a policy can have both); wording must be "attached to identities: A, attached to roles: R" without summing — verify with the product owner.
 2. Visible batch limit sourced from `batchOperationLimit` (import, never a literal): "Up to 20 per run."
 3. Limit message when the page has more candidates than the cap ("20 of 34 unattached policies on this page selected; delete these, then select the next batch") and when a toggle is refused at the cap.
@@ -230,10 +230,10 @@ Risks:
 
 Rollback: each Phase 1 PR is UI-only and revertible; redeploy the previous image digest (`docs/deployment.md`). Phase 2: revert the UI pin PR first, backend change is additive and can stay.
 
-PR slicing:
-1. Characterization tests only (policies + identities, unit + mocked e2e). No production code.
-2. Policies Phase 1 UI.
-3. Identities Phase 1 UI.
+Delivery (see [SDD workflow](../.github/instructions/sdd-workflow.instructions.md); stories are defined by user value, and PR grouping follows the story, not size):
+1. Characterization tests (policies + identities, unit + mocked e2e) are early commits inside each story PR, written against the old code before any production change.
+2. Policies Phase 1 UI story.
+3. Identities Phase 1 UI story.
 4. (Optional) `runBoundedBatch` progress callback + progress text on both pages.
 5. Phase 2 UI after backend deploy (separate issue).
 
