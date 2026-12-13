@@ -231,7 +231,7 @@ Risks:
 Rollback: each Phase 1 PR is UI-only and revertible; redeploy the previous image digest (`docs/deployment.md`). Phase 2: revert the UI pin PR first, backend change is additive and can stay.
 
 Delivery (see [SDD workflow](../.github/instructions/sdd-workflow.instructions.md); stories are defined by user value, and PR grouping follows the story, not size):
-Issues follow the workflow: created only after the owner approves the plan and tasks (existing draft issues are kept and rewritten then); each story issue is the parent of one self-contained issue per task; a story PR closes its task issues (`Closes #n`). Specs stay local and are never committed.
+Issues follow the workflow: created only after the owner approves the plan and tasks; each story issue is the parent of one self-contained issue per task; a story PR closes its task issues (`Closes #n`). Specs stay local and are never committed.
 
 1. Characterization tests (policies + identities, unit + mocked e2e) are early commits inside each story PR, written against the old code before any production change.
 2. Policies Phase 1 UI story.

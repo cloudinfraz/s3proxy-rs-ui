@@ -31,7 +31,7 @@ Specs drive the work. Pull request size never does.
 3. **G1: the owner approves the spec.**
 4. **Plan, tasks, analyze, checklist**: design, contracts, blast radius; tasks grouped by story in test-first order, `[P]` for parallel, each marked `UI-only` or `BACKEND-REQUIRED`, with dependencies, requirement ids, and issue draft text. Analyze must be clean.
 5. **G2: the owner approves plan and tasks.**
-6. **Create issues** from the approved tasks, only after G2, so issues never describe unapproved scope. Record the issue numbers in the sync table (section 6). Existing draft issues are kept and rewritten to the self-contained form after approval, not recreated.
+6. **Create issues** from the approved tasks, only after G2, so issues never describe unapproved scope. Record the issue numbers in the sync table (section 6).
 7. **Implement** per story (section 5), then **close** (section 8).
 
 No implementation before G1 and G2.
