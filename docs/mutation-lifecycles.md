@@ -202,7 +202,8 @@ Kept different on purpose:
 | --- | --- |
 | VirtualMappings "Reload and review" re-opens the mapping (`reset` + load) instead of `recover` | A failed reload shows a normal error in the reopened dialog, as before, rather than returning to the stale dialog |
 | Policy 409 is a non-blocking notice (`stale` flag in the workflow), not the blocking `stale` state | The draft stays editable and review can be prepared at once |
-| Role/Policy persist from the live draft plus the frozen authoritative review; the draft (trust condition values) is not copied into the snapshot | Avoids a second in-memory copy of write-only values |
+| Role persists from a stable draft plus a frozen authoritative review | The review pane has no inputs, so the draft cannot change while a review is open; the request body is built at save time from the draft and the frozen detail/policy. Trust condition values are not copied into the snapshot (no second in-memory copy of write-only values) |
+| Policy persists a frozen request | The request is built when the review is prepared and stored in the snapshot; every draft edit supersedes in-flight validation and drops the review, and the test "requires revalidation after a managed create draft changes during validation" asserts that over the whole scenario exactly one `createAdminPolicy` call is sent and none contains the stale document. This covers that scenario only, not a proof for every interleaving |
 | Batch cleanup in ManagedPolicies stays on `runBoundedBatch` | Separate bounded flow, not a reviewed mutation |
 | Identity/one-time credential material | Not touched (sibling PR D2a) |
 

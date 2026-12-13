@@ -138,7 +138,11 @@ describe('ManagedPolicies', () => {
     await waitFor(() => expect(api).toHaveBeenLastCalledWith('createAdminPolicy', expect.objectContaining({
       body: expect.objectContaining({ document: expect.objectContaining({ Statement: [expect.objectContaining({ Action: 's3:DeleteObject' })] }) }),
     })))
-    expect(JSON.stringify(vi.mocked(api).mock.calls.filter(([id]) => id === 'createAdminPolicy').at(-1)?.[1]?.body)).not.toContain('s3:GetObject')
+    // Inspect every create call over the whole scenario, not only the last one.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const creates = vi.mocked(api).mock.calls.filter(([id]) => id === 'createAdminPolicy')
+    expect(creates).toHaveLength(1)
+    for (const [, input] of creates) expect(JSON.stringify(input?.body)).not.toContain('s3:GetObject')
   })
 
   it('discards a delayed managed edit validation after the document changes', async () => {
