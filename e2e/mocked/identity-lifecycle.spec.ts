@@ -66,6 +66,36 @@ test('readiness cleanup deletes selected obsolete identities with existing opera
   verify()
 })
 
+test('identity cleanup sends DELETE only for the selected access keys, in selection order', async ({ page }) => {
+  const verify = await mockControlApi(page)
+  const base = collections['/admin/ui/identities'].items[0]
+  const row = (n: number, mappings: number) => ({
+    ...base, credential_id: `00000000-0000-4000-8000-0000000001${String(n).padStart(2, '0')}`,
+    s3_access_key: `cleanup-${n}`, access_mode: 'virtual' as const, virtual_bucket_count: mappings, policy_attachment_count: 0,
+  })
+  const items = [row(1, 0), row(2, 0), row(3, 2), row(4, 0)]
+  const deletions: string[] = []
+  await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: {
+    items, next_after_id: null, default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['IdentityProjectionPage'] }))
+  await page.route('**/admin/credentials/*', route => {
+    deletions.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`)
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/admin/ui/credentials')
+  await expect(page.getByRole('checkbox', { name: 'Select cleanup-3 for cleanup' })).toHaveCount(0) // has mappings
+  await page.getByRole('checkbox', { name: 'Select cleanup-4 for cleanup' }).check()
+  await page.getByRole('checkbox', { name: 'Select cleanup-1 for cleanup' }).check()
+  await page.getByRole('button', { name: 'Delete selected (2)' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
+  await dialog.getByRole('button', { name: 'Delete 2 identities' }).click()
+
+  await expect(page.getByRole('status')).toContainText('2 deleted, 0 failed, 0 need verification')
+  expect(deletions.sort()).toEqual(['DELETE /admin/credentials/cleanup-1', 'DELETE /admin/credentials/cleanup-4'])
+  verify()
+})
+
 test('UI070-02 replacement reviews safe settings, validates and retries without changing the original', async ({ page }) => {
   const verify = await mockControlApi(page)
   const bodies: components['schemas']['CreateCredentialRequest'][] = []
