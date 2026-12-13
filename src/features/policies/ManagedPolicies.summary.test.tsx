@@ -125,4 +125,34 @@ describe('Managed policies page summary', () => {
     expect(await screen.findByText('1 unattached of 1 policies on this page')).toBeTruthy()
     expect(api.mock.calls.filter(call => call[0] === 'listAdminPolicies').map(call => call[1]?.parameters?.query?.after_id)).toEqual([undefined, 'c2'])
   })
+
+  it('counts built in from the built_in field, not from deletable (contract-valid protected non-built-in policy)', async () => {
+    serve([
+      policy({ id: 'a', name: 'BuiltInOne', built_in: true, deletable: false }),
+      policy({ id: 'b', name: 'ProtectedNotBuiltIn', built_in: false, deletable: false }),
+      policy({ id: 'c', name: 'Free' }),
+    ])
+    renderView()
+    expect(await screen.findByText('attached to identities: 0, attached to roles: 0, built in: 1')).toBeTruthy()
+  })
+
+  it('limit basis is the still-selectable selection of this page: 19 after a refresh drops one, then 20, then the next is refused', async () => {
+    const gone = new Set<string>()
+    api.mockImplementation(async () => page(candidatePage().filter(row => !gone.has(row.id))) as never)
+    renderView()
+    await screen.findByText('34 unattached of 44 policies on this page')
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
+    gone.add('cand-001')
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete selected (19)' })).toBeTruthy())
+    fireEvent.click(checkbox('Candidate021'))
+    expect(checkbox('Candidate021').checked).toBe(true)
+    expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
+    expect(text()).not.toContain('Limit of 20 per run reached')
+    fireEvent.click(checkbox('Candidate022'))
+    expect(checkbox('Candidate022').checked).toBe(false)
+    expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
+    expect(screen.getByText('Limit of 20 per run reached; the policy was not selected.')).toBeTruthy()
+  })
 })
