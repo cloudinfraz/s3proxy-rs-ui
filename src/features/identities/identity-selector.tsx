@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { controlQueries } from '../../api/control'
+import { controlQueries, type Schema } from '../../api/control'
 
 export function useIdentitySelectorPage(accessMode: 'direct' | 'virtual' | null = null, enabled = true, selectedId = '') {
   const [pagination, setPagination] = useState<{ accessMode: 'direct' | 'virtual' | null; cursors: Array<string | null> }>({ accessMode, cursors: [null] })
@@ -13,7 +13,10 @@ export function useIdentitySelectorPage(accessMode: 'direct' | 'virtual' | null 
   const query = useQuery({ ...controlQueries.identityPage(cursor, accessMode), enabled })
   const selectedFromPage = query.data?.items.find(identity => identity.credential_id === selectedId)
   const selectedQuery = useQuery({ ...controlQueries.identity(selectedId), enabled: enabled && Boolean(selectedId) && (!query.isPending || cursors.length > 1) && !selectedFromPage })
-  const selectedDetail = selectedQuery.data?.credential_id === selectedId ? selectedQuery.data : undefined
+  // Remember the explicit selection (value and label) so it stays visible while an off-page detail loads.
+  const [remembered, setRemembered] = useState<Schema['IdentityProjection'] | null>(null)
+  if (selectedFromPage && remembered !== selectedFromPage) setRemembered(selectedFromPage)
+  const selectedDetail = selectedQuery.data?.credential_id === selectedId ? selectedQuery.data : remembered?.credential_id === selectedId ? remembered : undefined
   const items = selectedDetail && !selectedFromPage ? [selectedDetail, ...(query.data?.items ?? [])] : query.data?.items ?? []
   return {
     query,

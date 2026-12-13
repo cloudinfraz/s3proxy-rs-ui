@@ -82,3 +82,20 @@ describe('TrustEditor', () => {
     expect(change).toHaveBeenLastCalledWith([{ ...statements[0], conditions: [{ ...statements[0].conditions[0], operator: 'StringLike' }] }])
   })
 })
+
+describe('TrustEditor across identity pages', () => {
+  const offPage = 'arn:aws:iam::123456789012:user/s3proxy/33333333-3333-4333-8333-333333333333'
+  const onPage = 'arn:aws:iam::123456789012:user/s3proxy/11111111-1111-4111-8111-111111111111'
+
+  it('keeps an already selected principal that is not on the current identity page', () => {
+    const statements = [{ effect: 'Allow' as const, principals: [offPage], conditions: [] }]
+    const change = vi.fn()
+    render(<TrustEditor account="123456789012" statements={statements} identities={identities} change={change} />)
+    const select = screen.getByLabelText('Statement 1 principals') as HTMLSelectElement
+    expect(Array.from(select.selectedOptions, option => option.value)).toEqual([offPage])
+    const principal = screen.getByRole('option', { name: 'OWNER_KEY' }) as HTMLOptionElement
+    principal.selected = true
+    fireEvent.change(select)
+    expect(change).toHaveBeenLastCalledWith([{ ...statements[0], principals: [offPage, onPage] }])
+  })
+})

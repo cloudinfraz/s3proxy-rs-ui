@@ -141,3 +141,48 @@ describe('IdentityPolicies', () => {
     await waitFor(() => expect(invokeOperation).toHaveBeenCalledWith('detachReviewedAdminIdentityPolicy', expect.objectContaining({ parameters: { path: { credential_id: credentialId } } })))
   })
 })
+
+describe('IdentityPolicies cross-page identity selection', () => {
+  const other = { credential_id: '22222222-2222-4222-8222-222222222222', s3_access_key: 'IDENTITY_TWO', enabled: true }
+  let details: Record<string, ReturnType<typeof query>>
+  function mockPaged() {
+    details = { [credentialId]: query(undefined, { isPending: true, isFetching: true }) }
+    vi.mocked(useQuery).mockImplementation(options => {
+      const key = (options as { queryKey?: readonly unknown[] }).queryKey ?? []
+      if ((options as { enabled?: boolean }).enabled === false) return query() as never
+      if (key.includes('identities') && key[2] === 'page') return query((key[3] as { afterId: string | null }).afterId ? { items: [other], next_after_id: null } : identityResponse && { items: identityResponse.items, next_after_id: other.credential_id }) as never
+      if (key.includes('identities') && key[2] === 'detail') return (details[key[3] as string] ?? query()) as never
+      if (key.includes('managed')) return query({ items: [policy], next_after_id: null }) as never
+      return query(relationship) as never
+    })
+  }
+  const label = (select: HTMLSelectElement) => select.selectedOptions[0]?.textContent
+
+  it('keeps the selected identity value and label while the cross-page detail is pending', () => {
+    mockPaged()
+    const view = renderView()
+    const select = screen.getByLabelText('Identity') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: credentialId } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    expect(screen.getByText('Identity page 2')).toBeTruthy()
+    expect(select.value).toBe(credentialId)
+    expect(label(select)).toBe('IDENTITY_ONE')
+    details[credentialId] = query(identityResponse.items[0])
+    view.rerender(<MemoryRouter><IdentityPolicies /></MemoryRouter>)
+    expect(select.value).toBe(credentialId)
+    expect(within(select).getAllByRole('option', { name: 'IDENTITY_ONE' })).toHaveLength(1)
+  })
+
+  it('does not let a superseded detail response replace a newer selection', () => {
+    mockPaged()
+    const view = renderView()
+    const select = screen.getByLabelText('Identity') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: credentialId } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.change(select, { target: { value: other.credential_id } })
+    details[credentialId] = query(identityResponse.items[0])
+    view.rerender(<MemoryRouter><IdentityPolicies /></MemoryRouter>)
+    expect(select.value).toBe(other.credential_id)
+    expect(label(select)).toBe('IDENTITY_TWO')
+  })
+})
