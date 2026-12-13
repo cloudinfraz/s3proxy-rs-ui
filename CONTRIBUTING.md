@@ -28,6 +28,7 @@ The development server is available at
 
 - Keep changes focused and preserve the existing TypeScript and React style.
 - Add or update tests for changed behavior.
+- When changing existing behavior, follow the [change safety rules](.github/instructions/change-safety.instructions.md).
 - Use synthetic credentials and service data in tests, logs, and screenshots.
 - Do not commit generated build output, browser artifacts, credentials, or
   environment-specific configuration.
