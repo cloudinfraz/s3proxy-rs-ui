@@ -560,4 +560,14 @@ describe('VirtualMappingsPage mutation lifecycle', () => {
     expect((screen.getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: 'Previous page' }) as HTMLButtonElement).disabled).toBe(true)
   })
+
+  it('refuses a cursor the server repeats for the displayed page and walks back to the first page', () => {
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    expect(screen.getByText('Page 2')).toBeTruthy()
+    // The second page offers the same cursor again ('next-id'): advancing would loop.
+    expect((screen.getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }))
+    expect(screen.getByText('Page 1')).toBeTruthy()
+  })
 })

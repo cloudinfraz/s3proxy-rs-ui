@@ -265,6 +265,30 @@ describe('ManagedPolicies mutation lifecycle', () => {
     expect(screen.getByRole('dialog', { name: 'Delete ReadOnly' })).toBeTruthy()
   })
 
+  it('does not show a page that arrives after a create returned the list to page one (late completion)', async () => {
+    const second = deferred<unknown>()
+    vi.mocked(api).mockImplementation(async (operationId, input) => {
+      if (operationId === 'listAdminPolicies') return (input?.parameters?.query?.after_id ? second.promise : { items: [summary], next_after_id: 'cursor-2', max_page_size: 100 }) as never
+      if (operationId === 'validateAdminPolicyDraft') return validation as never
+      if (operationId === 'createAdminPolicy') return detail as never
+      throw new Error('unexpected request')
+    })
+    renderView()
+    await screen.findByRole('button', { name: 'View ReadOnly' })
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
+    await screen.findByText('Page 2')
+    fireEvent.click(screen.getByRole('button', { name: /Create policy/ }))
+    fireEvent.change(screen.getByLabelText('Policy name'), { target: { value: 'NewPolicy' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm change' }))
+    await screen.findByText('Page 1')
+    second.resolve({ items: [{ ...summary, id: 'late-id', name: 'LatePolicy' }], next_after_id: null, max_page_size: 100 })
+    await Promise.resolve(); await Promise.resolve()
+    expect(screen.getByText('Page 1')).toBeTruthy()
+    expect(screen.queryByText('LatePolicy')).toBeNull()
+    expect(screen.getByRole('button', { name: 'View ReadOnly' })).toBeTruthy()
+  })
+
   it('advances only with the server cursor, clears the cleanup selection, and returns to page one after a create', async () => {
     vi.mocked(api).mockImplementation(async (operationId, input) => {
       if (operationId === 'listAdminPolicies') return (input?.parameters?.query?.after_id ? { items: [], next_after_id: null, max_page_size: 100 } : { items: [{ ...summary, credential_attachment_count: 0 }], next_after_id: 'cursor-2', max_page_size: 100 }) as never

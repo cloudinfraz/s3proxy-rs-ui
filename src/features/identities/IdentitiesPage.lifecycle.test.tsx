@@ -253,6 +253,47 @@ describe('IdentitiesPage one-time credential lifetime', () => {
     expect(screen.getByText(new RegExp(other))).toBeTruthy()
   })
 
+  it('does not let a superseded replacement response replace the newer attempt (A -> B -> A)', async () => {
+    mockQueries(query({ data: [identity] }))
+    const first = deferred<unknown>()
+    const second = deferred<unknown>()
+    vi.mocked(api).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    render(<IdentitiesPage />)
+    const submitReplacement = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Replace ACCESS_ONE' }))
+      fireEvent.submit(within(screen.getByRole('dialog', { name: 'Create replacement' })).getByRole('button', { name: 'Create replacement' }).closest('form')!)
+    }
+    submitReplacement()
+    fireEvent.change(screen.getByLabelText('View'), { target: { value: 'direct' } })
+    fireEvent.change(screen.getByLabelText('View'), { target: { value: 'all' } })
+    submitReplacement()
+    expect(api.mock.calls.filter(([id]) => id === 'createCredential')).toHaveLength(2)
+
+    second.resolve(created('SECOND_ACCESS', other))
+    expect(await screen.findByText(new RegExp(other))).toBeTruthy()
+    first.resolve(created('FIRST_ACCESS', secret))
+    await flush()
+    expectNoSecretAnywhere(secret)
+    expect(screen.getByText(new RegExp(other))).toBeTruthy()
+  })
+
+  it('drops a late creation response after page navigation', async () => {
+    mockQueries(query({ data: { items: [identity], next_after_id: 'cursor-2', default_page_size: 100, max_page_size: 200 } }))
+    const late = deferred<unknown>()
+    vi.mocked(api).mockReturnValueOnce(late.promise)
+    render(<IdentitiesPage />)
+    submitCreate()
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    expect(screen.getByText('Page 2')).toBeTruthy()
+
+    late.resolve(created('LATE_ACCESS', secret))
+    await flush()
+    expectNoSecretAnywhere(secret)
+    expect(screen.queryByText(/created credentials/)).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Create S3 identity' })).toBeNull()
+    expect(invalidateControl).not.toHaveBeenCalled()
+  })
+
   it('does not reveal an earlier secret when the later request fails with the secret in the response', async () => {
     mockQueries(query({ data: [identity] }))
     vi.mocked(api).mockResolvedValueOnce({ ...rotated(secret), credential_id: '33333333-3333-4333-8333-333333333333' })
