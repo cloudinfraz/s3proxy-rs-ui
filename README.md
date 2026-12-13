@@ -102,6 +102,7 @@ Ingress; routing and TLS are operator-managed.
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): development and pull-request guidelines
 - [docs/testing.md](docs/testing.md): testing guide
+- [docs/bulk-cleanup-design-and-plan.md](docs/bulk-cleanup-design-and-plan.md): bulk cleanup design and plan (proposed)
 - [SUPPORT.md](SUPPORT.md): questions and usage help
 - [CHANGELOG.md](CHANGELOG.md): release history
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): community expectations
