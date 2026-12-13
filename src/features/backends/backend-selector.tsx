@@ -12,7 +12,7 @@ export function useBackendSelectorPage(enabled = true) {
     previous: history.previous,
     next: () => { history.advance(query.data?.next_after_id) },
     canPrevious: history.canPrevious,
-    canNext: Boolean(query.data?.next_after_id),
+    canNext: history.canAdvance(query.data?.next_after_id),
   }
 }
 

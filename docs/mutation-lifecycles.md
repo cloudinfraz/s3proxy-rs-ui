@@ -137,14 +137,33 @@ kept while recovering only in Backends; `dismiss()` is hand-written five times.
 | --- | --- |
 | Where it lives | One `useState` slot inside the owning component. Not in context, query cache, `useMutation` data, URL, storage, logs, error text, refs or module scope |
 | Admission | `begin()` returns a token; `receive(token, material)` stores only if the token is the latest and the lifecycle has not been cleared/unmounted since. Late completions are dropped and the material is never stored |
-| Cleared | `clear()` (cancellation, dialog dismissal, filter/navigation reset) invalidates tokens and empties the slot; `acknowledge(after)` runs `flushSync(clear)` and only then calls `after` (navigation); unmount invalidates tokens; a newer `begin()` invalidates older tokens |
-| Timing | Acknowledgement and clear are synchronous with respect to the DOM (`flushSync`); no timers, no effects deferred |
+| Cleared | `acknowledge(after)` runs `flushSync(clear)` and only then calls `after` (navigation): this is the only path that removes the secret from the DOM synchronously. A plain `clear()` (cancellation, dialog dismissal, filter reset) invalidates the token immediately, so a late completion can no longer be stored, but the state update that empties the slot is queued by React and the DOM is cleared on the next render. Unmount invalidates tokens in passive effect cleanup (the state itself is discarded with the component). A newer `begin()` invalidates older tokens |
+| Timing | Token invalidation is always synchronous. DOM removal is synchronous only for `acknowledge`; elsewhere it follows the normal React commit. No timers |
 | Limits | JavaScript strings cannot be zeroed; references held by the caller's own closure (the response object) are the caller's responsibility and the hook never copies material elsewhere |
 
 ### Cursor helper rules
 
 Only cursors supplied by the displayed server page are accepted
 (`advance(next_after_id)`); empty, repeated (loop) or over-depth cursors are
-refused; `reset()` and a changed `resetKey` return to the first page; the helper
+refused, and `canAdvance` exposes the same rule so the Next control is disabled instead of
+doing nothing; `reset()` and a changed `resetKey` return to the first page; the helper
 stores cursors only, never items, so a selected item identity is held by id by
 the caller and is unaffected by paging; no background traversal exists.
+
+## 7. Known differences and prerequisites
+
+- **Intentional difference (BackendsPage):** entering a new impact review now
+  clears a previous direct-write error immediately (the `review` event moves
+  `failed` to `reviewed`). The original code kept the old error in state until
+  the next request began, so the impact dialog could show a stale failure from a
+  different attempt. The migration is therefore not byte-for-byte equivalent in
+  this one transition.
+- **Test evidence scope:** the page-level A -> B -> A case on BackendsPage only
+  covers reopening the same backend. Cross-generation late-completion evidence
+  (A -> B -> A with an older request resolving) is at the hook layer
+  (`use-reviewed-mutation.test.tsx`, `use-one-time-credential.test.tsx`).
+- **D2 prerequisite:** `useOneTimeCredential` has no page consumer yet. Before D2
+  adopts it in `IdentitiesPage`, the navigation, session-end, unmount and
+  late-completion clearing boundaries must be implemented and verified at the
+  page level (existing `UI070`/`UI069` e2e and `IdentitiesPage` tests must stay
+  green), not only at the hook level.

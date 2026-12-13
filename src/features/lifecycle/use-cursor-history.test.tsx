@@ -83,4 +83,14 @@ describe('useCursorHistory', () => {
     act(() => result.current.previous())
     expect(result.current.page).toBe(1)
   })
+
+  it('canAdvance mirrors exactly what advance would accept', () => {
+    const { result } = setup({ maxPages: 2 })
+    expect(result.current.canAdvance(null)).toBe(false)
+    expect(result.current.canAdvance('')).toBe(false)
+    expect(result.current.canAdvance('c2')).toBe(true)
+    act(() => { result.current.advance('c2') })
+    expect(result.current.canAdvance('c2')).toBe(false)
+    expect(result.current.canAdvance('c3')).toBe(false)
+  })
 })

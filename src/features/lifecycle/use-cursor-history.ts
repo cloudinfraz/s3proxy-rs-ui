@@ -15,8 +15,12 @@ export function useCursorHistory({ resetKey = '', maxPages = defaultMaxPages }: 
   // Adjust state during render when the key changes, so a returning key (A -> B -> A) never revives old cursors.
   if (held.key !== resetKey) setHeld({ key: resetKey, cursors: [null] })
 
+  function canAdvance(next: string | null | undefined): next is string {
+    return Boolean(next) && !cursors.includes(next ?? '') && cursors.length < maxPages
+  }
+
   function advance(next: string | null | undefined) {
-    if (!next || cursors.includes(next) || cursors.length >= maxPages) return false
+    if (!canAdvance(next)) return false
     setHeld({ key: resetKey, cursors: [...cursors, next] })
     return true
   }
@@ -25,6 +29,7 @@ export function useCursorHistory({ resetKey = '', maxPages = defaultMaxPages }: 
     cursor: cursors[cursors.length - 1] ?? null,
     page: cursors.length,
     canPrevious: cursors.length > 1,
+    canAdvance,
     advance,
     previous: () => { setHeld({ key: resetKey, cursors: cursors.length > 1 ? cursors.slice(0, -1) : cursors }) },
     reset: () => { setHeld({ key: resetKey, cursors: [null] }) },
