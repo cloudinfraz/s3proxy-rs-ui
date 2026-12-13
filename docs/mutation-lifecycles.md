@@ -172,3 +172,72 @@ the caller and is unaffected by paging; no background traversal exists.
   late-completion clearing boundaries must be implemented and verified at the
   page level (existing `UI070`/`UI069` e2e and `IdentitiesPage` tests must stay
   green), not only at the hook level.
+
+## 8. IdentitiesPage (D2a)
+
+`IdentitiesPage` now uses `useReviewedMutation<never>` (pending, error, completion
+generation, unmount cancellation; there is no review step, so the review slot is
+unused), `useOneTimeCredential` for the one-time S3 secret and `useCursorHistory`
+for the page list. Generated `invokeOperation` calls stay in the page; no request,
+path, query or body changed.
+
+### Inventory items adopted
+
+- `pending`/`error`/generation guard/unmount cancellation: from the hook (create, edit,
+  delete, rotate and bulk cleanup all go through `mutation.submit`). `pending` and an
+  actionable failure can no longer be set independently.
+- Indeterminate create/rotate outcome: now an `IndeterminateIdentityError` carried in
+  the failed state (`identity-failures.ts`) instead of a parallel flag. Its message is
+  fixed text. The list refresh for a lost create response still runs only for the
+  current request.
+- `dismiss()`: `mutation.reset()` + `credential.clear()` + page-owned dialog state.
+- Cursor history: `useCursorHistory` with a filter `resetKey`.
+
+### Inventory items that stay different
+
+- Edit/delete call `invalidateControl` inside the operation, not in `onSuccess`: a write
+  that reached the server refreshes the list even when the user has left the dialog
+  (previous behavior; `onSuccess` is skipped for superseded requests).
+- Pre-request validation ("Select an enabled backend...") is page state (`formError`),
+  because no request exists and the mutation state has nothing to represent.
+- Bulk cleanup has no review and shows its outcome as page state; it is not a reviewed mutation.
+
+### Intentional behavior differences introduced by this migration
+
+- A changed view filter arriving through the URL (deep link, back button) now returns the
+  list to page 1 (`resetKey`). Before, a cursor issued for one filter could be sent with
+  the other.
+- Next is disabled when the server offers a cursor already in the history (loop) or past
+  the depth cap (`canAdvance`). A well-behaved server is unaffected.
+- A rejected bulk-cleanup completion (for example `invalidateControl` failing) is now
+  handled instead of an unhandled promise rejection. The cleanup dialog does not display
+  the error, as before.
+- `acknowledge` empties the secret slot with `flushSync`; the rest of `dismiss()` (dialog
+  state) is applied in the same event batch right after, then navigation runs. Before,
+  the whole of `dismiss` was inside `flushSync`.
+
+### Secret lifetime on this page
+
+Where it lives: one `useState` slot inside `useOneTimeCredential`, in `IdentitiesPage`.
+The values are copied from the response into that slot once and are not held by any ref,
+context, query data (`invokeOperation` is called directly, not through `useMutation`; the
+page never calls `setQueryData`), URL (`navigate` receives only the credential id), storage,
+log or error text (`identityFailure` builds messages from fixed text and the HTTP status).
+The response object is only referenced by the completion closure until it returns.
+
+| Boundary | What happens | Timing |
+| --- | --- | --- |
+| Acknowledge | `credential.acknowledge(after)`: `flushSync(clear)`, then `after` runs `dismiss()` and, for the virtual mapping workflow, `navigate` | DOM synchronous, before navigation |
+| Plain dismissal: cancel, filter change, paging, opening another row dialog | `dismiss()` calls `credential.clear()`: token invalidated immediately; the queued state update empties the slot at the next render | Token synchronous, DOM at next commit |
+| Navigation away, session end/logout | The page unmounts (route change, or the shell stops rendering the outlet after session loss or sign-out). The mutation hook cancels in a layout cleanup, `useOneTimeCredential` invalidates its token in passive cleanup; the state is discarded with the component | Unmount is passive cleanup for the token; the slot disappears with the component |
+| Cancellation while a request is pending | `dismiss()` cancels the mutation generation and the credential token | Synchronous |
+| Late completion (after navigation, cancel, another dialog, or a newer attempt) | Dropped by the mutation generation before `onSuccess`; `credential.receive(token, ...)` is a second guard, so a late response is never stored. A newer `credential.begin()` invalidates older tokens (A -> B -> A) | Synchronous |
+
+Page-level evidence: `IdentitiesPage.lifecycle.test.tsx` (every boundary above, create and
+rotate, plus the URL/storage/query-cache/log/error checks) and the mocked Playwright tests
+`UI070-03` (late completion after dismissal and after logout) and `UI070-04` (a displayed
+secret disappears on history navigation and on session end).
+
+Not covered: clicking `Sign out` while the secret dialog is open is not possible (the dialog
+is modal), so logout of a displayed secret is covered through session end; the late-response
+case after a real sign-out is `UI070-03`.
