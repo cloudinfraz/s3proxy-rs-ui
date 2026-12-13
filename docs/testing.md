@@ -166,12 +166,18 @@ options, and evidence output are in
 
 ### Credential-bearing AKS live Job
 
-`make aks-ui-live-test-job` runs the live scenarios inside an approved dev AKS
-cluster using the image built from `Dockerfile.live`. It is separate from the
+`make aks-ui-live-test-job` runs the live Playwright suite inside an approved dev AKS
+cluster using the image built from `Dockerfile.live`. By default it runs only
+`UI068-LIVE` and `UI078-LIVE` on desktop and mobile viewports (the wrapper requires
+exactly four passes). The backend-orchestrated `UI077-LIVE` scenario (policy changes
+with S3 allow/deny assertions) is excluded unless `UI_E2E_BACKEND_COORDINATED=1`,
+which the wrapper does not set. It is separate from the
 anonymous Job and never part of `make check`. Interlocks enforced by
 `scripts/deploy/test-ui-aks-live-job.sh`: the approval phrase, an exact cluster
 UID and kube context, an immutable image digest, a run-owned Secret holding a temporary
-administrator key that is revoked afterward, and verified Job deletion. **Building or publishing
+administrator key, revocation on the normal path, and a check that the test Job
+is deleted. On failure cleanup is best effort: confirm the key is revoked and the
+run-owned Secret and Jobs are gone; an exit is never proof of cleanup. **Building or publishing
 the image does not authorize running it.** The approval phrase is an execution
 interlock for one approved invocation, not standing authorization: never put it
 in a workflow, shell profile, or persistent secret. Full procedure:
@@ -184,7 +190,7 @@ in a workflow, shell profile, or persistent secret. Full procedure:
 | Vitest, mocked Playwright, a11y, smoke | none (synthetic fixtures) | UI behavior, accessibility, and contract handling in the browser |
 | Live | real, disposable, local | UI works with a real backend session and key lifecycle |
 | Deployed / anonymous Job | real, deployed | The released artifact serves correctly (headers, routes, checksum) |
-| AKS live Job | real, dev cluster | Authenticated mutation and S3 allow/deny paths, with approval |
+| AKS live Job | real, dev cluster | By default only `UI068-LIVE` (login, session, logout revocation) and `UI078-LIVE` (administrator-key lifecycle), with approval; not S3 allow/deny |
 
 ## What CI runs
 
@@ -223,12 +229,15 @@ each suite's test root, browser matrix, server, and artifact policy stay explici
 
 - Use synthetic data and credentials only, in tests, fixtures, logs, and
   screenshots. Secrets never go in URLs, storage, query cache, logs, or errors.
-- Trace, screenshot, video, saved authentication state, and automatic page
-  snapshots are disabled in every Playwright config. Do not enable them for any
-  credential flow. Do not inspect, upload, or publish browser output that may
-  contain cookies, CSRF tokens, keys, private endpoints, or request data; if such
-  an artifact exists, delete it uninspected and rotate potentially exposed
-  credentials through an operator-controlled process.
+- Every Playwright config sets `trace`, `screenshot`, and `video` to `'off'`, and
+  the live config also sets `preserveOutput: 'never'` and writes any output to
+  `/tmp`; the AKS Job wrapper suppresses diagnostics on failure. The configs do not
+  statically show anything about saved authentication state or automatic page
+  snapshots, so treat those as policy: no credential flow may be recorded, traced,
+  snapshotted, or have its authentication state saved. Do not inspect, upload, or
+  publish browser output that may contain cookies, CSRF tokens, keys, private
+  endpoints, or request data; if such an artifact exists, delete it uninspected and
+  rotate potentially exposed credentials through an operator-controlled process.
 - Live tests need a disposable backend; never run them against production,
   staging, shared services, or retained data.
 - The AKS live approval phrase is an execution interlock; run that Job only with

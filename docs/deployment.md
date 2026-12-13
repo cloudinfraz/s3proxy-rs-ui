@@ -85,9 +85,14 @@ environment approvals, and main-branch revision checks described below.
 The credential-bearing live Job is separate from the anonymous deployed Job.
 Building or publishing its image does not authorize execution. Run it only
 after the dev environment owner explicitly approves that specific invocation.
-It creates and removes virtual identities, bucket mappings, and managed
-policies through the UI, then verifies allow and explicit-deny behavior through
-the S3 data Service.
+By default it runs only the live scenarios tagged `UI068-LIVE` and `UI078-LIVE`
+(real login and session behavior, contract reads, logout revocation, and the
+administrator-key lifecycle) on desktop and mobile viewports; the wrapper requires
+exactly four passing tests. The backend-orchestrated `UI077-LIVE` scenario (virtual
+identity, bucket mapping and policy changes with S3 allow and explicit-deny
+assertions) is excluded unless `UI_E2E_BACKEND_COORDINATED=1` is set for the test
+run, and this wrapper does not set it. `S3_ENDPOINT` is passed through for that
+scenario but the default run does not exercise it.
 
 Build the test image from the pinned Playwright base image and publish it to ACR
 using the repository's approved image workflow. Pass the resulting immutable
@@ -97,8 +102,16 @@ The wrapper generates a random temporary administrator key locally, stores it in
 a run-owned Secret labeled `s3proxy.rs/purpose=ui-live-test`, and registers its
 hash through a one-off Job that uses the deployed migrator Secret
 (`MIGRATOR_SECRET`, default `s3proxy-migrator-secrets`). The test Job reads the key
-through `secretKeyRef`. The key is revoked and the Secret deleted when the run
-finishes. You do not supply an administrator key.
+through `secretKeyRef`. You do not supply an administrator key.
+
+On the normal path the wrapper revokes the key (waiting for the revoke Job), deletes
+the run-owned Secrets and Jobs, and checks that the test Job is gone before reporting
+success. On any failure or interruption, cleanup runs from an exit trap on a best-effort
+basis with its output suppressed. An exit, even a clean-looking one, is never proof of
+cleanup: after any failure the operator must confirm that the temporary key is revoked
+and that the run-owned Secret and Jobs (names containing the run ID, for example
+`s3proxy-ui-live-test-*`, `s3proxy-ui-live-key-*`) are deleted, and remove them
+manually if not.
 
 Record the target cluster identity from the `kube-system` namespace UID during
 the approval review and pass it as `EXPECTED_CLUSTER_UID`.
