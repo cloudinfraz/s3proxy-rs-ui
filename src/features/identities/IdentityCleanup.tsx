@@ -23,7 +23,7 @@ export function IdentityCleanupSummary({ id, rows, candidatesOnPage, selectedOnP
       <p><strong>{identityPageSummaryText(candidatesOnPage, rows)}</strong></p>
       <p id={`${id}-limit`}>{runLimitText(limit)}</p>
       {readinessOffPage && <p>{readinessIncludedText}</p>}
-      {candidatesOnPage === 0 && !readinessOffPage && <p>{identityNoCandidatesText}</p>}
+      {candidatesOnPage === 0 && <p>{identityNoCandidatesText}</p>}
       {hasNextPage && <p>{identityOtherPagesHint}</p>}
     </div>
     <div id={`${id}-notice`} className="cleanup-notice" aria-live="polite" aria-atomic="true">{limitReached ? <p>{identityLimitReachedText(limit)}</p> : partial && <p>{partial}</p>}</div>

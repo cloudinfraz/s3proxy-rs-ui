@@ -13,8 +13,6 @@ class ChangedSinceReviewError extends Error {}
 /** The identity could not be read before its delete, so it was not deleted. */
 class RecheckFailedError extends Error {}
 
-type Reviewed = Readonly<{ mappings: number | null; attachments: number | null }>
-
 const failureText = (item: { key: Identity; error: Error }) => item.error instanceof ChangedSinceReviewError
   ? `${item.key.s3_access_key}: changed since review, not deleted`
   : item.error instanceof RecheckFailedError
@@ -30,10 +28,12 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   const client = useQueryClient()
   const { pending } = mutation
   const [selection, setSelection] = useState<Set<string>>(() => new Set())
-  const [open, setOpen] = useState(false)
   const [limitReached, setLimitReached] = useState(false)
-  /** Counts shown when the confirmation opened; a delete is sent only if the identity still matches them. */
-  const [reviewed, setReviewed] = useState<ReadonlyMap<string, Reviewed>>(() => new Map())
+  /**
+   * The ordered identities, with the counts, that the confirmation showed when it opened. Display, run and recheck all
+   * use this one frozen set (never the live list), so the operator confirms exactly what is acted on. Null = closed.
+   */
+  const [review, setReview] = useState<readonly Identity[] | null>(null)
   const [result, setResult] = useState<string | null>(null)
   const [failures, setFailures] = useState<readonly string[]>([])
   const items = [...(data.identities.data ?? []), ...(data.readiness.data && !data.readinessFromPage ? [data.readiness.data] : [])]
@@ -62,10 +62,9 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   }
 
   async function run() {
-    if (pending || selected.length === 0) return
+    if (pending || !review || review.length === 0) return
     setLimitReached(false)
-    const targets = [...selected]
-    const shown = reviewed
+    const targets = [...review]
     await mutation.submit(() => runBoundedBatch(targets, async identity => {
       // Recheck immediately before the delete: the backend delete has no review token and also removes
       // the identity's mappings and policy attachments.
@@ -77,10 +76,9 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
         if (cause instanceof ApiError && cause.status === 404) return
         throw new RecheckFailedError('Identity could not be rechecked')
       }
-      const before = shown.get(identity.credential_id)
       const stillCandidate = current.access_mode === 'virtual' && (current.virtual_bucket_count === 0 || current.credential_id === readinessIdentityId)
-      if (!before || !stillCandidate || current.s3_access_key !== identity.s3_access_key
-        || current.virtual_bucket_count !== before.mappings || current.policy_attachment_count !== before.attachments) throw new ChangedSinceReviewError('Identity changed since review')
+      if (!stillCandidate || current.s3_access_key !== identity.s3_access_key
+        || current.virtual_bucket_count !== identity.virtual_bucket_count || current.policy_attachment_count !== identity.policy_attachment_count) throw new ChangedSinceReviewError('Identity changed since review')
       try {
         await invokeOperation('deleteCredential', { parameters: { path: { access_key: identity.s3_access_key } } })
       } catch (cause) {
@@ -89,7 +87,7 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
       }
     }), {
       onSuccess: async outcome => {
-        setOpen(false)
+        setReview(null)
         setSelection(new Set(outcome.failed.map(item => item.key.s3_access_key).concat(outcome.indeterminate.map(item => item.key.s3_access_key))))
         setResult(`${outcome.succeeded.length} deleted, ${outcome.failed.length} failed, ${outcome.indeterminate.length} need verification.`)
         setFailures([
@@ -104,16 +102,13 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   }
 
   return {
-    candidates, selected, selection, open, result, failures, limitReached,
+    candidates, selected, selection, review, open: review !== null, result, failures, limitReached,
     toggle, selectListed, run,
-    openDialog: () => {
-      setReviewed(new Map(selected.flatMap(identity => identity.credential_id ? [[identity.credential_id, { mappings: identity.virtual_bucket_count, attachments: identity.policy_attachment_count }] as const] : [])))
-      setOpen(true)
-    },
-    closeDialog: () => setOpen(false),
+    openDialog: () => { if (selected.length > 0) setReview(Object.freeze([...selected])) },
+    closeDialog: () => setReview(null),
     clearSelection: () => { setLimitReached(false); setSelection(new Set()) },
     /** Semantic navigation boundary: drop the selection and close the bulk confirmation. */
-    reset: () => { setLimitReached(false); setSelection(new Set()); setOpen(false) },
+    reset: () => { setLimitReached(false); setSelection(new Set()); setReview(null) },
   }
 }
 
