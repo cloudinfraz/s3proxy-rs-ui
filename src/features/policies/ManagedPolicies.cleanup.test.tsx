@@ -3,7 +3,7 @@
 // Page-level: real components, real interactions, API mocked only at invokeOperation.
 // Must stay green and unchanged through T003, except where an owner-approved intentional change requires it.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
@@ -22,13 +22,15 @@ type World = {
   truth: Map<string, PolicySummary>
   deleteError: Map<string, Error>
   deleted: Set<string>
+  /** ids whose recheck answers 404 (deleted elsewhere) */
+  gone: Set<string>
   gate?: Promise<void>
 }
 let world: World
 const calls: Array<{ op: string; id?: string; after?: string; body?: unknown }> = []
 
 function install(pages: World['pages']) {
-  world = { pages, truth: new Map(), deleteError: new Map(), deleted: new Set() }
+  world = { pages, truth: new Map(), deleteError: new Map(), deleted: new Set(), gone: new Set() }
   for (const current of Object.values(pages)) for (const row of current.items) world.truth.set(row.id, row)
   calls.length = 0
   api.mockImplementation(async (op, input) => {
@@ -38,7 +40,10 @@ function install(pages: World['pages']) {
       const current = world.pages[input?.parameters?.query?.after_id ?? '']
       return { ...current, items: current.items.filter(row => !world.deleted.has(row.id)) } as never
     }
-    if (op === 'getAdminPolicy') return { policy: world.truth.get(id!)!, document: { Version: '2012-10-17', Statement: [] }, impact_token: `fresh-${id}` } as never
+    if (op === 'getAdminPolicy') {
+      if (world.gone.has(id!)) throw new ApiError(404, 'not found')
+      return { policy: world.truth.get(id!)!, document: { Version: '2012-10-17', Statement: [] }, impact_token: `fresh-${id}` } as never
+    }
     if (op === 'deleteReviewedAdminPolicy') {
       await world.gate
       const error = world.deleteError.get(id!)
@@ -236,7 +241,8 @@ describe('Managed policies cleanup characterization (old code)', () => {
       expect(await screen.findByText('1 deleted, 1 failed, 0 need verification.')).toBeTruthy()
       expect(calls.filter(call => call.op === 'deleteReviewedAdminPolicy').map(call => call.id)).toEqual(['cand-002'])
       expect(mutations().map(call => `${call.op}:${call.id}`)).toEqual(['getAdminPolicy:cand-001', 'getAdminPolicy:cand-002', 'deleteReviewedAdminPolicy:cand-002'])
-      expect(screen.getByText('Candidate001: deletion failed')).toBeTruthy()
+      // Owner-approved intentional change (US1-7, #187): was 'Candidate001: deletion failed'.
+      expect(screen.getByText('Candidate001: no longer an unattached cleanup candidate')).toBeTruthy()
     })
 
     it('refuses a FullAccess policy even when the server reports it deletable, without sending a delete', async () => {
@@ -388,5 +394,227 @@ describe('Managed policies cleanup characterization (old code)', () => {
       expect(screen.queryByRole('button', { name: 'Select unattached' })).toBeNull()
       expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
     })
+  })
+})
+
+const dialogOf = () => screen.getByRole('alertdialog', { name: 'Delete unattached policies' })
+const statusOf = async (text: string) => (await screen.findByText(text)).closest('[role="status"]') as HTMLElement
+const verifyGuidance = 'Refresh the list and check whether the items that need verification still exist before retrying.'
+const names = (count: number) => Array.from({ length: count }, (_, index) => `Candidate${String(index + 1).padStart(3, '0')}`)
+const ids = (count: number) => Array.from({ length: count }, (_, index) => `cand-${String(index + 1).padStart(3, '0')}`)
+const nextGate = () => { let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve }); return { gate, release } }
+
+// T007 (US3-1, FR-035): progress announced in a polite status, focus not moved.
+describe('run progress (T007, US3-1)', () => {
+  it('announces "Deleting k of N" in a status inside the confirmation, from the first item, without moving focus', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    ;[1, 2, 3].forEach(index => fireEvent.click(checkbox(`Candidate00${index}`)))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected (3)' }))
+    const open = await screen.findByRole('alertdialog', { name: 'Delete unattached policies' })
+    expect(within(open).getByRole('status').textContent).toBe('')
+    const confirmButton = within(open).getByRole('button', { name: 'Delete 3 policies' })
+    confirmButton.focus()
+    let step = nextGate()
+    world.gate = step.gate
+    fireEvent.click(confirmButton)
+    // Visible immediately, before any response arrives.
+    expect(within(dialogOf()).getByRole('status').textContent).toBe('Deleting 1 of 3')
+    for (const index of [1, 2, 3]) {
+      await waitFor(() => expect(calls.filter(call => call.op === 'deleteReviewedAdminPolicy')).toHaveLength(index))
+      expect(within(dialogOf()).getByRole('status').textContent).toBe(`Deleting ${index} of 3`)
+      expect(within(dialogOf()).getByRole('button', { name: 'Applying...' })).toBe(confirmButton)
+      expect(document.activeElement).toBe(confirmButton)
+      const released = step
+      step = nextGate()
+      world.gate = step.gate
+      await act(async () => { released.release() })
+    }
+    expect(await screen.findByText('3 deleted, 0 failed, 0 need verification.')).toBeTruthy()
+  })
+
+  it('stops announcing progress when the run ends', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(checkbox('Candidate001'))
+    await confirm(1)
+    await screen.findByText('1 deleted, 0 failed, 0 need verification.')
+    expect(screen.queryByText(/^Deleting \d+ of \d+$/)).toBeNull()
+  })
+})
+
+// T008 (US3-2..5, US1-7, FR-031/036/037/039): outcomes, guidance, safe retry, focus.
+describe('outcomes, guidance and retry (T008)', () => {
+  it('US1-7: a policy that gained an attachment is reported as no longer a cleanup candidate and no delete is sent for it', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(checkbox('Candidate001'))
+    fireEvent.click(checkbox('Candidate002'))
+    world.truth.set('cand-001', policy({ id: 'cand-001', name: 'Candidate001', credential_attachment_count: 2 }))
+    await confirm(2)
+    const status = await statusOf('1 deleted, 1 failed, 0 need verification.')
+    expect(within(status).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Candidate001: no longer an unattached cleanup candidate'])
+    expect(mutations().map(call => `${call.op}:${call.id}`)).toEqual(['getAdminPolicy:cand-001', 'getAdminPolicy:cand-002', 'deleteReviewedAdminPolicy:cand-002'])
+    await waitFor(() => expect(checked()).toEqual(['Candidate001']))
+  })
+
+  it('US3-2/3: success, 409 and timeout give the summary, one line per item, guidance, retained selection and one refetch', async () => {
+    install({ '': page(candidatePage()) })
+    world.deleteError.set('cand-002', new ApiError(409, 'conflict', null, 'response'))
+    world.deleteError.set('cand-003', new ApiError(0, 'timed out', null, 'timeout'))
+    renderView()
+    await loaded('Candidate001')
+    names(3).forEach(name => fireEvent.click(checkbox(name)))
+    await confirm(3)
+    const status = await statusOf('1 deleted, 1 failed, 1 need verification.')
+    expect(within(status).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Candidate002: deletion failed', 'Candidate003: deletion outcome needs verification'])
+    expect(within(status).getByText(verifyGuidance)).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await waitFor(() => expect(checked()).toEqual(['Candidate002', 'Candidate003']))
+    expect(invalidate).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows no verification guidance when nothing needs verification, and clears it with the result', async () => {
+    install({ '': page(candidatePage()) })
+    world.deleteError.set('cand-001', new ApiError(0, 'timed out', null, 'timeout'))
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(checkbox('Candidate001'))
+    await confirm(1)
+    await screen.findByText(verifyGuidance)
+    fireEvent.click(checkbox('Candidate002'))
+    expect(screen.queryByText(verifyGuidance)).toBeNull()
+    fireEvent.click(checkbox('Candidate001'))
+    fireEvent.click(checkbox('Candidate002'))
+    world.deleteError.delete('cand-001')
+    await confirm(1)
+    await screen.findByText('1 deleted, 0 failed, 0 need verification.')
+    expect(screen.queryByText(verifyGuidance)).toBeNull()
+  })
+
+  it('US3-4: a retry rechecks every retained item; one already gone (404) is reported as already deleted and gets no delete', async () => {
+    install({ '': page(candidatePage()) })
+    world.deleteError.set('cand-002', new ApiError(409, 'conflict', null, 'response'))
+    world.deleteError.set('cand-003', new ApiError(0, 'timed out', null, 'timeout'))
+    renderView()
+    await loaded('Candidate001')
+    names(3).forEach(name => fireEvent.click(checkbox(name)))
+    await confirm(3)
+    await screen.findByText('1 deleted, 1 failed, 1 need verification.')
+    await waitFor(() => expect(checked()).toEqual(['Candidate002', 'Candidate003']))
+    world.deleteError.delete('cand-003')
+    world.gone.add('cand-002')
+    const mark = calls.length
+    await confirm(2)
+    expect(await screen.findByText('1 deleted, 0 failed, 0 need verification, 1 already deleted.')).toBeTruthy()
+    expect(calls.slice(mark).filter(call => call.op === 'getAdminPolicy' || call.op === 'deleteReviewedAdminPolicy').map(call => `${call.op}:${call.id}`)).toEqual([
+      'getAdminPolicy:cand-002', 'getAdminPolicy:cand-003', 'deleteReviewedAdminPolicy:cand-003',
+    ])
+    await waitFor(() => expect(checked()).toEqual([]))
+  })
+
+  it('keeps the summary text unchanged when nothing was already deleted', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(checkbox('Candidate001'))
+    await confirm(1)
+    expect((await screen.findByText('1 deleted, 0 failed, 0 need verification.')).textContent).not.toContain('already')
+  })
+
+  it('US3-5: with more candidates left on the refetched page nothing is selected or deleted automatically', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    await confirm(20)
+    await screen.findByText('20 deleted, 0 failed, 0 need verification.')
+    await screen.findByText('Candidate021')
+    await waitFor(() => expect(screen.queryByText('Candidate001')).toBeNull())
+    expect(checked()).toEqual([])
+    expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toHaveProperty('disabled', true)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+    expect(mutations()).toHaveLength(40)
+    expect([...world.deleted]).toEqual(ids(20))
+  })
+
+  it('US3-7/FR-039: after a run focus is on the result status region or the enabled trigger, never the document body', async () => {
+    install({ '': page(candidatePage()) })
+    world.deleteError.set('cand-002', new ApiError(409, 'conflict', null, 'response'))
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(checkbox('Candidate001'))
+    fireEvent.click(checkbox('Candidate002'))
+    screen.getByRole('button', { name: 'Delete selected (2)' }).focus()
+    await confirm(2)
+    const status = await statusOf('1 deleted, 1 failed, 0 need verification.')
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await waitFor(() => expect([status, screen.getByRole('button', { name: 'Delete selected (1)' })]).toContain(document.activeElement))
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('US3-7/FR-039: when nothing stays selected (trigger disabled) focus goes to the result status region', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(checkbox('Candidate001'))
+    screen.getByRole('button', { name: 'Delete selected (1)' }).focus()
+    await confirm(1)
+    const status = await statusOf('1 deleted, 0 failed, 0 need verification.')
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    expect(document.activeElement).toBe(status)
+  })
+
+  it('the confirmation, the run and the recheck use one frozen set even if the list changes while it is open', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(checkbox('Candidate001'))
+    fireEvent.click(checkbox('Candidate002'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected (2)' }))
+    const open = await screen.findByRole('alertdialog', { name: 'Delete unattached policies' })
+    world.deleted.add('cand-002') // vanishes from the refreshed list while the confirmation is open
+    await act(async () => { await client.refetchQueries() })
+    await waitFor(() => expect(screen.queryByText('Candidate002')).toBeNull())
+    expect(within(open).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'Candidate001: 0 identity attachments, 0 role attachments',
+      'Candidate002: 0 identity attachments, 0 role attachments',
+    ])
+    fireEvent.click(within(open).getByRole('button', { name: 'Delete 2 policies' }))
+    await screen.findByText(/deleted/)
+    expect(mutations().filter(call => call.op === 'getAdminPolicy').map(call => call.id)).toEqual(['cand-001', 'cand-002'])
+  })
+})
+
+// T009 (US3-6, FR-038): the run follows the page mutation lifecycle.
+describe('policy run lifecycle (T009, US3-6)', () => {
+  it('starts no further item after the page is left, applies nothing late, and shows nothing on the next visit', async () => {
+    install({ '': page(candidatePage()) })
+    const first = nextGate()
+    world.gate = first.gate
+    const error = vi.spyOn(console, 'error')
+    const view = renderView()
+    await loaded('Candidate001')
+    names(3).forEach(name => fireEvent.click(checkbox(name)))
+    await confirm(3)
+    await waitFor(() => expect(calls.some(call => call.op === 'deleteReviewedAdminPolicy')).toBe(true))
+    view.unmount()
+    first.release()
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+    expect(mutations().map(call => `${call.op}:${call.id}`)).toEqual(['getAdminPolicy:cand-001', 'deleteReviewedAdminPolicy:cand-001'])
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
+    world.gate = undefined
+    renderView()
+    await loaded('Candidate002')
+    expect(screen.queryByText(/deleted,/)).toBeNull()
+    expect(screen.queryByText(/^Deleting/)).toBeNull()
+    expect(checked()).toEqual([])
+    expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toHaveProperty('disabled', true)
+    expect(mutations()).toHaveLength(2)
   })
 })
