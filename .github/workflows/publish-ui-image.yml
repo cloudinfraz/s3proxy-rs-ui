@@ -91,10 +91,16 @@ jobs:
           retention-days: 1
 
   publish:
+    name: ${{ inputs.deploy_to_aks && format('Publish and deploy signed UI to {0} AKS', inputs.release_environment) || 'publish' }}
     needs: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.deploy_to_aks && 50 || 30 }}
+    # Single approval gate: when deploy_to_aks is set this job also deploys, so the
+    # staging environment is approved once. It shares Deploy UI's concurrency group.
     environment: ${{ inputs.release_environment }}
+    concurrency:
+      group: ${{ inputs.deploy_to_aks && format('deploy-ui-{0}', inputs.release_environment) || format('publish-ui-job-{0}', github.run_id) }}
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -176,17 +182,13 @@ jobs:
           UI_DIGEST: ${{ steps.ui.outputs.digest }}
         run: cosign sign --yes "${LOGIN_SERVER}/s3proxy-ui@${UI_DIGEST}"
 
-  deploy:
-    name: Deploy signed UI to ${{ inputs.release_environment }} AKS
-    if: inputs.deploy_to_aks
-    needs: publish
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/deploy-ui.yml
-    with:
-      deployment_environment: ${{ inputs.release_environment }}
-      ui_digest: ${{ needs.publish.outputs.ui_digest }}
-      ui_revision: ${{ needs.publish.outputs.ui_revision }}
-      network_policy_enabled: ${{ inputs.network_policy_enabled }}
-    secrets: inherit
+      - name: Deploy and verify signed UI
+        if: inputs.deploy_to_aks
+        uses: ./.github/actions/deploy-ui
+        env:
+          ACR_NAME: ${{ vars.S3PROXY_ACR_NAME }}
+          AKS_NAME: ${{ vars.S3PROXY_AKS_NAME }}
+          AKS_RG: ${{ vars.S3PROXY_AKS_RG }}
+          UI_DIGEST: ${{ steps.ui.outputs.digest }}
+          UI_REVISION: ${{ github.sha }}
+          NETWORK_POLICY_ENABLED: ${{ inputs.network_policy_enabled }}
