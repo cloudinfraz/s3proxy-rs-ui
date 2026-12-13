@@ -10,11 +10,17 @@ const release = readFileSync(new URL('../../.github/workflows/release.yml', impo
 test('UI deployments do not delete existing network isolation', () => {
   assert.doesNotMatch(deploy, /kubectl[^\n]*delete\s+(?:networkpolicy|networkpolicies|netpol)\b/)
   assert.doesNotMatch(deploy, /kubectl[^\n]*apply[^\n]*--prune/)
-  assert.match(deploy, /if: inputs.deployment_environment == 'production' && inputs.network_policy_enabled == false\s+run: kubectl -n s3proxy get networkpolicy allow-ui-admin/)
-  assert.ok(deploy.indexOf('get networkpolicy allow-ui-admin') < deploy.indexOf('kubectl apply'))
   assert.match(deployedTest, /s3proxy\.rs\/access-ui: "true"/)
   assert.match(deploy, /scripts\/deploy\/test-ui-aks-job\.sh/)
   assert.doesNotMatch(deploy, /port-forward|playwright\.deployed/)
+})
+
+test('publication and deployment offer only the single dev AKS environment (GitHub environment staging)', () => {
+  for (const workflow of [deploy, publisher]) {
+    const dispatch = workflow.split('  workflow_dispatch:\n')[1].split('\nconcurrency:')[0]
+    assert.match(dispatch, /type: choice\s+options: \[staging\]\s+default: staging/)
+    assert.doesNotMatch(workflow, /production|options: \[[^\]]*,/)
+  }
 })
 
 test('deployment trusts only the main publisher identity and checks source before Azure login', () => {

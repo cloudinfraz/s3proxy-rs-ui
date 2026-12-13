@@ -78,7 +78,8 @@ references. Optional controls are `S3PROXY_NAMESPACE`, `UI_DEPLOYMENT`, `UI_IMAG
 This Job is an HTTP/runtime contract test, not a replacement for the browser matrix. Run
 `make check` before proposing a release to execute unit, Chromium, accessibility, Firefox, and
 WebKit coverage. All AKS deployment remains owned by the protected GitHub workflows, signed images,
-environment approvals, and main-branch revision checks described below.
+and main-branch revision checks described below (the GitHub environment has no approval rule yet;
+see [GitHub release workflows](#github-release-workflows)).
 
 ## Dev AKS live authorization Job
 
@@ -156,10 +157,11 @@ Confirm that your ingress controller, gateway, or administrative client has the
 appropriate label before enabling the policy. Rendering without the policy does
 not remove a previously applied NetworkPolicy, and neither does the deployment
 workflow. The default `network_policy_enabled=false` leaves existing isolation
-under operator control; it does not disable isolation. Production deployments
-with this option require an existing `allow-ui-admin` policy before applying
-resources. For the first production deployment, provision the policy separately
-or explicitly set `network_policy_enabled=true` after configuring access labels.
+under operator control; it does not disable isolation, and the workflow does not
+require a policy to exist. In the dev AKS environment no UI NetworkPolicy is in
+place today, so UI pods are not network-isolated. Enabling isolation is optional
+hardening and an environment owner decision: configure the access labels first,
+then deploy once with `network_policy_enabled=true`.
 The cluster network plugin must enforce NetworkPolicy; operators must verify
 the existing policy rules and actual allowed/denied traffic independently.
 
@@ -201,22 +203,29 @@ default seccomp profile.
 
 ## GitHub release workflows
 
+This project has exactly one deployment environment: the dev environment, AKS
+cluster context `aks-storage-test`, namespace `s3proxy`. There is no separate
+staging or production environment. In GitHub its environment is named
+`staging` for historical reasons; that name is the dev AKS environment, not a
+staging tier.
+
 **Publish UI image** and **Deploy UI** run only from `main` in the canonical
-repository and accept only the `staging` and `production` environments. Before
-Azure login they verify that the requested source revision belongs to `main`.
-**Deploy UI** accepts only the exact Cosign identity of **Publish UI image** at
-`refs/heads/main`, not signatures from arbitrary branches or tags.
+repository and accept only the `staging` GitHub environment (the dev AKS
+environment). Before Azure login they verify that the requested source revision
+belongs to `main`. **Deploy UI** accepts only the exact Cosign identity of
+**Publish UI image** at `refs/heads/main`, not signatures from arbitrary branches
+or tags.
 
 Both image publication entrypoints use `scripts/release/validate-ui.sh` for
 dependency audit, pinned API contract validation, lint, unit/deployment/release
 tests, build, and browser acceptance. ACR validation runs in a separate job with
-only `contents: read`, no protected environment, and no OIDC permission. Only
-after success does the protected publisher download the validated static assets,
+only `contents: read`, no GitHub environment, and no OIDC permission. Only
+after success does the environment-scoped publisher download the validated static assets,
 build the image without npm execution, scan it, and sign its immutable digest.
 GitHub Release also reuses its validation job's static assets instead of
 rebuilding them in the privileged publishing job.
 
-Each protected `staging` or `production` GitHub environment requires:
+The `staging` GitHub environment requires:
 
 | Type | Name | Purpose |
 | --- | --- | --- |
@@ -227,21 +236,29 @@ Each protected `staging` or `production` GitHub environment requires:
 | Variable | `S3PROXY_AKS_NAME` | AKS cluster name |
 | Variable | `S3PROXY_AKS_RG` | AKS resource group |
 
-The Azure identity must trust the environment-specific GitHub OIDC subject. For
-staging, it is:
+The Azure identity must trust the environment-specific GitHub OIDC subject:
 
 ```text
 repo:cloudinfraz/s3proxy-rs-ui:environment:staging
 ```
 
-Configure an equivalent protected subject for production. Restrict both GitHub
-environments to the protected `main` branch, require production approval, and
-disable approval bypass where available. These server-side protections are
-required: workflow checks alone cannot stop an actor who can modify a workflow
-on another branch from removing those checks. Protect workflow and release-script
-changes through review. Grant only the ACR and AKS permissions required by the
-workflows; prefer separate publishing and deployment identities. These settings
-are managed outside this repository and are not provisioned by the workflows.
+The `staging` GitHub environment currently has no protection rules and no
+deployment branch policy; the workflow checks (main-only, source provenance,
+signature identity, immutable digest) are the only gates in place. The
+environment owner should restrict it to the protected `main` branch, require
+reviewer approval for each deployment, and disable approval bypass where
+available. These server-side protections are required: workflow checks alone
+cannot stop an actor who can modify a workflow on another branch from removing
+those checks. Protect workflow and release-script changes through review. Grant
+only the ACR and AKS permissions required by the workflows; prefer separate
+publishing and deployment identities. These settings are managed outside this
+repository and are not provisioned by the workflows.
+
+Renaming the GitHub environment (for example to `dev`) is an owner decision that
+needs a coordinated change: the new environment, its protection rules, variables,
+secrets, and Azure federated credential subject must exist and be verified before
+the workflows and `scripts/release/verify-release-source.mjs` are changed to the
+new name. Until then the workflows reject every other environment name.
 
 ## Rollback
 

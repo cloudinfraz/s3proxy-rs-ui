@@ -47,8 +47,10 @@ with `npm ci --ignore-scripts` and the official registry, as above.
 
 Everything else (accessibility, Firefox/WebKit, deploy and release script
 tests, coverage, live and deployed suites, CI, troubleshooting) is in the
-**[testing guide](docs/testing.md)**. **Live tests are destructive: use a
-disposable backend only, never production, staging, or shared services.**
+**[testing guide](docs/testing.md)**. **Live tests are destructive: run them
+only against a disposable backend, or against the dev AKS cluster through the
+approved live Job with the environment owner's approval for that run; never
+against shared services or data you must keep.**
 
 ## Architecture
 
