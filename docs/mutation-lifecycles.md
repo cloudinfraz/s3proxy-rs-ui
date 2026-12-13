@@ -100,8 +100,13 @@ section 6). The page is migrated in D2.
 All lists (`IdentitiesPage`, `VirtualMappingsPage`, `RolesPage`,
 `ManagedPolicies`, `RoleDialog` policy options, backend selector) keep a stack of
 `after_id` values; Next pushes the backend-provided `next_after_id`, Previous
-pops, Previous is disabled while fetching, and mutations/filter changes reset to
-`[null]`. Cursors are opaque and only ever come from the server response of the
+pops, and Previous is disabled while fetching. The list pages reset to `[null]`
+after a successful mutation or a filter change (page-owned `setCursors([null])`).
+The backend selector wrapper (`useBackendSelectorPage`) does not pass a
+`resetKey` and never calls `reset()`: its history is kept across dialog
+dismissal and reopening on the same page, and is discarded only when the owning
+component unmounts. The helper's `reset()`/`resetKey` exist for callers that
+need them. Cursors are opaque and only ever come from the server response of the
 page being displayed; nothing prefetches or walks pages.
 
 ## 5. Differences that are intentional
