@@ -42,7 +42,7 @@ No implementation before G1 and G2.
 - **Story issue** (one per user story, P1..Pn): the parent. States the user value, acceptance scenarios, and lists its task issues. Closes when all tasks are closed and its scenarios are evidenced.
 - **Task issue** (one per task): self-contained body with what to do, files, test-first note, acceptance scenarios and `FR-xxx` it satisfies, dependencies as issue numbers, `UI-only` or `BACKEND-REQUIRED`, and its parent story. Closed by the PR that completes it.
 - **BACKEND-REQUIRED task**: the task issue is *blocked by* the backend change; no UI work starts before the pinned contract declares it. The backend issue text stays drafted in the local spec and is filed in the backend repository only after the owner approves. Then link it from the task issue. See the contract rule in [Repository Instructions](../copilot-instructions.md).
-- Agents do not create or edit labels.
+- Labels (same names as the backend repository): every epic issue gets `epic`, every story issue `story`, every task issue `task`; research tasks also get `spike` and test-only tasks also get `test`. Each issue gets exactly one `priority:P0`..`priority:P4` matching the story priority (P1..Pn maps to `priority:P1`..), and `enhancement` or `bug` as the issue type where it fits. Agents do not create new labels without the owner.
 - Carry trace IDs (story, `FR-xxx`, task) through issues, tests, and PR descriptions.
 
 ## 5. Implementation and delivery
