@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
 import { batchOperationLimit, runBoundedBatch } from '../operations/batch'
+import { isUnattachedPolicy } from './cleanup-summary'
 import { deletePolicyRequest, type PolicySummary } from './policy-state'
 
 /** Bounded batch deletion of unattached policies; each item is rechecked against authoritative counts. */
@@ -13,12 +14,14 @@ export function usePolicyCleanup(items: readonly PolicySummary[]) {
   const [pending, setPending] = useState(false)
   const [result, setResult] = useState<string | null>(null)
   const [failures, setFailures] = useState<readonly string[]>([])
-  const candidates = items.filter(policy => policy.deletable && policy.credential_attachment_count === 0 && policy.role_attachment_count === 0)
+  const [limitReached, setLimitReached] = useState(false)
+  const candidates = items.filter(isUnattachedPolicy)
   const selected = candidates.filter(policy => selection.has(policy.id))
 
   function toggle(policyId: string) {
     setResult(null)
     setFailures([])
+    setLimitReached(!selection.has(policyId) && selection.size >= batchOperationLimit)
     setSelection(current => {
       const next = new Set(current)
       if (next.has(policyId)) next.delete(policyId)
@@ -29,6 +32,7 @@ export function usePolicyCleanup(items: readonly PolicySummary[]) {
 
   async function run() {
     if (pending || selected.length === 0) return
+    setLimitReached(false)
     setPending(true)
     try {
       const outcome = await runBoundedBatch([...selected], async policy => {
@@ -50,9 +54,9 @@ export function usePolicyCleanup(items: readonly PolicySummary[]) {
   }
 
   return {
-    candidates, selected, selection, open, pending, result, failures, toggle, run,
+    candidates, selected, selection, open, pending, result, failures, limitReached, toggle, run,
     setOpen,
-    selectUnattached: () => { setFailures([]); setSelection(new Set(candidates.slice(0, batchOperationLimit).map(policy => policy.id))) },
-    clearSelection: () => { setSelection(new Set()) },
+    selectUnattached: () => { setFailures([]); setLimitReached(false); setSelection(new Set(candidates.slice(0, batchOperationLimit).map(policy => policy.id))) },
+    clearSelection: () => { setLimitReached(false); setSelection(new Set()) },
   }
 }
