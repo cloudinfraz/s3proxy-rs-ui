@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
 import ManagedPolicies from './ManagedPolicies'
+import { policyKeys } from './policy-state'
 
 vi.mock('../../api/client', () => ({ ApiError: class extends Error { status = 409 }, isIndeterminateMutationError: () => false }))
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
@@ -263,6 +264,65 @@ describe('ManagedPolicies mutation lifecycle', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('delete failed')
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(screen.getByRole('dialog', { name: 'Delete ReadOnly' })).toBeTruthy()
+  })
+
+  it('cancels the in-flight second-page request when a create returns the list to page one, and ignores its trailing response', async () => {
+    const second = deferred<unknown>()
+    let secondSignal: AbortSignal | undefined
+    vi.mocked(api).mockImplementation(async (operationId, input) => {
+      if (operationId === 'listAdminPolicies' && input?.parameters?.query?.after_id) { secondSignal = input.signal; return second.promise as never }
+      if (operationId === 'listAdminPolicies') return { items: [summary], next_after_id: 'cursor-2', max_page_size: 100 } as never
+      if (operationId === 'validateAdminPolicyDraft') return validation as never
+      if (operationId === 'createAdminPolicy') return detail as never
+      throw new Error('unexpected request')
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}><ManagedPolicies /></QueryClientProvider>)
+    await screen.findByRole('button', { name: 'View ReadOnly' })
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
+    await screen.findByText('Page 2')
+    // The exact second-page request is in flight.
+    const secondPage = policyKeys.managedList('cursor-2')
+    expect(api.mock.calls.filter(([id, input]) => id === 'listAdminPolicies' && input?.parameters?.query?.after_id === 'cursor-2')).toHaveLength(1)
+    expect(client.getQueryState(secondPage)?.fetchStatus).toBe('fetching')
+    expect(secondSignal?.aborted).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: /Create policy/ }))
+    fireEvent.change(screen.getByLabelText('Policy name'), { target: { value: 'NewPolicy' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm change' }))
+    await screen.findByText('Page 1')
+    // Leaving the page cancels the request: the signal it consumed is aborted and the query is idle without data.
+    await waitFor(() => expect(secondSignal?.aborted).toBe(true))
+    await waitFor(() => expect(client.getQueryState(secondPage)?.fetchStatus).toBe('idle'))
+
+    // The trailing response after cancellation is ignored: not cached, not displayed.
+    second.resolve({ items: [{ ...summary, id: 'late-id', name: 'LatePolicy' }], next_after_id: null, max_page_size: 100 })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(client.getQueryData(secondPage)).toBeUndefined()
+    expect(client.getQueryState(secondPage)?.fetchStatus).toBe('idle')
+    expect(screen.getByText('Page 1')).toBeTruthy()
+    expect(screen.queryByText('LatePolicy')).toBeNull()
+    expect(screen.getByRole('button', { name: 'View ReadOnly' })).toBeTruthy()
+  })
+
+  it('retries a failed second page with the same cursor and stays on that page', async () => {
+    let failures = 1
+    vi.mocked(api).mockImplementation(async (operationId, input) => {
+      if (operationId !== 'listAdminPolicies') throw new Error('unexpected request')
+      if (!input?.parameters?.query?.after_id) return { items: [summary], next_after_id: 'cursor-2', max_page_size: 100 } as never
+      if (failures-- > 0) throw new Error('second page failed')
+      return { items: [{ ...summary, id: 'second-id', name: 'SecondPolicy' }], next_after_id: null, max_page_size: 100 } as never
+    })
+    renderView()
+    await screen.findByRole('button', { name: 'View ReadOnly' })
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('second page failed')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('button', { name: 'View SecondPolicy' })).toBeTruthy()
+    expect(screen.getByText('Page 2')).toBeTruthy()
+    const secondPageCalls = api.mock.calls.filter(([id, input]) => id === 'listAdminPolicies' && input?.parameters?.query?.after_id === 'cursor-2')
+    expect(secondPageCalls).toHaveLength(2)
   })
 
   it('advances only with the server cursor, clears the cleanup selection, and returns to page one after a create', async () => {

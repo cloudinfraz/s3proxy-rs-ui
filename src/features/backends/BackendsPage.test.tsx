@@ -226,6 +226,32 @@ describe('BackendsPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
+  it('saves the input changed after Back, not the earlier review (input change)', async () => {
+    vi.mocked(invokeOperation).mockResolvedValue({} as never)
+    render(<BackendsPage />)
+    await openImpactReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    fireEvent.change(screen.getByLabelText('Azure account'), { target: { value: 'secondaccount' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Review and save' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(invokeOperation).toHaveBeenCalledOnce())
+    expect(invokeOperation).toHaveBeenCalledWith('updateBackendForUi', {
+      parameters: { path: { name: 'archive' } },
+      body: expect.objectContaining({ azure_account: 'secondaccount' }),
+    })
+  })
+
+  it('cancelling the impact review sends nothing and a reopened edit starts without the review (cancellation)', async () => {
+    render(<BackendsPage />)
+    await openImpactReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit archive' }))
+    expect(screen.getByRole('dialog', { name: 'Edit backend' })).toBeTruthy()
+    expect(screen.getByLabelText('Azure account')).toHaveProperty('value', 'archiveaccount')
+    expect(invokeOperation).not.toHaveBeenCalled()
+  })
+
   it('ignores a second confirmation while the update is pending', async () => {
     let finish!: (value: never) => void
     vi.mocked(invokeOperation).mockReturnValue(new Promise<never>(resolve => { finish = resolve }))

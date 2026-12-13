@@ -65,6 +65,18 @@ describe('useOneTimeCredential', () => {
     expect(result.current.material).toBeNull()
   })
 
+  it('stores nothing for a rejected attempt and admits only the retry token', () => {
+    const { result } = setup()
+    const rejected = result.current.begin()
+    // The request failed: the caller never calls receive for it.
+    expect(result.current.material).toBeNull()
+    const retry = result.current.begin()
+    act(() => { expect(result.current.receive(rejected, material)).toBe(false) })
+    expect(result.current.material).toBeNull()
+    act(() => { expect(result.current.receive(retry, material)).toBe(true) })
+    expect(result.current.material).toEqual(material)
+  })
+
   it('does not accept a token twice after material was replaced by clear', () => {
     const { result } = setup()
     const token = result.current.begin()

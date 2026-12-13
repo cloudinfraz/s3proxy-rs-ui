@@ -78,6 +78,14 @@ describe('useCursorHistory', () => {
     expect(result.current.cursor).toBe('c2')
   })
 
+  it('does not survive unmount: a remounted list starts on the first page', () => {
+    const first = setup({ resetKey: 'a' })
+    act(() => { first.result.current.advance('c2') })
+    first.unmount()
+    const second = setup({ resetKey: 'a' })
+    expect(second.result.current).toMatchObject({ cursor: null, page: 1, canPrevious: false })
+  })
+
   it('previous on the first page is a no-op', () => {
     const { result } = setup()
     act(() => result.current.previous())
