@@ -18,6 +18,18 @@ export type SubmitHandlers<Review, Result> = {
   readonly onSuccess: (result: Result, review: Readonly<Review> | null) => void | Promise<void>
   readonly toError: (cause: unknown) => Error
   readonly isConflict: (cause: unknown) => boolean
+  /** Drops the review on an ordinary failure so it must be prepared again. Default keeps it. */
+  readonly dropReviewOnFailure?: boolean
+  /** Runs once for a current failure, after the state transition. Never runs for superseded requests. */
+  readonly onFailed?: (cause: unknown) => void
+}
+
+export type PrepareHandlers<Review> = {
+  /** Runs for a current success, before the review becomes visible. */
+  readonly onPrepared?: (review: Readonly<Review>) => void
+  readonly toError: (cause: unknown) => Error
+  readonly isConflict?: (cause: unknown) => boolean
+  readonly onFailed?: (cause: unknown) => void
 }
 
 export type RecoverHandlers<Result> = {
@@ -58,17 +70,18 @@ export function useReviewedMutation<Review>({ inputKey }: { inputKey?: string } 
 
   async function execute<Result>(
     start: MutationEvent<Review>,
-    operation: () => Promise<Result>,
+    operation: (isCurrent: () => boolean) => Promise<Result>,
     onSuccess: (result: Result) => void | Promise<void>,
     onFailure: (cause: unknown) => void,
+    completion: () => MutationEvent<Review> = () => ({ type: 'succeed' }),
   ) {
     if (!dispatch(start)) return false
     const request = owner.begin()
     try {
-      const result = await operation()
+      const result = await operation(() => owner.current(request))
       if (!owner.current(request)) return true
       await onSuccess(result)
-      if (owner.current(request)) dispatch({ type: 'succeed' })
+      if (owner.current(request)) dispatch(completion())
     } catch (cause) {
       if (owner.current(request)) onFailure(cause)
     }
@@ -93,17 +106,42 @@ export function useReviewedMutation<Review>({ inputKey }: { inputKey?: string } 
     /** Cancels any in-flight request and returns to idle. */
     reset: discardAll,
     /** Resolves false (without calling the operation) when pending or stale. */
-    submit: <Result,>(operation: (review: Readonly<Review> | null) => Promise<Result>, handlers: SubmitHandlers<Review, Result>) => {
+    submit: <Result,>(operation: (review: Readonly<Review> | null, isCurrent: () => boolean) => Promise<Result>, handlers: SubmitHandlers<Review, Result>) => {
       const reviewed = latest.current.status === 'reviewed' || latest.current.status === 'failed' ? latest.current.review : null
       return execute(
         { type: 'begin' },
-        () => operation(reviewed),
+        isCurrent => operation(reviewed, isCurrent),
         result => handlers.onSuccess(result, reviewed),
-        cause => { dispatch(handlers.isConflict(cause) ? { type: 'conflict', error: handlers.toError(cause) } : { type: 'fail', error: handlers.toError(cause) }) },
+        cause => {
+          const error = handlers.toError(cause)
+          dispatch(handlers.isConflict(cause) ? { type: 'conflict', error } : { type: 'fail', error, dropReview: handlers.dropReviewOnFailure })
+          handlers.onFailed?.(cause)
+        },
+      )
+    },
+    /**
+     * Runs the request that produces the review (authoritative reads, server validation).
+     * Success stores an immutable snapshot of the result as the review; failure leaves no
+     * review. Resolves false (without calling the operation) when pending or stale.
+     * `isCurrent` turns false once the request is superseded, reset or unmounted, so a multi-step
+     * operation can stop issuing further requests. Synchronous throws from `operation` fail the request without a render in between.
+     */
+    prepare: (operation: (isCurrent: () => boolean) => Promise<Review>, handlers: PrepareHandlers<Review>) => {
+      let prepared: Readonly<Review> | null = null
+      return execute(
+        { type: 'begin' },
+        operation,
+        result => { prepared = snapshot(result); handlers.onPrepared?.(prepared) },
+        cause => {
+          const error = handlers.toError(cause)
+          dispatch(handlers.isConflict?.(cause) ? { type: 'conflict', error } : { type: 'fail', error, dropReview: true })
+          handlers.onFailed?.(cause)
+        },
+        () => prepared ? { type: 'succeed', review: prepared } : { type: 'succeed' },
       )
     },
     /** Reloads authoritative state after a stale conflict. Resolves false unless stale. */
-    recover: <Result,>(operation: () => Promise<Result>, handlers: RecoverHandlers<Result>) => execute(
+    recover: <Result,>(operation: (isCurrent: () => boolean) => Promise<Result>, handlers: RecoverHandlers<Result>) => execute(
       { type: 'recover' },
       operation,
       handlers.onRecovered,

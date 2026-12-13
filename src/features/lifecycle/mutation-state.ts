@@ -15,8 +15,10 @@ export type MutationEvent<Review> =
   | { readonly type: 'discard' }
   | { readonly type: 'begin' }
   | { readonly type: 'recover' }
-  | { readonly type: 'succeed' }
-  | { readonly type: 'fail'; readonly error: Error }
+  /** Completes a request. With `review`, a prepare request ends in `reviewed` instead of `idle`. */
+  | { readonly type: 'succeed'; readonly review?: Readonly<Review> }
+  /** With `dropReview`, the failure leaves no review so the caller must review again. */
+  | { readonly type: 'fail'; readonly error: Error; readonly dropReview?: boolean }
   | { readonly type: 'conflict'; readonly error: Error }
   | { readonly type: 'reset' }
 
@@ -40,12 +42,13 @@ export function transitionMutation<Review>(state: MutationState<Review>, event: 
     case 'recover':
       return state.status === 'stale' ? { status: 'pending', review: null, recovering: { error: state.error } } : state
     case 'succeed':
-      return state.status === 'pending' ? idleMutation : state
+      if (state.status !== 'pending') return state
+      return event.review ? { status: 'reviewed', review: event.review } : idleMutation
     case 'fail':
       return state.status === 'pending'
         ? state.recovering
           ? { status: 'stale', error: event.error }
-          : { status: 'failed', error: event.error, review: state.review }
+          : { status: 'failed', error: event.error, review: event.dropReview ? null : state.review }
         : state
     case 'conflict':
       return state.status === 'pending' ? { status: 'stale', error: event.error } : state

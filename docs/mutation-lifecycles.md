@@ -274,3 +274,49 @@ Not covered: clicking `Sign out` while the secret dialog is displayed (the modal
 control inert), so clearing of a displayed secret by an explicit sign-out is not directly tested; the
 shell's sign-out path removes the outlet (`signingOut`), which is covered only indirectly through the
 unmount tests above. A real same-route history stack at page level is likewise not tested.
+
+## 9. D2b adoption: VirtualMappingsPage, RoleDialog, ManagedPolicies
+
+Adopted: `useReviewedMutation` (completion generation, unmount/reset cancellation,
+frozen review snapshot, pending/error) and `useCursorHistory` in all three. Each
+file is split by boundary: `use-mapping-form` / `use-mapping-routing` /
+`use-mapping-workflow` / `MappingDialogs`; `use-role-workflow` / `RoleForm` /
+`RoleReviewDetails` / `role-operations`; `use-policy-workflow` /
+`use-policy-cleanup` / `PolicyDialog` / `ManagedPolicyDetail`. Generated
+operations are still invoked from these modules, never from the hooks.
+
+Hook additions (additive, all existing call sites unchanged):
+
+- `prepare(operation, handlers)`: the request that *produces* the review
+  (authoritative reads, server validation). Success stores a frozen snapshot of the
+  result as the review (`succeed` event with `review`); failure leaves no review.
+  A synchronous throw from `operation` fails without an intermediate render, which
+  is how client-side validation errors use the same error slot.
+- `dropReviewOnFailure` and `onFailed` on `submit`: Role and Policy drop the review
+  on any failure (section 5); `onFailed` runs only for a current failure.
+- `isCurrent` (second argument of `submit`, first of `prepare`/`recover`
+  operations): multi-step operations stop issuing requests once superseded, as the
+  old per-step `guard.current(request)` checks did.
+
+Kept different on purpose:
+
+| Item | Why |
+| --- | --- |
+| VirtualMappings "Reload and review" re-opens the mapping (`reset` + load) instead of `recover` | A failed reload shows a normal error in the reopened dialog, as before, rather than returning to the stale dialog |
+| Policy 409 is a non-blocking notice (`stale` flag in the workflow), not the blocking `stale` state | The draft stays editable and review can be prepared at once |
+| Role persists from a stable draft plus a frozen authoritative review | The review pane has no inputs, so the draft cannot change while a review is open; the request body is built at save time from the draft and the frozen detail/policy. Trust condition values are not copied into the snapshot (no second in-memory copy of write-only values) |
+| Policy persists a frozen request | The request is built when the review is prepared and stored in the snapshot; every draft edit supersedes in-flight validation and drops the review, and the test "requires revalidation after a managed create draft changes during validation" asserts that over the whole scenario exactly one `createAdminPolicy` call is sent and none contains the stale document. This covers that scenario only, not a proof for every interleaving |
+| Batch cleanup in ManagedPolicies stays on `runBoundedBatch` | Separate bounded flow, not a reviewed mutation |
+| Identity/one-time credential material | Not touched (sibling PR D2a) |
+
+Intentional differences introduced:
+
+- RoleDialog and ManagedPolicies: during 409 recovery (cache invalidation and the
+  authoritative re-read) the dialog now stays on the locked review ("Applying...")
+  until recovery settles, then shows the same final error state. Before, the form
+  with the error banner was shown (disabled) during that window. Recovery still
+  stops if the dialog was closed meanwhile.
+- A repeated or empty server cursor can no longer be advanced (the shared
+  `canAdvance` rule); a non-looping server is unaffected.
+- VirtualMappings and Policies review snapshots are deep copies (`structuredClone`),
+  so later reads of the review can no longer alias live objects.

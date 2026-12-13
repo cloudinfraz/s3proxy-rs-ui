@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
 import ManagedPolicies from './ManagedPolicies'
 
@@ -137,7 +138,11 @@ describe('ManagedPolicies', () => {
     await waitFor(() => expect(api).toHaveBeenLastCalledWith('createAdminPolicy', expect.objectContaining({
       body: expect.objectContaining({ document: expect.objectContaining({ Statement: [expect.objectContaining({ Action: 's3:DeleteObject' })] }) }),
     })))
-    expect(JSON.stringify(vi.mocked(api).mock.calls.at(-1)?.[1]?.body)).not.toContain('s3:GetObject')
+    // Inspect every create call over the whole scenario, not only the last one.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const creates = vi.mocked(api).mock.calls.filter(([id]) => id === 'createAdminPolicy')
+    expect(creates).toHaveLength(1)
+    for (const [, input] of creates) expect(JSON.stringify(input?.body)).not.toContain('s3:GetObject')
   })
 
   it('discards a delayed managed edit validation after the document changes', async () => {
@@ -157,5 +162,130 @@ describe('ManagedPolicies', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirm: Edit ReadOnly' })).toBeNull())
     expect(api).toHaveBeenCalledTimes(3)
+  })
+})
+describe('ManagedPolicies mutation lifecycle', () => {
+  const page = { items: [summary], next_after_id: null, max_page_size: 100 }
+  async function openEditReview(extra: (operationId: string) => unknown) {
+    vi.mocked(api).mockImplementation(async operationId => {
+      if (operationId === 'listAdminPolicies') return page as never
+      if (operationId === 'getAdminPolicy') return detail as never
+      if (operationId === 'validateAdminPolicyDraft') return validation as never
+      return extra(operationId) as never
+    })
+    renderView()
+    fireEvent.click(await screen.findByRole('button', { name: 'View ReadOnly' }))
+    await screen.findByText('read access')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit policy' }))
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'changed' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    await screen.findByText('Validated bytes')
+  }
+
+  it('sends one save while pending and locks the dialog until it completes', async () => {
+    const save = deferred<unknown>()
+    await openEditReview(operationId => operationId === 'updateReviewedAdminPolicy' ? save.promise : undefined)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Applying...' }))
+    expect(api.mock.calls.filter(([id]) => id === 'updateReviewedAdminPolicy')).toHaveLength(1)
+    expect((screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled).toBe(true)
+    save.resolve({ detail })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirm: Edit ReadOnly' })).toBeNull())
+  })
+
+  it('drops the review after a failed save and shows the error with the draft preserved', async () => {
+    await openEditReview(operationId => { if (operationId === 'updateReviewedAdminPolicy') throw new Error('save failed') })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('save failed')
+    expect(screen.queryByRole('button', { name: 'Confirm change' })).toBeNull()
+    expect(screen.queryByText(/The review was stale/)).toBeNull()
+    expect(screen.getByLabelText('Description')).toHaveProperty('value', 'changed')
+  })
+
+  it('flags a conflict as stale, keeps the draft, retries the review, and clears the notice on the next review', async () => {
+    let conflicts = 1
+    await openEditReview(operationId => { if (operationId === 'updateReviewedAdminPolicy' && conflicts-- > 0) throw new ApiError(409, 'conflict') })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    expect(await screen.findByText(/The review was stale/)).toBeTruthy()
+    expect(screen.getByLabelText('Description')).toHaveProperty('value', 'changed')
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'edited again' } })
+    expect(screen.getByText(/The review was stale/)).toBeTruthy()
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    await screen.findByText('Validated bytes')
+    expect(screen.queryByText(/The review was stale/)).toBeNull()
+  })
+
+  it('does not apply a save that completes after unmount', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const save = deferred<unknown>()
+    await openEditReview(operationId => operationId === 'updateReviewedAdminPolicy' ? save.promise : undefined)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    cleanup()
+    save.resolve({ detail })
+    await Promise.resolve(); await Promise.resolve()
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
+  it('cancels an in-flight validation on every input change (A -> B -> A) and re-enables review immediately', async () => {
+    const first = deferred<typeof validation>()
+    vi.mocked(api)
+      .mockResolvedValueOnce({ items: [], next_after_id: null, max_page_size: 100 })
+      .mockReturnValueOnce(first.promise)
+    renderView()
+    fireEvent.click(await screen.findByRole('button', { name: /Create policy/ }))
+    fireEvent.change(screen.getByLabelText('Policy name'), { target: { value: 'ReadOnly' } })
+    const description = screen.getByLabelText('Description')
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    expect((screen.getByRole('button', { name: 'Validating...' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(description, { target: { value: 'B' } })
+    expect((screen.getByRole('button', { name: 'Review change' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.change(description, { target: { value: '' } })
+    first.resolve(validation)
+    await Promise.resolve(); await Promise.resolve()
+    expect(screen.queryByText('Validated bytes')).toBeNull()
+    expect(api).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows reviewed deletion impact, goes back, and a failed delete requires a new review', async () => {
+    vi.mocked(api).mockImplementation(async operationId => {
+      if (operationId === 'listAdminPolicies') return page as never
+      if (operationId === 'getAdminPolicy') return detail as never
+      if (operationId === 'deleteReviewedAdminPolicy') throw new Error('delete failed')
+      return undefined as never
+    })
+    renderView()
+    fireEvent.click(await screen.findByRole('button', { name: 'View ReadOnly' }))
+    await screen.findByText('read access')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete policy' }))
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete ReadOnly' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('delete failed')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Delete ReadOnly' })).toBeTruthy()
+  })
+
+  it('advances only with the server cursor, clears the cleanup selection, and returns to page one after a create', async () => {
+    vi.mocked(api).mockImplementation(async (operationId, input) => {
+      if (operationId === 'listAdminPolicies') return (input?.parameters?.query?.after_id ? { items: [], next_after_id: null, max_page_size: 100 } : { items: [{ ...summary, credential_attachment_count: 0 }], next_after_id: 'cursor-2', max_page_size: 100 }) as never
+      if (operationId === 'validateAdminPolicyDraft') return validation as never
+      if (operationId === 'createAdminPolicy') return detail as never
+      throw new Error('unexpected request')
+    })
+    renderView()
+    await screen.findByText('Page 1')
+    const selectCleanup = await screen.findByRole('button', { name: 'Select unattached' })
+    fireEvent.click(selectCleanup)
+    expect(screen.getByRole('button', { name: /Delete selected \(1\)/ })).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Next policy page' }))
+    await screen.findByText('Page 2')
+    expect(api).toHaveBeenCalledWith('listAdminPolicies', expect.objectContaining({ parameters: { query: { limit: 100, after_id: 'cursor-2' } } }))
+    expect((screen.getByRole('button', { name: 'Next policy page' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: /Delete selected \(0\)/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Create policy/ }))
+    fireEvent.change(screen.getByLabelText('Policy name'), { target: { value: 'NewPolicy' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm change' }))
+    await screen.findByText('Page 1')
   })
 })
