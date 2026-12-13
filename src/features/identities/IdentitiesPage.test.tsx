@@ -130,7 +130,8 @@ describe('IdentitiesPage', () => {
     const obsolete = { ...identity, credential_id: '22222222-2222-4222-8222-222222222222', s3_access_key: 'OBSOLETE', access_mode: 'virtual' as const, virtual_bucket_count: 0, policy_attachment_count: 0 }
     const active = { ...obsolete, credential_id: '33333333-3333-4333-8333-333333333333', s3_access_key: 'ACTIVE', virtual_bucket_count: 1 }
     mockQueries(query({ data: [obsolete, active] }))
-    vi.mocked(api).mockResolvedValue(undefined)
+    // Intentional change (T006): each identity is re-read before its delete, so the read must answer.
+    vi.mocked(api).mockImplementation(async operationId => operationId === 'getIdentityProjection' ? obsolete : undefined)
     render(<IdentitiesPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
