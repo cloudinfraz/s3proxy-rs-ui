@@ -5,7 +5,21 @@ import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
 import type { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
 import { batchOperationLimit, runBoundedBatch } from '../operations/batch'
+import type { Identity } from './identity-view'
 import type { IdentityData } from './use-identity-data'
+
+/** The identity no longer matches what the operator reviewed, so it was not deleted. */
+class ChangedSinceReviewError extends Error {}
+/** The identity could not be read before its delete, so it was not deleted. */
+class RecheckFailedError extends Error {}
+
+type Reviewed = Readonly<{ mappings: number | null; attachments: number | null }>
+
+const failureText = (item: { key: Identity; error: Error }) => item.error instanceof ChangedSinceReviewError
+  ? `${item.key.s3_access_key}: changed since review, not deleted`
+  : item.error instanceof RecheckFailedError
+    ? `${item.key.s3_access_key}: could not be rechecked, not deleted`
+    : `${item.key.s3_access_key}: deletion failed`
 
 /** Bulk deletion of obsolete virtual identities. Runs on the page's mutation lifecycle; holds no secrets. */
 export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
@@ -17,6 +31,8 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   const { pending } = mutation
   const [selection, setSelection] = useState<Set<string>>(() => new Set())
   const [open, setOpen] = useState(false)
+  /** Counts shown when the confirmation opened; a delete is sent only if the identity still matches them. */
+  const [reviewed, setReviewed] = useState<ReadonlyMap<string, Reviewed>>(() => new Map())
   const [result, setResult] = useState<string | null>(null)
   const [failures, setFailures] = useState<readonly string[]>([])
   const items = [...(data.identities.data ?? []), ...(data.readiness.data && !data.readinessFromPage ? [data.readiness.data] : [])]
@@ -42,7 +58,22 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   async function run() {
     if (pending || selected.length === 0) return
     const targets = [...selected]
+    const shown = reviewed
     await mutation.submit(() => runBoundedBatch(targets, async identity => {
+      // Recheck immediately before the delete: the backend delete has no review token and also removes
+      // the identity's mappings and policy attachments.
+      let current: Identity
+      try {
+        if (!identity.credential_id) throw new Error('missing credential id')
+        current = await invokeOperation('getIdentityProjection', { parameters: { path: { credential_id: identity.credential_id } } })
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status === 404) return
+        throw new RecheckFailedError('Identity could not be rechecked')
+      }
+      const before = shown.get(identity.credential_id)
+      const stillCandidate = current.access_mode === 'virtual' && (current.virtual_bucket_count === 0 || current.credential_id === readinessIdentityId)
+      if (!before || !stillCandidate || current.s3_access_key !== identity.s3_access_key
+        || current.virtual_bucket_count !== before.mappings || current.policy_attachment_count !== before.attachments) throw new ChangedSinceReviewError('Identity changed since review')
       try {
         await invokeOperation('deleteCredential', { parameters: { path: { access_key: identity.s3_access_key } } })
       } catch (cause) {
@@ -55,7 +86,7 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
         setSelection(new Set(outcome.failed.map(item => item.key.s3_access_key).concat(outcome.indeterminate.map(item => item.key.s3_access_key))))
         setResult(`${outcome.succeeded.length} deleted, ${outcome.failed.length} failed, ${outcome.indeterminate.length} need verification.`)
         setFailures([
-          ...outcome.failed.map(item => `${item.key.s3_access_key}: deletion failed`),
+          ...outcome.failed.map(failureText),
           ...outcome.indeterminate.map(item => `${item.key.s3_access_key}: deletion outcome needs verification`),
         ])
         await invalidateControl(client)
@@ -68,7 +99,10 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   return {
     candidates, selected, selection, open, result, failures,
     toggle, selectListed, run,
-    openDialog: () => setOpen(true),
+    openDialog: () => {
+      setReviewed(new Map(selected.flatMap(identity => identity.credential_id ? [[identity.credential_id, { mappings: identity.virtual_bucket_count, attachments: identity.policy_attachment_count }] as const] : [])))
+      setOpen(true)
+    },
     closeDialog: () => setOpen(false),
     clearSelection: () => setSelection(new Set()),
     /** Semantic navigation boundary: drop the selection and close the bulk confirmation. */

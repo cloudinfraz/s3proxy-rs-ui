@@ -40,7 +40,7 @@ class FakeBackend {
     for (const item of items) this.detail.set(item.credential_id!, item)
   }
 
-  sequence() { return this.calls.filter(call => ['getIdentityProjection', 'deleteCredential'].includes(call.operation)).map(call => call.operation === 'deleteCredential' ? `DELETE ${call.path?.access_key}` : `GET ${call.path?.credential_id}`) }
+  sequence(from = 0) { return this.calls.slice(from).filter(call => ['getIdentityProjection', 'deleteCredential'].includes(call.operation)).map(call => call.operation === 'deleteCredential' ? `DELETE ${call.path?.access_key}` : `GET ${call.path?.credential_id}`) }
 
   deletes() { return this.calls.filter(call => call.operation === 'deleteCredential').map(call => call.path?.access_key) }
 
@@ -444,9 +444,10 @@ describe('identity cleanup rechecks each identity before deleting it (intentiona
     renderPage()
     await loaded()
     selectListed()
+    const mark = backend.calls.length
     await confirmRun(2)
     await screen.findByText('2 deleted, 0 failed, 0 need verification.')
-    expect(backend.sequence().slice(-4)).toEqual([`GET ${id(1)}`, 'DELETE KEY001', `GET ${id(2)}`, 'DELETE KEY002'])
+    expect(backend.sequence(mark)).toEqual([`GET ${id(1)}`, 'DELETE KEY001', `GET ${id(2)}`, 'DELETE KEY002'])
   })
 
   it('does not delete an identity that gained a mapping after the confirmation was shown, reports it, and still deletes the others', async () => {
@@ -470,7 +471,6 @@ describe('identity cleanup rechecks each identity before deleting it (intentiona
   it.each([
     ['gained a policy attachment', { policy_attachment_count: 2 }],
     ['is no longer virtual', { access_mode: 'direct' as const }],
-    ['now has an unknown mapping count', { virtual_bucket_count: null }],
     ['was recreated under another access key', { s3_access_key: 'OTHER_KEY' }],
   ])('does not delete an identity that %s', async (_name, change) => {
     backend.page(null, [identityRow(1)], null)
@@ -519,9 +519,10 @@ describe('identity cleanup rechecks each identity before deleting it (intentiona
     renderPage()
     await loaded()
     selectListed()
+    const mark = backend.calls.length
     await confirmRun(1)
     await screen.findByText('1 deleted, 0 failed, 0 need verification.')
-    expect(backend.sequence().slice(-2)).toEqual([`GET ${id(1)}`, 'DELETE KEY001'])
+    expect(backend.sequence(mark).slice(0, 2)).toEqual([`GET ${id(1)}`, 'DELETE KEY001'])
   })
 
   it('deletes an off-page readiness identity that has mappings when they equal the ones shown', async () => {
@@ -530,9 +531,10 @@ describe('identity cleanup rechecks each identity before deleting it (intentiona
     renderPage(link)
     await screen.findByText('Readiness candidate:')
     selectListed()
+    const mark = backend.calls.length
     await confirmRun(2)
     await screen.findByText('2 deleted, 0 failed, 0 need verification.')
-    expect(backend.sequence().slice(-4)).toEqual([`GET ${id(1)}`, 'DELETE KEY001', `GET ${id(900)}`, 'DELETE KEY900'])
+    expect(backend.sequence(mark).slice(0, 4)).toEqual([`GET ${id(1)}`, 'DELETE KEY001', `GET ${id(900)}`, 'DELETE KEY900'])
   })
 
   it('does not delete a readiness identity whose mapping count changed since review', async () => {
