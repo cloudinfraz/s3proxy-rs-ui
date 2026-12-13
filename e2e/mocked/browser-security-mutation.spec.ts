@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { assertNoLeaks, formatObservedRequest, type BrowserSnapshot, type LeakScanRecorder, type LeakSecrets } from './leak-scan'
+import { assertNoLeaks, formatObservedRequest, type StorageSnapshot, type LeakScanRecorder, type LeakSecrets } from './leak-scan'
 
 // Detector mutation tests. They feed the leak detector (assertNoLeaks / formatObservedRequest, the same code
 // browser-security.spec.ts uses) OFFLINE synthetic records carrying fixed marker strings. No page, browser,
@@ -12,7 +12,8 @@ const secrets: LeakSecrets = {
 }
 const base = 'https://synthetic.invalid'
 
-const cleanSnapshot = (): BrowserSnapshot => ({ local: [], session: [], body: 'Overview', url: `${base}/admin/ui` })
+type Snapshot = StorageSnapshot & { url: string }
+const cleanSnapshot = (): Snapshot => ({ local: [], session: [], body: 'Overview', url: `${base}/admin/ui` })
 const cleanRecorder = (): LeakScanRecorder => ({ consoleMessages: ['ready'], observedRequests: [] })
 
 function request(url: string, body: unknown, method = 'POST') {
@@ -21,8 +22,8 @@ function request(url: string, body: unknown, method = 'POST') {
 function recorderWith(...requests: ReturnType<typeof request>[]): LeakScanRecorder {
   return { ...cleanRecorder(), observedRequests: requests.map(formatObservedRequest) }
 }
-const detected = (snapshot: BrowserSnapshot, recorder: LeakScanRecorder) => expect(() => assertNoLeaks(snapshot, recorder, secrets)).toThrow()
-const passes = (snapshot: BrowserSnapshot, recorder: LeakScanRecorder) => expect(() => assertNoLeaks(snapshot, recorder, secrets)).not.toThrow()
+const detected = (snapshot: Snapshot, recorder: LeakScanRecorder) => expect(() => assertNoLeaks(snapshot, () => snapshot.url, recorder, secrets)).toThrow()
+const passes = (snapshot: Snapshot, recorder: LeakScanRecorder) => expect(() => assertNoLeaks(snapshot, () => snapshot.url, recorder, secrets)).not.toThrow()
 
 test.describe('leak detector mutation tests (offline synthetic records)', () => {
   test('negative control: clean records pass', () => {

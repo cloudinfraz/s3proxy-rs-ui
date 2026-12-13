@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { components } from '../../src/api/schema'
 import { emptyCollections, mockControlApi } from './control-fixtures'
-import { assertNoLeaks, recordLeakScan, snapshotBrowser } from './leak-scan'
+import { assertNoLeaks, recordLeakScan } from './leak-scan'
 
 test('login and cookie mutation keep credential material out of browser storage', async ({ page }) => {
   const verifyRequests = await mockControlApi(page, true)
@@ -59,7 +59,12 @@ test('login and cookie mutation keep credential material out of browser storage'
   await expect(page.getByRole('dialog')).toContainText('generated-one-time-secret')
   await page.getByRole('button', { name: 'I have stored this securely', exact: true }).click()
 
-  assertNoLeaks(await snapshotBrowser(page), recorder, {
+  const storage = await page.evaluate(() => ({
+    local: Object.keys(localStorage),
+    session: Object.keys(sessionStorage),
+    body: document.body.textContent,
+  }))
+  assertNoLeaks(storage, () => page.url(), recorder, {
     adminKey: 'browser-test-admin-key',
     oneTimeSecret: 'generated-one-time-secret',
     accessKey: 'generated-access',
