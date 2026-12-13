@@ -1,0 +1,150 @@
+# Mutation lifecycles in administration pages
+
+Inventory for issue #40 (PR-D1). It records what the five priority workflows do
+today, which differences are intentional, and which shared pieces D1 extracts.
+D1 migrates only `BackendsPage`; D2 migrates the rest. Nothing here changes an
+API method, path, query, request or response shape.
+
+## 1. Lifecycle building blocks in use today
+
+| Concern | Mechanism today | Where |
+| --- | --- | --- |
+| Completion generation | `completionGuard()` (`begin`, `cancel`, `current`) held in a `useRef`; each submit takes a number and every continuation re-checks `current(n)` | all five |
+| Unmount cancellation | `useEffect(() => () => guard.cancel(), [])` | all five (+ `RolesPage`) |
+| Pending | `useState(false)`; set before `await`, cleared in `finally` only if still current | all five |
+| Error | `useState<Error \| null>`; cleared on `begin`; set by `report()` only if still current | all five |
+| Immutable review snapshot | `review` state set only after authoritative reads/validation; persisted from the snapshot, not from live form state | see §2 |
+| Stale / conflict recovery | HTTP 409 on a reviewed write | see §2 |
+| Dialog reset | `dismiss()` = `guard.cancel()` + clear every piece of page state | Identities, VirtualMappings, Backends; `changeDraft()` in ManagedPolicies; close-by-unmount in RoleDialog |
+| One-time credential material | `oneTime` state in `IdentitiesPage` only | §3 |
+| Cursor history | `useState<Array<string \| null>>([null])`, last entry is the active `after_id` | §4 |
+
+`pending` and `stale` are independent booleans everywhere, so
+"pending + actionable stale review" is representable today and is only avoided
+by guards at call sites (`if (pending || stale) return`).
+
+## 2. Per-workflow states and transitions
+
+### BackendsPage (migrated in D1)
+
+States: closed, create form, edit form, **impact review** (snapshot
+`impactRequest`), delete confirmation, detail, **stale** (`reviewRequired`),
+pending (create/update/delete/reload).
+
+- Form submit: edit with impact-relevant change -> impact review snapshot
+  (no request sent); otherwise write directly (create/edit/delete have no
+  separate review request).
+- Write success: wait for `invalidateControl`, then `dismiss()` if still current.
+- Write failure (non-409): error shown in the open dialog, review snapshot kept,
+  retry allowed.
+- 409 on **edit**: review dropped, "Backend changed" dialog, only
+  `Reload backend`/`Cancel` are actionable. 409 on create/delete is an ordinary
+  error (no expected token was sent for create; delete has no review).
+- Reload: reads `getBackendProjection`; if current, replaces the edited backend,
+  clears review/stale/error; if it fails stays stale and shows the error (the
+  previous error remains visible while reloading).
+- Back from impact review: discards the review and clears the error; the form
+  keeps the last reviewed values as defaults (draft retention).
+- Every open/dismiss cancels the guard first.
+
+### VirtualMappingsPage (D2)
+
+Open (read `getVirtualMapping`) -> prepare (validate, optional
+`reviewMappingBackend`, snapshot `{draft, revision, context}`) -> persist from the
+snapshot. 409 sets `stale` and keeps the error; while `stale`, prepare/persist
+are inert and the user must close and reopen. A deep-link intent cancels the
+guard and resets the whole workflow. Success resets the cursor history.
+
+### RoleDialog (D2)
+
+Prepare (refetch owners/policies/role detail) -> `review` snapshot -> persist.
+Failure clears the review (user must re-review). 409 additionally invalidates,
+refetches the role and publishes the fresh detail to the parent
+(`changed(latest)`). `retire` keeps a `retired` result after clearing the review.
+Dialog reset is by unmount (parent owns visibility), plus unmount cancellation.
+
+### ManagedPolicies / PolicyDialog (D2)
+
+`changeDraft()` cancels, clears pending, review, validation and error whenever an
+input changes (input-change cancellation, A->B->A safe because the generation is
+bumped on every change). Prepare validates server-side then reads authoritative
+detail; persist from `review.request`. Failure drops the review; 409 sets `stale`
+and invalidates. Batch cleanup is a separate flow (`runBoundedBatch`).
+
+### IdentitiesPage (D2)
+
+`begin()` clears error and the indeterminate marker. Operations: create (one-time
+material), edit, delete, rotate (one-time material), replace (create flow), bulk
+cleanup. Indeterminate transport errors on create/rotate show recovery text
+instead of a plain failure. `dismiss()` cancels and clears everything including
+one-time material.
+
+## 3. One-time credential material (security surface)
+
+Today only `IdentitiesPage` holds secrets: `oneTime` (`accessKey`, `secretKey`,
+optional `endpoint`) in component `useState`.
+
+- Created by: `createCredential` and `rotateCredentialSecret` completions, only
+  after the guard check and response validation.
+- Cleared by: `dismiss()` (guard cancelled + `setOneTime(null)`); acknowledgement
+  uses `flushSync(dismiss)` so the DOM no longer contains the secret before
+  navigation to the mapping workflow; unmount discards the state.
+- Never in: query cache (mutation result is not returned from a
+  `useMutation`), URL, storage, logs, errors. Error messages are fixed strings.
+
+D1 extracts this as `useOneTimeCredential` (see the lifecycle module doc and
+section 6). The page is migrated in D2.
+
+## 4. Cursor history
+
+All lists (`IdentitiesPage`, `VirtualMappingsPage`, `RolesPage`,
+`ManagedPolicies`, `RoleDialog` policy options, backend selector) keep a stack of
+`after_id` values; Next pushes the backend-provided `next_after_id`, Previous
+pops, Previous is disabled while fetching, and mutations/filter changes reset to
+`[null]`. Cursors are opaque and only ever come from the server response of the
+page being displayed; nothing prefetches or walks pages.
+
+## 5. Differences that are intentional
+
+| Difference | Why it stays |
+| --- | --- |
+| Backends has no separate review request; others read authoritative state first | The impact token is on the projection already loaded; the extra read would add a request |
+| RoleDialog drops the review on any failure; Backends keeps it on non-409 failure | Role mutations are destructive/non-idempotent and re-review is required; backend update retry reuses the same impact token |
+| Policy 409 only flags stale, Role 409 also refreshes parent detail | Parent owns the displayed detail in roles |
+| Identities uses `flushSync` on acknowledge | Secret must leave the DOM before navigation |
+| Identity create/rotate have an indeterminate-outcome state | A lost response means the one-time secret may have been issued; unique to those two operations |
+| Validation drafts in ManagedPolicies cancel on every input change | Server validation findings describe a specific document |
+
+Accidental differences found: `pending` plus `stale` representable; error is
+kept while recovering only in Backends; `dismiss()` is hand-written five times.
+
+## 6. Extracted in D1 (`src/features/lifecycle/`)
+
+- `mutation-state.ts`: pure discriminated state `idle | reviewed | pending |
+  failed | stale` plus a transition function. `stale` carries no review and no
+  pending flag; `pending` carries an optional prior error only while recovering.
+  Ignored events return the same state object.
+- `use-reviewed-mutation.ts`: owns the completion generation, unmount and
+  optional `inputKey` cancellation, frozen review snapshot, `submit`/`recover`
+  and conflict classification. Callers supply the operation (generated
+  `invokeOperation` calls stay in the page); the hook performs no transport.
+- `use-one-time-credential.ts`: see "Secret lifetime" below.
+- `use-cursor-history.ts`: stack of server-provided cursors with filter-key reset.
+
+### Secret lifetime (`useOneTimeCredential`)
+
+| Aspect | Rule |
+| --- | --- |
+| Where it lives | One `useState` slot inside the owning component. Not in context, query cache, `useMutation` data, URL, storage, logs, error text, refs or module scope |
+| Admission | `begin()` returns a token; `receive(token, material)` stores only if the token is the latest and the lifecycle has not been cleared/unmounted since. Late completions are dropped and the material is never stored |
+| Cleared | `clear()` (cancellation, dialog dismissal, filter/navigation reset) invalidates tokens and empties the slot; `acknowledge(after)` runs `flushSync(clear)` and only then calls `after` (navigation); unmount invalidates tokens; a newer `begin()` invalidates older tokens |
+| Timing | Acknowledgement and clear are synchronous with respect to the DOM (`flushSync`); no timers, no effects deferred |
+| Limits | JavaScript strings cannot be zeroed; references held by the caller's own closure (the response object) are the caller's responsibility and the hook never copies material elsewhere |
+
+### Cursor helper rules
+
+Only cursors supplied by the displayed server page are accepted
+(`advance(next_after_id)`); empty, repeated (loop) or over-depth cursors are
+refused; `reset()` and a changed `resetKey` return to the first page; the helper
+stores cursors only, never items, so a selected item identity is held by id by
+the caller and is unaffected by paging; no background traversal exists.
