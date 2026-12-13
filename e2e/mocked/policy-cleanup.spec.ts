@@ -44,7 +44,7 @@ async function mockPolicyCleanup(page: Page, pageRows: Summary[] = rows, nextAft
     unexpected.push(`${method} ${url.pathname}`)
     return route.abort()
   })
-  return { requests, deleted, verify() { expect(unexpected).toEqual([]); verify() } }
+  return { requests, deleted, hide(id: string) { deleted.add(id) }, show(id: string) { deleted.delete(id) }, verify() { expect(unexpected).toEqual([]); verify() } }
 }
 
 test('policy bulk cleanup rechecks then deletes exactly the selected policies in order', async ({ page }) => {
@@ -188,5 +188,25 @@ test('WCAG 2.2: new and selection controls meet target size (2.5.8) and are not 
     })
     expect(unobscured, 'focused control is the topmost element at its center').toBe(true)
   }
+  state.verify()
+})
+
+test('a policy missing during a refresh does not reclaim its slot when it returns: selection never exceeds 20', async ({ page }) => {
+  const many = Array.from({ length: 34 }, (_, index) => policySummaryFixture(index + 1))
+  const state = await mockPolicyCleanup(page, many)
+  await openPolicies(page)
+  await page.getByRole('button', { name: 'Select unattached' }).click()
+  state.hide(many[0].id)
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.getByRole('button', { name: 'Delete selected (19)' })).toBeVisible()
+  await page.getByRole('checkbox', { name: 'Select CleanupPolicy21 for cleanup' }).check()
+  await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
+  state.show(many[0].id)
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.getByRole('checkbox', { name: 'Select CleanupPolicy01 for cleanup' })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Select CleanupPolicy01 for cleanup' })).not.toBeChecked()
+  await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: /for cleanup/ }).and(page.locator(':checked'))).toHaveCount(20)
+  expect(state.requests).toEqual([])
   state.verify()
 })
