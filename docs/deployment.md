@@ -254,11 +254,32 @@ only the ACR and AKS permissions required by the workflows; prefer separate
 publishing and deployment identities. These settings are managed outside this
 repository and are not provisioned by the workflows.
 
-Renaming the GitHub environment (for example to `dev`) is an owner decision that
-needs a coordinated change: the new environment, its protection rules, variables,
-secrets, and Azure federated credential subject must exist and be verified before
-the workflows and `scripts/release/verify-release-source.mjs` are changed to the
-new name. Until then the workflows reject every other environment name.
+Switching to a different or renamed GitHub environment (for example `dev`) is an
+owner decision and must never leave an unprotected window:
+
+1. Pause publication: stop both manual dispatch and reusable-workflow (`workflow_call`)
+   entry points of **Publish UI image** and **Deploy UI**, and let queued or running
+   jobs drain or cancel them.
+2. Create and configure the new environment. Before switching, verify the required
+   reviewer, that the actual deployment branch allowlist is `main` only with no
+   tags, that the required variables and secrets are present, and that the Azure
+   OIDC federated credential subject matches the new environment name.
+3. Keep the old protected environment and its federated credential until the new
+   one is verified by an approved deployment.
+4. Only then change the workflows and `scripts/release/verify-release-source.mjs`
+   to the new name on `main`, and resume publication.
+
+To roll back, stay paused until `main` again references the original protected
+environment, re-verify that environment's protection and configuration, then
+resume. If protection cannot be kept or restored, stay paused; never restore
+service by removing protection rules.
+
+The workflows accept only the configured name. **Publish UI image** checks it in
+the validation job, which has no GitHub environment, before the environment-bound
+publish job starts. **Deploy UI** called as a reusable workflow binds its job to
+the passed environment name first (GitHub creates a missing environment without
+protection) and only then rejects the name, before Azure login, so no cloud
+credential is requested.
 
 ## Rollback
 
