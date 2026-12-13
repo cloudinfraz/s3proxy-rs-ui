@@ -230,20 +230,27 @@ each suite's test root, browser matrix, server, and artifact policy stay explici
 - Use synthetic data and credentials only, in tests, fixtures, logs, and
   screenshots. Secrets never go in URLs, storage, query cache, logs, or errors.
 - Every Playwright config sets `trace`, `screenshot`, and `video` to `'off'`, and
-  the live config also sets `preserveOutput: 'never'` and writes any output to
-  `/tmp`. That `/tmp` is only the Playwright `outputDir` of the live configuration
-  (inside the AKS Job pod it is an `emptyDir`); it does not cover the wrapper's own
-  files. `scripts/deploy/test-ui-aks-live-job.sh` writes, on the machine that runs
-  it, `job.log` (the unfiltered `kubectl logs` of the Job, written even when the
-  Job fails), `pass.txt`, and `evidence.json` under `OUTPUT_DIR` (default
-  `target/deploy/ui-aks-live-test`). On failure it only suppresses what it echoes to
-  the terminal; `job.log` stays on disk and may contain credential-bearing output.
-  The configs do not
-  statically show anything about saved authentication state or automatic page
-  snapshots, so treat those as policy: no credential flow may be recorded, traced,
-  snapshotted, or have its authentication state saved. Do not inspect, upload, or
-  publish browser output that may contain cookies, CSRF tokens, keys, private
-  endpoints, or request data; if such an artifact exists, delete it uninspected and
+  the live config also sets `preserveOutput: 'never'`. Its Playwright `outputDir` is
+  under `/tmp` (`/tmp/s3proxy-ui-live-results`; inside the AKS Job pod `/tmp` is an
+  `emptyDir`). That does not cover the wrapper's own files.
+  `scripts/deploy/test-ui-aks-live-job.sh` writes, on the machine that runs it,
+  under `OUTPUT_DIR` (default `target/deploy/ui-aks-live-test`):
+  - `job.log`: a best-effort capture of the Job's `kubectl logs` (all containers),
+    taken once the script reaches the Job status check. It holds unfiltered
+    stdout/stderr, including when the Job reports failure or times out, but it does
+    not cover every early exit (for example failed preflight checks or failed key
+    provisioning happen before it is written). It may contain credentials.
+  - `pass.txt`: written only on the Job `Complete` branch.
+  - `evidence.json`: written after the result checks pass and before key revocation
+    and cleanup, so none of these files proves that cleanup completed.
+
+  On failure the wrapper only limits what it echoes to the terminal; filtering
+  lines in a terminal is not redaction, and `job.log` stays on disk unfiltered. The
+  configs do not statically show anything about saved authentication state or
+  automatic page snapshots, so treat those as policy: no credential flow may be
+  recorded, traced, snapshotted, or have its authentication state saved. Do not
+  inspect, upload, or publish `job.log` or any browser output that may contain
+  cookies, CSRF tokens, keys, private endpoints, or request data; if such an artifact exists, delete it uninspected and
   rotate potentially exposed credentials through an operator-controlled process.
 - Live tests need a disposable backend; never run them against production,
   staging, shared services, or retained data.
