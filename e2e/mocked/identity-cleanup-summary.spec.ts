@@ -1,0 +1,92 @@
+import { expect, test, type Page } from '@playwright/test'
+import type { components } from '../../src/api/schema'
+import { collections, mockControlApi } from './control-fixtures'
+
+type Identity = components['schemas']['IdentityProjection']
+
+const row = (n: number, mappings = 0): Identity => ({
+  ...collections['/admin/ui/identities'].items[0],
+  credential_id: `00000000-0000-4000-8000-0000000002${String(n).padStart(2, '0')}`,
+  s3_access_key: `summary-${String(n).padStart(2, '0')}`, access_mode: 'virtual', virtual_bucket_count: mappings, policy_attachment_count: 0,
+})
+
+async function mockIdentities(page: Page, items: Identity[], next: string | null = null) {
+  const verify = await mockControlApi(page)
+  const mutations: string[] = []
+  await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: {
+    items, next_after_id: next, default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['IdentityProjectionPage'] }))
+  await page.route('**/admin/credentials/*', route => { mutations.push(route.request().method()); return route.fulfill({ status: 204 }) })
+  return { mutations, verify }
+}
+
+test('summary, limit, partial-selection notice and announced refusal of the 21st identity', async ({ page }) => {
+  const many = Array.from({ length: 34 }, (_, index) => row(index + 1))
+  const state = await mockIdentities(page, many, '00000000-0000-4000-8000-000000000999')
+  await page.goto('/admin/ui/credentials')
+  await expect(page.getByText('34 cleanup candidates of 34 identities on this page')).toBeVisible()
+  await expect(page.getByText('Up to 20 per run')).toBeVisible()
+  await expect(page.getByText('Other pages may contain more cleanup candidates')).toBeVisible()
+  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
+  await expect(page.getByText('20 of 34 cleanup candidates on this page selected; select the rest after this run')).toBeVisible()
+  const twentyFirst = page.getByRole('checkbox', { name: 'Select summary-21 for cleanup' })
+  await twentyFirst.check({ force: true }).catch(() => {})
+  await expect(twentyFirst).not.toBeChecked()
+  await expect(page.getByText('Limit of 20 per run reached; the identity was not selected.')).toBeVisible()
+  expect(state.mutations).toEqual([])
+  state.verify()
+})
+
+test('a page without candidates says so; the Direct view shows no cleanup summary', async ({ page }) => {
+  const state = await mockIdentities(page, [row(1, 2), row(2, 1)])
+  await page.goto('/admin/ui/credentials')
+  await expect(page.getByText('No cleanup candidates on this page')).toBeVisible()
+  await expect(page.getByText('0 cleanup candidates of 2 identities on this page')).toBeVisible()
+  await expect(page.getByText('Other pages may contain more cleanup candidates')).toHaveCount(0)
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await page.locator('.identity-view-filter select').selectOption('direct')
+  await expect(page.getByText('Up to 20 per run')).toHaveCount(0)
+  await expect(page.getByText(/on this page/)).toHaveCount(0)
+  state.verify()
+})
+
+test('WCAG 2.2: cleanup controls meet target size (2.5.8) and are not obscured when focused (2.4.11)', async ({ page }) => {
+  const state = await mockIdentities(page, Array.from({ length: 12 }, (_, index) => row(index + 1)))
+  await page.goto('/admin/ui/credentials')
+  await expect(page.getByText('12 cleanup candidates of 12 identities on this page')).toBeVisible()
+  const controls = [page.getByRole('button', { name: 'Select listed candidates' }), ...(await page.getByRole('checkbox').all())]
+  const violations = await page.locator('main').evaluate(section => {
+    const targets = [...section.querySelectorAll<HTMLElement>('button, input, select, a[href], [role="button"]')]
+      .map(element => ({ label: element.getAttribute('aria-label') ?? element.textContent?.trim() ?? element.tagName, rect: element.getBoundingClientRect() }))
+      .filter(target => target.rect.width > 0 && target.rect.height > 0)
+    const found: string[] = []
+    for (const target of targets) {
+      if (target.rect.width >= 24 && target.rect.height >= 24) continue
+      const cx = target.rect.left + target.rect.width / 2
+      const cy = target.rect.top + target.rect.height / 2
+      for (const other of targets) {
+        if (other === target) continue
+        const small = other.rect.width < 24 || other.rect.height < 24
+        const distance = small
+          ? Math.hypot(cx - (other.rect.left + other.rect.width / 2), cy - (other.rect.top + other.rect.height / 2))
+          : Math.hypot(Math.max(other.rect.left - cx, 0, cx - other.rect.right), Math.max(other.rect.top - cy, 0, cy - other.rect.bottom)) + 12
+        if (distance < 24) found.push(`${target.label} / ${other.label}`)
+      }
+    }
+    return { count: targets.length, found }
+  })
+  expect(violations.count).toBeGreaterThan(10)
+  expect(violations.found, 'undersized targets without 24px spacing').toEqual([])
+  for (const control of controls) {
+    await control.scrollIntoViewIfNeeded()
+    await control.focus()
+    const unobscured = await control.evaluate(element => {
+      const rect = element.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return hit === element || element.contains(hit)
+    })
+    expect(unobscured, 'focused control is the topmost element at its center').toBe(true)
+  }
+  state.verify()
+})

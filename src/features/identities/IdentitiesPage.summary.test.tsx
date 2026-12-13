@@ -7,6 +7,8 @@ import { invokeOperation } from '../../api/operations'
 import { active, backend, checkbox, checkedKeys, deleteSelected, id, identityRow, loaded, renderPage, resetBackend, seedTwentyFiveCandidates, selectListed } from './IdentitiesPage.cleanup.fixtures'
 
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
+// 100-row pages re-render on every interaction; coverage instrumentation makes that slow.
+vi.setConfig({ testTimeout: 30_000 })
 
 const text = () => document.body.textContent ?? ''
 const HINT = 'Other pages may contain more cleanup candidates'
