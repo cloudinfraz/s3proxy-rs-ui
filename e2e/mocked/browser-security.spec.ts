@@ -1,24 +1,12 @@
 import { expect, test } from '@playwright/test'
 import type { components } from '../../src/api/schema'
 import { emptyCollections, mockControlApi } from './control-fixtures'
+import { assertNoLeaks, recordLeakScan, snapshotBrowser } from './leak-scan'
 
 test('login and cookie mutation keep credential material out of browser storage', async ({ page }) => {
   const verifyRequests = await mockControlApi(page, true)
   let mutationCsrf: string | null = null
-  const observedRequests: string[] = []
-  const consoleMessages: string[] = []
-  page.on('console', message => consoleMessages.push(message.text()))
-  page.on('request', request => {
-    const url = new URL(request.url())
-    let body = request.postData() ?? ''
-    // The login request must carry the admin key in its api_key field; exempt only that field.
-    if (url.pathname === '/admin/session/login') {
-      const parsed = JSON.parse(body) as Record<string, unknown>
-      delete parsed.api_key
-      body = JSON.stringify(parsed)
-    }
-    observedRequests.push(`${request.method()} ${request.url()}\n${body}`)
-  })
+  const recorder = recordLeakScan(page)
   const emptyLists = [
     '/admin/credentials', '/admin/ui/identities', '/admin/ui/identity-pages', '/admin/ui/backend-options', '/admin/virtual-buckets', '/admin/backends', '/admin/policies', '/admin/api-keys',
   ]
@@ -71,20 +59,10 @@ test('login and cookie mutation keep credential material out of browser storage'
   await expect(page.getByRole('dialog')).toContainText('generated-one-time-secret')
   await page.getByRole('button', { name: 'I have stored this securely', exact: true }).click()
 
-  const storage = await page.evaluate(() => ({
-    local: Object.keys(localStorage),
-    session: Object.keys(sessionStorage),
-    body: document.body.textContent,
-  }))
-  expect(storage.local).toEqual([])
-  expect(storage.session).toEqual([])
-  expect(storage.body).not.toContain('browser-test-admin-key')
-  expect(storage.body).not.toContain('generated-one-time-secret')
-  expect(page.url()).not.toContain('generated-access')
-  expect(page.url()).not.toContain('generated-one-time-secret')
-  const observedOutput = JSON.stringify({ consoleMessages, observedRequests })
-  expect(observedOutput).not.toContain('browser-test-admin-key')
-  expect(observedOutput).not.toContain('generated-access')
-  expect(observedOutput).not.toContain('generated-one-time-secret')
+  assertNoLeaks(await snapshotBrowser(page), recorder, {
+    adminKey: 'browser-test-admin-key',
+    oneTimeSecret: 'generated-one-time-secret',
+    accessKey: 'generated-access',
+  })
   verifyRequests()
 })
