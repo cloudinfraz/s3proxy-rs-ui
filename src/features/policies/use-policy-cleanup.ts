@@ -21,11 +21,11 @@ export function usePolicyCleanup(items: readonly PolicySummary[]) {
   function toggle(policyId: string) {
     setResult(null)
     setFailures([])
-    setLimitReached(!selection.has(policyId) && selection.size >= batchOperationLimit)
+    setLimitReached(!selection.has(policyId) && selected.length >= batchOperationLimit)
     setSelection(current => {
       const next = new Set(current)
       if (next.has(policyId)) next.delete(policyId)
-      else if (next.size < batchOperationLimit) next.add(policyId)
+      else if (candidates.filter(policy => current.has(policy.id)).length < batchOperationLimit) next.add(policyId)
       return next
     })
   }

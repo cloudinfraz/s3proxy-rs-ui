@@ -153,19 +153,34 @@ test('keyboard only: select, open the confirmation, cancel, and focus returns to
 test('WCAG 2.2: new and selection controls meet target size (2.5.8) and are not obscured when focused (2.4.11)', async ({ page }) => {
   const state = await mockPolicyCleanup(page)
   await openPolicies(page)
-  const controls = [page.getByRole('button', { name: 'Select unattached' }), page.getByRole('checkbox', { name: 'Select CleanupPolicy01 for cleanup' }), page.getByRole('checkbox', { name: 'Select CleanupPolicy07 for cleanup' })]
+  const controls = [page.getByRole('button', { name: 'Select unattached' }), ...(await page.getByRole('checkbox').all())]
+  // 2.5.8 over every visible target in the policy section (adjacent rows, toolbar, row actions, pagination):
+  // a target is at least 24x24 CSS px, or a 24px circle on its center touches no other target (or that target's own circle).
+  const violations = await page.locator('.policy-section').evaluate(section => {
+    const targets = [...section.querySelectorAll<HTMLElement>('button, input, a[href], [role="button"]')]
+      .map(element => ({ label: element.getAttribute('aria-label') ?? element.textContent?.trim() ?? element.tagName, rect: element.getBoundingClientRect() }))
+      .filter(target => target.rect.width > 0 && target.rect.height > 0)
+    const found: string[] = []
+    for (const target of targets) {
+      if (target.rect.width >= 24 && target.rect.height >= 24) continue
+      const cx = target.rect.left + target.rect.width / 2
+      const cy = target.rect.top + target.rect.height / 2
+      for (const other of targets) {
+        if (other === target) continue
+        const small = other.rect.width < 24 || other.rect.height < 24
+        const distance = small
+          ? Math.hypot(cx - (other.rect.left + other.rect.width / 2), cy - (other.rect.top + other.rect.height / 2))
+          : Math.hypot(Math.max(other.rect.left - cx, 0, cx - other.rect.right), Math.max(other.rect.top - cy, 0, cy - other.rect.bottom)) + 12
+        if (distance < 24) found.push(`${target.label} / ${other.label}`)
+      }
+    }
+    return { count: targets.length, found }
+  })
+  expect(violations.count).toBeGreaterThan(10)
+  expect(violations.found, 'undersized targets without 24px spacing').toEqual([])
   for (const control of controls) {
     await control.scrollIntoViewIfNeeded()
     await control.focus()
-    const box = (await control.boundingBox())!
-    // 2.5.8: a target of at least 24x24 CSS px, or a 24px circle on its center that touches no other target
-    if (box.width < 24 || box.height < 24) {
-      for (const other of controls) {
-        if (other === control) continue
-        const o = (await other.boundingBox())!
-        expect(Math.hypot(box.x + box.width / 2 - (o.x + o.width / 2), box.y + box.height / 2 - (o.y + o.height / 2)), 'undersized target spacing').toBeGreaterThanOrEqual(24)
-      }
-    }
     const unobscured = await control.evaluate(element => {
       const rect = element.getBoundingClientRect()
       const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)

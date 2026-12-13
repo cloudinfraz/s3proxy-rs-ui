@@ -26,6 +26,6 @@ export function summarizePolicies(items: readonly PolicySummary[]) {
     candidates: items.filter(isUnattachedPolicy).length,
     attachedToIdentities: items.filter(policy => policy.credential_attachment_count > 0).length,
     attachedToRoles: items.filter(policy => policy.role_attachment_count > 0).length,
-    builtIn: items.filter(policy => !policy.deletable).length,
+    builtIn: items.filter(policy => policy.built_in).length,
   }
 }
