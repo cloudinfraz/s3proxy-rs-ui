@@ -231,7 +231,14 @@ each suite's test root, browser matrix, server, and artifact policy stay explici
   screenshots. Secrets never go in URLs, storage, query cache, logs, or errors.
 - Every Playwright config sets `trace`, `screenshot`, and `video` to `'off'`, and
   the live config also sets `preserveOutput: 'never'` and writes any output to
-  `/tmp`; the AKS Job wrapper suppresses diagnostics on failure. The configs do not
+  `/tmp`. That `/tmp` is only the Playwright `outputDir` of the live configuration
+  (inside the AKS Job pod it is an `emptyDir`); it does not cover the wrapper's own
+  files. `scripts/deploy/test-ui-aks-live-job.sh` writes, on the machine that runs
+  it, `job.log` (the unfiltered `kubectl logs` of the Job, written even when the
+  Job fails), `pass.txt`, and `evidence.json` under `OUTPUT_DIR` (default
+  `target/deploy/ui-aks-live-test`). On failure it only suppresses what it echoes to
+  the terminal; `job.log` stays on disk and may contain credential-bearing output.
+  The configs do not
   statically show anything about saved authentication state or automatic page
   snapshots, so treat those as policy: no credential flow may be recorded, traced,
   snapshotted, or have its authentication state saved. Do not inspect, upload, or
