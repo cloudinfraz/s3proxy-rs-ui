@@ -51,7 +51,7 @@ describe('useReviewedMutation', () => {
     act(() => result.current.setReview(review))
     const operation = vi.fn(async (input: Readonly<Review> | null) => input?.name ?? '')
     await act(() => result.current.submit(operation, { onSuccess, toError, isConflict }))
-    expect(operation).toHaveBeenCalledWith(review)
+    expect(operation).toHaveBeenCalledWith(review, expect.any(Function))
     expect(onSuccess).toHaveBeenCalledWith('a', review)
     expect(result.current.state).toEqual({ status: 'idle' })
   })
@@ -313,6 +313,40 @@ describe('useReviewedMutation', () => {
       act(() => result.current.reset())
       await act(async () => { late.reject(new Error('late')); await running })
       expect(onFailed).not.toHaveBeenCalled()
+    })
+  })
+  describe('isCurrent (stop multi-step operations once superseded)', () => {
+    it('turns false for prepare and submit after a reset, input change or unmount', async () => {
+      const { result, rerender, unmount } = setup({ inputKey: 'a' })
+      const gate = deferred<void>()
+      const seen: boolean[] = []
+      let running!: Promise<boolean>
+      act(() => { running = result.current.prepare(async isCurrent => { seen.push(isCurrent()); await gate.promise; seen.push(isCurrent()); return review }, { toError }) })
+      act(() => result.current.reset())
+      await act(async () => { gate.resolve(); await running })
+      expect(seen).toEqual([true, false])
+
+      const second = deferred<void>()
+      const submitted: boolean[] = []
+      act(() => { running = result.current.submit(async (_review, isCurrent) => { submitted.push(isCurrent()); await second.promise; submitted.push(isCurrent()) }, { onSuccess: vi.fn(), toError, isConflict }) })
+      rerender({ inputKey: 'b' })
+      await act(async () => { second.resolve(); await running })
+      expect(submitted).toEqual([true, false])
+
+      const third = deferred<void>()
+      const afterUnmount: boolean[] = []
+      act(() => { running = result.current.submit(async (_review, isCurrent) => { await third.promise; afterUnmount.push(isCurrent()) }, { onSuccess: vi.fn(), toError, isConflict }) })
+      unmount()
+      third.resolve()
+      await running
+      expect(afterUnmount).toEqual([false])
+    })
+
+    it('stays true while the request is the latest', async () => {
+      const { result } = setup()
+      const seen: boolean[] = []
+      await act(() => result.current.prepare(async isCurrent => { await Promise.resolve(); seen.push(isCurrent()); return review }, { toError }))
+      expect(seen).toEqual([true])
     })
   })
 })

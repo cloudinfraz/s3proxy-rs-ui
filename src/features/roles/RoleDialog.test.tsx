@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
+import { invalidateControl } from '../../api/query-keys'
 import type { Schema } from '../../api/control'
 import RoleDialog from './RoleDialog'
 
@@ -269,6 +270,20 @@ describe('RoleDialog mutation lifecycle', () => {
     cleanup()
     latestRead.resolve(detail)
     await Promise.resolve(); await Promise.resolve()
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('does not re-read the role after a conflict when the dialog was closed during cache invalidation', async () => {
+    const invalidate = deferredCall<void>()
+    vi.mocked(invalidateControl).mockReturnValueOnce(invalidate.promise)
+    vi.mocked(api).mockResolvedValueOnce(detail).mockRejectedValueOnce(new ApiError(409, 'changed'))
+    const { changed } = await reviewDuration()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(invalidateControl).toHaveBeenCalled())
+    cleanup()
+    invalidate.resolve()
+    await Promise.resolve(); await Promise.resolve()
+    expect(api.mock.calls.filter(([id]) => id === 'getAdminRole')).toHaveLength(1)
     expect(changed).not.toHaveBeenCalled()
   })
 

@@ -85,9 +85,10 @@ export function useRoleWorkflow({ operation, initial, limits, draft, dependencie
   }
 
   /** Conflict recovery stays inside the request so the dialog is pending until it settles. */
-  async function recoverConflict(cause: unknown): Promise<unknown> {
+  async function recoverConflict(cause: unknown, isCurrent: () => boolean): Promise<unknown> {
     if (!isApiConflict(cause)) return cause
     await invalidateControl(client)
+    if (!isCurrent()) return cause
     if (!initial) return new RoleConflict(cause as Error, null, false)
     try {
       return new RoleConflict(cause as Error, await invokeOperation('getAdminRole', { parameters: { path: { role_id: initial.role.id } } }), false)
@@ -98,8 +99,8 @@ export function useRoleWorkflow({ operation, initial, limits, draft, dependencie
 
   async function persist() {
     if (pending || !review) return
-    await mutation.submit(async reviewed => {
-      try { return await save(reviewed) } catch (cause) { throw await recoverConflict(cause) }
+    await mutation.submit(async (reviewed, isCurrent) => {
+      try { return await save(reviewed) } catch (cause) { throw await recoverConflict(cause, isCurrent) }
     }, {
       onSuccess: outcome => {
         changed(outcome.detail)

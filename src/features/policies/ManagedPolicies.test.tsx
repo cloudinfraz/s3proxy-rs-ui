@@ -138,7 +138,7 @@ describe('ManagedPolicies', () => {
     await waitFor(() => expect(api).toHaveBeenLastCalledWith('createAdminPolicy', expect.objectContaining({
       body: expect.objectContaining({ document: expect.objectContaining({ Statement: [expect.objectContaining({ Action: 's3:DeleteObject' })] }) }),
     })))
-    expect(JSON.stringify(vi.mocked(api).mock.calls.at(-1)?.[1]?.body)).not.toContain('s3:GetObject')
+    expect(JSON.stringify(vi.mocked(api).mock.calls.filter(([id]) => id === 'createAdminPolicy').at(-1)?.[1]?.body)).not.toContain('s3:GetObject')
   })
 
   it('discards a delayed managed edit validation after the document changes', async () => {
@@ -200,7 +200,7 @@ describe('ManagedPolicies mutation lifecycle', () => {
 
   it('flags a conflict as stale, keeps the draft, retries the review, and clears the notice on the next review', async () => {
     let conflicts = 1
-    await openEditReview(operationId => { if (operationId === 'updateReviewedAdminPolicy' && conflicts-- > 0) throw new ApiError('conflict') })
+    await openEditReview(operationId => { if (operationId === 'updateReviewedAdminPolicy' && conflicts-- > 0) throw new ApiError(409, 'conflict') })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
     expect(await screen.findByText(/The review was stale/)).toBeTruthy()
     expect(screen.getByLabelText('Description')).toHaveProperty('value', 'changed')
