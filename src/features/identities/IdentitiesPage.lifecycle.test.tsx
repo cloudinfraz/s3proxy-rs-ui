@@ -450,6 +450,23 @@ describe('IdentitiesPage semantic navigation boundary', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('closes an open bulk-delete confirmation and sends nothing when the scope changes', async () => {
+    const obsolete = { ...identity, credential_id: '22222222-2222-4222-8222-222222222222', s3_access_key: 'OBSOLETE', access_mode: 'virtual' as const, virtual_bucket_count: 0, policy_attachment_count: 0 }
+    mockQueries(query({ data: [obsolete] }))
+    const view = render(<IdentitiesPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
+    const confirmButton = within(screen.getByRole('alertdialog', { name: 'Delete obsolete identities' })).getByRole('button', { name: 'Delete 1 identities' })
+
+    navigateSearch(view, 'mode=direct')
+    expect(screen.queryByRole('alertdialog', { name: 'Delete obsolete identities' })).toBeNull()
+    expect(screen.queryByText('Delete 0 identities')).toBeNull()
+    fireEvent.click(confirmButton)
+    await flush()
+    expect(api).not.toHaveBeenCalled()
+    expect(screen.queryByText(/deleted,/)).toBeNull()
+  })
+
   it('keeps the mapping flow dialog open across its own query normalization', async () => {
     vi.mocked(useSearchParams).mockReturnValue([new URLSearchParams('create=virtual&return=buckets'), routerMocks.setSearchParams] as never)
     mockQueries(query({ data: [] }))

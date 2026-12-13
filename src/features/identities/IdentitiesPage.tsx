@@ -84,6 +84,7 @@ export default function IdentitiesPage() {
     if (boundKey.current === navigationKey) return
     boundKey.current = navigationKey
     setCleanupSelection(new Set())
+    setCleanupOpen(false)
     dismiss()
   }, [navigationKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
