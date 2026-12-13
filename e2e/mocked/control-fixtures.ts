@@ -134,3 +134,14 @@ export async function navigateTo(page: Page, label: string) {
   await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: label, exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
 }
+
+/** Synthetic managed-policy summary for cleanup specs. Ids are fixed and fake; never use real data. */
+export function policySummaryFixture(index: number, overrides: Partial<components['schemas']['AdminPolicySummary']> = {}): components['schemas']['AdminPolicySummary'] {
+  return {
+    id: `00000000-0000-4000-8000-${String(400 + index).padStart(12, '0')}`,
+    name: `CleanupPolicy${String(index).padStart(2, '0')}`,
+    description: null, revision: 1, built_in: false, deletable: true,
+    credential_attachment_count: 0, role_attachment_count: 0, updated_at: timestamp,
+    ...overrides,
+  }
+}
