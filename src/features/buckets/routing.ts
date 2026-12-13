@@ -1,5 +1,5 @@
 import type { Schema } from '../../api/control'
-import { virtualBucketAliasError } from '../resources/validation'
+import { virtualBucketAliasError } from './alias-validation'
 
 export type Mapping = Schema['AdminVirtualMapping']
 export type Identity = Schema['IdentityProjection']

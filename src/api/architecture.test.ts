@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { operationMetadata } from './generated/operations'
@@ -26,8 +26,8 @@ describe('API architecture boundary', () => {
   it('maps every literal operation invocation to generated OpenAPI metadata', () => {
     const operationIds = contents.flatMap(file => [...file.source.matchAll(/invokeOperation\(['"]([^'"]+)['"]/g)].map(match => match[1]))
     const unknown = operationIds.filter(operationId => !(operationId in operationMetadata))
-    expect(operationIds).toHaveLength(84)
-    expect(new Set(operationIds).size).toBe(68)
+    expect(operationIds).toHaveLength(73)
+    expect(new Set(operationIds).size).toBe(62)
     expect(unknown).toEqual([])
   })
 
@@ -36,5 +36,18 @@ describe('API architecture boundary', () => {
       .filter(match => !match[1].includes('signal'))
       .map(() => file.path))
     expect(violations).toEqual([])
+  })
+
+  it('does not reintroduce a generic resource CRUD layer', () => {
+    const apiModules = contents.filter(file => file.path.startsWith('src/api/')).map(file => file.path.replace('src/api/', '')).sort()
+    expect(apiModules).toEqual(['client.ts', 'control.ts', 'operations.ts', 'parameters.ts', 'query-keys.ts', 'schema.d.ts'])
+    expect(existsSync(join(sourceRoot, 'features', 'resources'))).toBe(false)
+    const generic = contents.filter(file => /\b(?:ResourcePage|fetchResourceRows|normalizeResourceRows)\b|from ['"][^'"]*(?:api\/resources|features\/resources)/.test(file.source))
+    expect(generic.map(file => file.path)).toEqual([])
+  })
+
+  it('keeps the unbounded identity inventory operation out of production consumers', () => {
+    const consumers = contents.filter(file => file.path !== 'src/api/schema.d.ts' && /\blistIdentityProjections\b|controlQueries\.identities\b|['"`]\/admin\/ui\/identities['"`]/.test(file.source))
+    expect(consumers.map(file => file.path)).toEqual([])
   })
 })
