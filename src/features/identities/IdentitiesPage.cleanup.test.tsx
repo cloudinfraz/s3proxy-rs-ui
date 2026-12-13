@@ -368,7 +368,7 @@ describe('identity cleanup characterization (old behavior, before US2 changes)',
   })
 
   describe('navigation boundaries clear the selection and never send (MNC-I9)', () => {
-    it('page change (next and previous) clears the selection; the old code leaves the confirmation open', async () => {
+    it('page change (next and previous) clears the selection and closes the confirmation', async () => {
       seedTwentyFiveCandidates()
       renderPage()
       await loaded()
@@ -380,16 +380,10 @@ describe('identity cleanup characterization (old behavior, before US2 changes)',
       await screen.findByText('KEY101')
       expect(checkedKeys()).toEqual([])
       expect(deleteSelected(0).disabled).toBe(true)
-      // OLD BEHAVIOR (differs from the MNC-I9 wording and US2-7): a page change clears the selection but the
-      // confirmation stays open, now listing 0 identities. Confirming it sends nothing. Reported to the lead.
-      const stale = within(dialog()!)
-      expect(stale.getByRole('button', { name: 'Delete 0 identities' })).toBeTruthy()
-      expect(stale.queryAllByRole('listitem')).toEqual([])
-      fireEvent.click(stale.getByRole('button', { name: 'Delete 0 identities' }))
+      // Intentional change (owner-approved, P2-2): a page change also closes the confirmation (US2-7, MNC-I9).
+      await waitFor(() => expect(dialog()).toBeNull())
       await settle()
       expect(backend.deletes()).toEqual([])
-      fireEvent.click(within(dialog()!).getByRole('button', { name: 'Cancel' }))
-      await waitFor(() => expect(dialog()).toBeNull())
       fireEvent.click(screen.getByRole('button', { name: 'Previous identity page' }))
       await loaded()
       expect(checkedKeys()).toEqual([])

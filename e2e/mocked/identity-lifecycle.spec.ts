@@ -107,7 +107,8 @@ test('identity cleanup rechecks then deletes only the selected access keys, and 
 
   await expect(page.getByRole('status')).toContainText('1 deleted, 1 failed, 0 need verification')
   await expect(page.getByRole('status')).toContainText('cleanup-4: changed since review, not deleted')
-  expect(log.filter(entry => !entry.startsWith('GET cleanup-2') && !entry.startsWith('GET cleanup-3'))).toEqual([
+  // The full ordered request log: nothing is read or sent for unselected identities.
+  expect(log).toEqual([
     'GET cleanup-1', 'DELETE cleanup-1', 'GET cleanup-4',
   ])
   verify()

@@ -176,4 +176,32 @@ describe('identity cleanup page summary', () => {
     expect(checkbox(keyOf(21)).checked).toBe(false)
     expect(deleteSelected(20)).toBeTruthy()
   })
+
+  it('keeps the limit text and the polite announcement reachable when a refresh fails and the cached table stays usable', async () => {
+    seedTwentyFiveCandidates()
+    renderPage()
+    await loaded()
+    selectListed()
+    backend.listFails = true
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByRole('alert')
+    fireEvent.click(checkbox(keyOf(21)))
+    expect(checkbox(keyOf(21)).checked).toBe(false)
+    const message = screen.getByText(LIMIT_REACHED)
+    expect(message.closest('[aria-live]')!.getAttribute('aria-live')).toBe('polite')
+    for (const control of [checkbox(keyOf(21)), screen.getByRole('button', { name: 'Select listed candidates' })]) {
+      const ids = (control.getAttribute('aria-describedby') ?? '').split(' ')
+      expect(ids).toHaveLength(2)
+      for (const token of ids) expect(document.getElementById(token)).toBeTruthy()
+    }
+  })
+
+  it('FR-017: only an off-page readiness candidate still gets the empty-state sentence for this page', async () => {
+    backend.page(null, [active(1), active(2)], null)
+    backend.detail.set(id(900), identityRow(900, { virtual_bucket_count: 2 }))
+    renderPage(`/?finding=identity_no_enabled_mapping&credential_id=${id(900)}`)
+    expect(await screen.findByText('0 cleanup candidates of 2 identities on this page')).toBeTruthy()
+    expect(screen.getByText('No cleanup candidates on this page')).toBeTruthy()
+    expect(screen.getByText('Also included: the identity selected from configuration readiness, which is not on this page')).toBeTruthy()
+  })
 })

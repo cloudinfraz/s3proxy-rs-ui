@@ -26,6 +26,9 @@ export class FakeBackend {
   deleteOutcome = new Map<string, 'ok' | '404' | '500' | 'transport'>()
   readFailure = new Map<string, 'transport' | '500'>()
   gate: Promise<void> | null = null
+  /** Holds list responses (simulates a slow refresh) and/or makes them fail with 503. */
+  listGate: Promise<void> | null = null
+  listFails = false
   inFlight = 0
   maxInFlight = 0
 
@@ -41,6 +44,8 @@ export class FakeBackend {
   readonly handler = async (operation: string, input?: { parameters?: { path?: Record<string, string>; query?: Record<string, unknown> } }) => {
     this.calls.push({ operation, path: input?.parameters?.path, query: input?.parameters?.query })
     if (operation === 'listIdentityProjectionPage') {
+      if (this.listGate) await this.listGate
+      if (this.listFails) throw new ApiError(503, 'unavailable')
       const query = input?.parameters?.query ?? {}
       const page = this.pages.get((query.after_id as string | undefined) ?? null) ?? { items: [], next: null }
       const direct = query.access_mode === 'direct'
