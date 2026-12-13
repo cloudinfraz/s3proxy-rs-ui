@@ -17,6 +17,9 @@ export function usePolicyCleanup(items: readonly PolicySummary[]) {
   const [limitReached, setLimitReached] = useState(false)
   const candidates = items.filter(isUnattachedPolicy)
   const selected = candidates.filter(policy => selection.has(policy.id))
+  // Ids that are no longer cleanup candidates on the displayed page are dropped, not remembered,
+  // so a returning id can never reclaim a slot and the selection never exceeds the limit.
+  if (selected.length !== selection.size) setSelection(new Set(selected.map(policy => policy.id)))
 
   function toggle(policyId: string) {
     setResult(null)
