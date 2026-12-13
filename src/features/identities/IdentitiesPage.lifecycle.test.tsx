@@ -384,3 +384,81 @@ describe('IdentitiesPage cursor history', () => {
     expect(cursors.every(key => (key as { afterId: string | null }).afterId === null)).toBe(true)
   })
 })
+
+// Router-driven navigation on the same route path (back/forward, deep link, external setSearchParams).
+describe('IdentitiesPage semantic navigation boundary', () => {
+  const navigateSearch = (view: ReturnType<typeof render>, search: string) => {
+    vi.mocked(useSearchParams).mockReturnValue([new URLSearchParams(search), routerMocks.setSearchParams] as never)
+    view.rerender(<IdentitiesPage />)
+  }
+
+  it('clears displayed material when the view filter changes through router state', async () => {
+    mockQueries(query({ data: [identity] }))
+    vi.mocked(api).mockResolvedValueOnce(rotated(secret))
+    const view = render(<IdentitiesPage />)
+    startRotation()
+    expect(await screen.findByText(new RegExp(secret))).toBeTruthy()
+
+    navigateSearch(view, 'mode=direct')
+    expectNoSecretAnywhere(secret)
+    expect(screen.queryByText(/created credentials/)).toBeNull()
+    expect(routerMocks.navigate).not.toHaveBeenCalled()
+    expect(routerMocks.setSearchParams).not.toHaveBeenCalled()
+  })
+
+  it('clears displayed material when the readiness deep link changes', async () => {
+    mockQueries(query({ data: [identity] }))
+    vi.mocked(api).mockResolvedValueOnce(rotated(secret))
+    const view = render(<IdentitiesPage />)
+    startRotation()
+    expect(await screen.findByText(new RegExp(secret))).toBeTruthy()
+
+    navigateSearch(view, `finding=identity_no_enabled_mapping&credential_id=${identity.credential_id}`)
+    expectNoSecretAnywhere(secret)
+  })
+
+  it('does not accept a late result issued before the navigation, but accepts a new attempt after it', async () => {
+    mockQueries(query({ data: [identity] }))
+    const before = deferred<unknown>()
+    vi.mocked(api).mockReturnValueOnce(before.promise).mockResolvedValueOnce(rotated(other))
+    const view = render(<IdentitiesPage />)
+    startRotation()
+    navigateSearch(view, 'mode=direct')
+    navigateSearch(view, '')
+
+    before.resolve(rotated(secret))
+    await flush()
+    expectNoSecretAnywhere(secret)
+    expect(screen.queryByText(/created credentials/)).toBeNull()
+    expect(invalidateControl).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+
+    startRotation()
+    expect(await screen.findByText(new RegExp(other))).toBeTruthy()
+    expectNoSecretAnywhere(secret)
+  })
+
+  it('does not apply a late failure from before the navigation to the new view', async () => {
+    mockQueries(query({ data: [identity] }))
+    const before = deferred<unknown>()
+    vi.mocked(api).mockReturnValueOnce(before.promise)
+    const view = render(<IdentitiesPage />)
+    startRotation()
+    navigateSearch(view, 'mode=direct')
+    before.reject(new Error('late failure'))
+    await flush()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the mapping flow dialog open across its own query normalization', async () => {
+    vi.mocked(useSearchParams).mockReturnValue([new URLSearchParams('create=virtual&return=buckets'), routerMocks.setSearchParams] as never)
+    mockQueries(query({ data: [] }))
+    const view = render(<IdentitiesPage />)
+    await screen.findByRole('dialog', { name: 'Create S3 identity' })
+    expect(routerMocks.setSearchParams).toHaveBeenCalledWith({}, { replace: true })
+
+    navigateSearch(view, '')
+    expect(screen.getByRole('dialog', { name: 'Create S3 identity' })).toBeTruthy()
+    expect(screen.getByLabelText('Mode')).toHaveProperty('value', 'virtual')
+  })
+})

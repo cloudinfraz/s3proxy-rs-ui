@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router'
 import { ChevronLeft, ChevronRight, Eye, KeyRound, Pencil, Plus, RotateCw, Trash2 } from 'lucide-react'
@@ -73,6 +73,19 @@ export default function IdentitiesPage() {
     setSelectedBackendId('')
     setFormError(null)
   }
+
+  // Semantic navigation boundary on the same route path: the view filter and the readiness deep link.
+  // The mapping flow's own `create`/`return` params and their normalization are deliberately not part of
+  // the key. A change invalidates both lifecycles (request generation and credential token) and removes any
+  // displayed material before paint. A path change unmounts the page (the shell keys the outlet by pathname).
+  const navigationKey = JSON.stringify([directMappingsOnly, readinessIdentityId])
+  const boundKey = useRef(navigationKey)
+  useLayoutEffect(() => {
+    if (boundKey.current === navigationKey) return
+    boundKey.current = navigationKey
+    setCleanupSelection(new Set())
+    dismiss()
+  }, [navigationKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Runs on the failure path of the current request only; a lost create response also refreshes the list. */
   function failureOf(operation: string, recovery?: 'create' | 'rotate') {
