@@ -26,9 +26,25 @@ const backendConfig = (location) => `server {
 }
 `
 let backendConfPath
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+// PIDs of backend workers that accept connections. Draining workers retitle themselves
+// "worker process is shutting down" before closing their listening sockets.
+const acceptingWorkers = () => docker('exec', backend, 'ps', '-o', 'pid,args').split('\n')
+  .map((line) => /^\s*(\d+)\s+nginx: worker process$/.exec(line)?.[1]).filter(Boolean)
+function waitForWorkers(ready, what) {
+  for (const end = Date.now() + 15000; Date.now() < end; pause(50)) {
+    const workers = acceptingWorkers()
+    if (workers.length > 0 && ready(workers)) return
+  }
+  throw new Error(`backend nginx ${what}`)
+}
 function setBackend(location) {
   writeFileSync(backendConfPath, backendConfig(location)) // in place: keeps the bind-mounted inode
+  const previous = new Set(acceptingWorkers())
   docker('exec', backend, 'nginx', '-s', 'reload')
+  // `nginx -s reload` only signals the master: until every previous worker stops accepting,
+  // the next probe can still be answered by the previous backend configuration.
+  waitForWorkers((workers) => workers.every((pid) => !previous.has(pid)), 'did not reload')
 }
 const quiet = (...args) => { try { docker(...args) } catch { /* best-effort cleanup */ } }
 
@@ -50,6 +66,7 @@ before(() => {
   docker('network', 'create', network)
   docker('run', '-d', '--name', backend, '--network', network, '--network-alias', 's3proxy-control',
     '-v', `${join(dir, 'backend.conf')}:/etc/nginx/conf.d/default.conf:ro`, image)
+  waitForWorkers(() => true, 'did not start')
   docker('run', '-d', '--name', ui, '--network', network,
     '-v', `${join(root, 'nginx.conf')}:/etc/nginx/conf.d/default.conf:ro`,
     '-v', `${join(dir, 'html')}:/usr/share/nginx/html:ro`, image)
