@@ -69,5 +69,7 @@ export function IdentityCleanupDialog({ selected, reviews, settled, deletable, p
   const states = selected.map(identity => reviews.get(identity.credential_id ?? '') ?? { kind: 'loading' } as const)
   const loaded = states.flatMap(state => state.kind === 'ready' ? [state.review] : [])
   const gone = states.filter(state => state.kind === 'gone').length
-  return <DestructiveDialog title="Delete obsolete identities" description={identityReviewDescription(loaded)} confirmLabel={`Delete ${deletable} identities`} pending={pending} keepFocusWhilePending confirmDisabled={!settled || deletable + gone === 0} onClose={close} onConfirm={confirm}><ul className="cleanup-impact">{selected.map((identity, index) => <ReviewLine key={identity.s3_access_key} identity={identity} state={states[index]} />)}</ul><CleanupProgress text={progress} /></DestructiveDialog>
+  // When every settled review blocks deletion, deleting stays unavailable; the only action reports the failures without sending any request.
+  const reportOnly = settled && deletable + gone === 0
+  return <DestructiveDialog title="Delete obsolete identities" description={identityReviewDescription(loaded)} confirmLabel={reportOnly ? 'Report without deleting' : `Delete ${deletable} identities`} pending={pending} keepFocusWhilePending confirmDisabled={!settled} onClose={close} onConfirm={confirm}><ul className="cleanup-impact">{selected.map((identity, index) => <ReviewLine key={identity.s3_access_key} identity={identity} state={states[index]} />)}</ul><CleanupProgress text={progress} /></DestructiveDialog>
 }

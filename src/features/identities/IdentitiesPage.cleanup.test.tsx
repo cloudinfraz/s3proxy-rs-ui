@@ -367,6 +367,30 @@ describe('identity cleanup deletes through the reviewed delete (intentional chan
     expect(backend.deletes()).toEqual(['KEY002'])
   })
 
+  // Restored from the old all-failed test; only the failure wording (US5) and the exit control (nothing is deletable, so
+  // "Report without deleting" replaces the confirm button) differ. Selection and focus (MNC-I8) are asserted as before.
+  it('does not delete when every review read fails, and says the review is unavailable (never "needs verification")', async () => {
+    backend.page(null, [identityRow(1), identityRow(2)], null)
+    backend.readFailure.set(id(1), 'transport')
+    backend.readFailure.set(id(2), '500')
+    renderPage()
+    await loaded()
+    selectListed()
+    deleteSelected(2).focus()
+    fireEvent.click(deleteSelected(2))
+    await clickConfirm(await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' }), 'Report without deleting')
+    const status = (await screen.findByText('0 deleted, 2 failed, 0 need verification.')).closest('[role="status"]') as HTMLElement
+    expect(screen.getByText('KEY001: review unavailable, not deleted')).toBeTruthy()
+    expect(screen.getByText('KEY002: review unavailable, not deleted')).toBeTruthy()
+    expect(backend.deletes()).toEqual([])
+    expect(backend.calls.some(call => call.operation === 'deleteReviewedAdminIdentity' || call.operation === 'deleteCredential')).toBe(false)
+    await waitFor(() => expect(checkedKeys()).toEqual(['KEY001', 'KEY002']))
+    expect(dialog()).toBeNull()
+    // Focus is on the result region or, as in the other retained-selection runs, the enabled trigger; never the body.
+    await waitFor(() => expect([status, deleteSelected(2)]).toContain(document.activeElement))
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
   it('does not delete when the review read fails, and says the review is unavailable (never "needs verification")', async () => {
     backend.page(null, [identityRow(1), identityRow(2), identityRow(3)], null)
     backend.readFailure.set(id(1), 'transport')

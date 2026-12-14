@@ -432,3 +432,35 @@ for (const boundary of ['history navigation', 'session end'] as const) {
     verify()
   })
 }
+
+test('MNC-I8: when every review is unavailable the dialog offers a report with no delete, keeps the selection and moves focus off the closed dialog to the results or the trigger', async ({ page }) => {
+  const verify = await mockControlApi(page)
+  const base = collections['/admin/ui/identities'].items[0]
+  const items = [1, 2].map(n => ({ ...base, credential_id: `00000000-0000-4000-8000-0000000003${String(n).padStart(2, '0')}`, s3_access_key: `unavailable-${n}`, access_mode: 'virtual' as const, virtual_bucket_count: 0, policy_attachment_count: 0 }))
+  const requests: string[] = []
+  await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: {
+    items, next_after_id: null, default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['IdentityProjectionPage'] }))
+  await page.route('**/admin/ui/identities/*/deletion-review', route => route.fulfill({ status: 503 }))
+  await page.route('**/admin/ui/identities/*', route => { requests.push(route.request().method()); return route.fulfill({ status: 204 }) })
+
+  await page.goto('/admin/ui/credentials')
+  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await page.getByRole('button', { name: 'Delete selected (2)' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
+  await expect(dialog).toContainText('unavailable-1: review unavailable; will not be deleted')
+  await expect(dialog.getByRole('button', { name: /^Delete \d+ identities$/ })).toHaveCount(0) // nothing can be deleted
+  await dialog.getByRole('button', { name: 'Report without deleting' }).click()
+
+  const result = page.getByRole('status').filter({ hasText: 'deleted' })
+  await expect(result).toContainText('0 deleted, 2 failed, 0 need verification')
+  await expect(result).toContainText('unavailable-1: review unavailable, not deleted')
+  await expect(result).toContainText('unavailable-2: review unavailable, not deleted')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'Select unavailable-1 for cleanup' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Select unavailable-2 for cleanup' })).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Delete selected (2)' })).toBeEnabled()
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('role') === 'status' || (document.activeElement?.textContent ?? '').startsWith('Delete selected'))).toBe(true)
+  expect(requests).toEqual([])
+  verify()
+})

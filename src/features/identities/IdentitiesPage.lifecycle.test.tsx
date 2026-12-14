@@ -537,9 +537,12 @@ describe('IdentitiesPage semantic navigation boundary', () => {
     mockQueries(query({ data: [obsolete] }))
     const view = render(<IdentitiesPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
     answerReviews(async () => undefined)
-    const confirmButton = within(screen.getByRole('alertdialog', { name: 'Delete obsolete identities' })).getByRole('button', { name: 'Delete 0 identities' }) // disabled until the review settles
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
+    const open = screen.getByRole('alertdialog', { name: 'Delete obsolete identities' })
+    // Completed review, enabled non-zero confirm button: the scope change must still close the dialog and send nothing.
+    await waitFor(() => expect(within(open).getByRole('button', { name: 'Delete 1 identities' })).toHaveProperty('disabled', false))
+    const confirmButton = within(open).getByRole('button', { name: 'Delete 1 identities' })
 
     navigateSearch(view, 'mode=direct')
     expect(screen.queryByRole('alertdialog', { name: 'Delete obsolete identities' })).toBeNull()
