@@ -26,7 +26,7 @@ describe('API architecture boundary', () => {
   it('maps every literal operation invocation to generated OpenAPI metadata', () => {
     const operationIds = contents.flatMap(file => [...file.source.matchAll(/invokeOperation\(['"]([^'"]+)['"]/g)].map(match => match[1]))
     const unknown = operationIds.filter(operationId => !(operationId in operationMetadata))
-    expect(operationIds).toHaveLength(73)
+    expect(operationIds).toHaveLength(74)
     expect(new Set(operationIds).size).toBe(62)
     expect(unknown).toEqual([])
   })

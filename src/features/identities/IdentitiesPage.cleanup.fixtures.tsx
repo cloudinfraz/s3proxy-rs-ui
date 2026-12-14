@@ -1,0 +1,128 @@
+// Synthetic fixtures for the identity cleanup page tests: an in-memory backend behind `invokeOperation`
+// and rendered-page helpers. Imported by tests that mock '../../api/operations' themselves. Never real data.
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, useNavigate } from 'react-router'
+import { ApiError } from '../../api/client'
+import type { Schema } from '../../api/control'
+import IdentitiesPage from './IdentitiesPage'
+
+export type Identity = Schema['IdentityProjection']
+export type Call = { operation: string; path?: Record<string, string>; query?: Record<string, unknown> }
+
+export const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+export const identityRow = (n: number, overrides: Partial<Identity> = {}): Identity => ({
+  credential_id: id(n), s3_access_key: `KEY${String(n).padStart(3, '0')}`, azure_account: 'syntheticaccount',
+  access_mode: 'virtual', use_managed_identity: true, versioning_enabled: false, default_backend_id: null,
+  enabled: true, virtual_bucket_count: 0, policy_attachment_count: 0, ...overrides,
+})
+export const active = (n: number) => identityRow(n, { virtual_bucket_count: 3, policy_attachment_count: 1 })
+
+/** Synthetic backend: pages keyed by `after_id`, a detail store, scripted delete outcomes, a call log. */
+export class FakeBackend {
+  calls: Call[] = []
+  pages = new Map<string | null, { items: Identity[]; next: string | null }>()
+  detail = new Map<string, Identity>()
+  deleteOutcome = new Map<string, 'ok' | '404' | '500' | 'transport'>()
+  readFailure = new Map<string, 'transport' | '500'>()
+  gate: Promise<void> | null = null
+  /** Holds identity reads (the recheck before each delete). */
+  readGate: Promise<void> | null = null
+  /** Holds list responses (simulates a slow refresh) and/or makes them fail with 503. */
+  listGate: Promise<void> | null = null
+  listFails = false
+  inFlight = 0
+  maxInFlight = 0
+
+  page(after: string | null, items: Identity[], next: string | null) {
+    this.pages.set(after, { items, next })
+    for (const item of items) this.detail.set(item.credential_id!, item)
+  }
+
+  sequence(from = 0) { return this.calls.slice(from).filter(call => ['getIdentityProjection', 'deleteCredential'].includes(call.operation)).map(call => call.operation === 'deleteCredential' ? `DELETE ${call.path?.access_key}` : `GET ${call.path?.credential_id}`) }
+
+  deletes() { return this.calls.filter(call => call.operation === 'deleteCredential').map(call => call.path?.access_key) }
+
+  readonly handler = async (operation: string, input?: { parameters?: { path?: Record<string, string>; query?: Record<string, unknown> } }) => {
+    this.calls.push({ operation, path: input?.parameters?.path, query: input?.parameters?.query })
+    if (operation === 'listIdentityProjectionPage') {
+      if (this.listGate) await this.listGate
+      if (this.listFails) throw new ApiError(503, 'unavailable')
+      const query = input?.parameters?.query ?? {}
+      const page = this.pages.get((query.after_id as string | undefined) ?? null) ?? { items: [], next: null }
+      const direct = query.access_mode === 'direct'
+      return { items: direct ? page.items.filter(item => item.access_mode === 'direct') : page.items, next_after_id: page.next, default_page_size: 100, max_page_size: 200 }
+    }
+    if (operation === 'getIdentityProjection') {
+      if (this.readGate) await this.readGate
+      const requested = input?.parameters?.path?.credential_id ?? ''
+      const failure = this.readFailure.get(requested)
+      if (failure === '500') throw new ApiError(500, 'read boom')
+      if (failure === 'transport') throw new ApiError(0, 'network', null, 'transport')
+      const found = this.detail.get(requested)
+      if (!found) throw new ApiError(404, 'not found')
+      return found
+    }
+    if (operation === 'listBackendOptions') return { items: [], next_after_id: null, default_page_size: 100, max_page_size: 200 }
+    if (operation === 'getCapabilities') return {}
+    if (operation === 'deleteCredential') {
+      const key = input?.parameters?.path?.access_key ?? ''
+      this.inFlight += 1
+      this.maxInFlight = Math.max(this.maxInFlight, this.inFlight)
+      try {
+        if (this.gate) await this.gate
+        const outcome = this.deleteOutcome.get(key) ?? 'ok'
+        if (outcome === '404') throw new ApiError(404, 'gone')
+        if (outcome === '500') throw new ApiError(500, 'boom')
+        if (outcome === 'transport') throw new ApiError(0, 'network', null, 'transport')
+        for (const [, page] of this.pages) page.items = page.items.filter(item => item.s3_access_key !== key)
+        for (const [credential, found] of this.detail) if (found.s3_access_key === key) this.detail.delete(credential)
+        return undefined
+      } finally { this.inFlight -= 1 }
+    }
+    throw new Error(`unexpected operation ${operation}`)
+  }
+}
+
+/** Shared instance; call `resetBackend()` in beforeEach. */
+export let backend = new FakeBackend()
+export function resetBackend() { backend = new FakeBackend() }
+
+export function NavigationProbe() {
+  const navigate = useNavigate()
+  return <nav>
+    <button onClick={() => navigate('/?finding=identity_no_enabled_mapping&credential_id=' + id(900))}>probe: readiness link</button>
+    <button onClick={() => navigate('/')}>probe: clear link</button>
+  </nav>
+}
+
+export function renderPage(url = '/') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 0 }, mutations: { retry: false } } })
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}><NavigationProbe /><IdentitiesPage /></MemoryRouter></QueryClientProvider>)
+}
+
+export const checkbox = (key: string) => screen.getByRole('checkbox', { name: `Select ${key} for cleanup` }) as HTMLInputElement
+export const queryCheckbox = (key: string) => screen.queryByRole('checkbox', { name: `Select ${key} for cleanup` })
+export const checkedKeys = () => screen.queryAllByRole('checkbox').filter(box => (box as HTMLInputElement).checked).map(box => box.getAttribute('aria-label')!.replace(/^Select (.*) for cleanup$/, '$1'))
+export const deleteSelected = (count: number) => screen.getByRole('button', { name: `Delete selected (${count})`, hidden: true }) as HTMLButtonElement
+export const selectListed = () => fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
+export const dialog = () => screen.queryByRole('alertdialog', { name: 'Delete obsolete identities' })
+export const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+
+export async function loaded(firstKey = 'KEY001') {
+  await screen.findByText(firstKey)
+}
+
+export async function confirmRun(count: number) {
+  fireEvent.click(deleteSelected(count))
+  const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
+  fireEvent.click(within(open).getByRole('button', { name: `Delete ${count} identities` }))
+}
+
+/** Page one: 25 candidates (KEY001..KEY025) among 100 rows, next page cursor set. */
+export function seedTwentyFiveCandidates() {
+  const rows = Array.from({ length: 100 }, (_, index) => index < 25 ? identityRow(index + 1) : active(index + 1))
+  backend.page(null, rows, id(100))
+  backend.page(id(100), [identityRow(101), active(102)], null)
+}
+

@@ -59,3 +59,37 @@ test('authenticated pages and critical dialogs are accessible', async ({ page })
 
   verifyRequests()
 })
+
+test('policy cleanup summary, selection and confirmation are accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  await expect(page.getByText('1 unattached of 1 policies on this page')).toBeVisible()
+  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await expect(page.getByRole('button', { name: 'Delete selected (1)' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Delete selected (1)' }).click()
+  await expect(page.getByRole('alertdialog', { name: 'Delete unattached policies' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  verifyRequests()
+})
+
+test('identity cleanup summary, selection and confirmation are accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const base = { credential_id: '00000000-0000-4000-8000-000000000201', s3_access_key: 'cleanup-a11y', azure_account: 'fixtureaccount', access_mode: 'virtual' as const, use_managed_identity: true, versioning_enabled: false, default_backend_id: null, enabled: true, virtual_bucket_count: 0, policy_attachment_count: 0 }
+  await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: {
+    items: [base], next_after_id: '00000000-0000-4000-8000-000000000299', default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['IdentityProjectionPage'] }))
+  await page.goto('/admin/ui/credentials')
+  await expect(page.getByText('1 cleanup candidates of 1 identities on this page')).toBeVisible()
+  await expect(page.getByText('Other pages may contain more cleanup candidates')).toBeVisible()
+  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await expect(page.getByRole('button', { name: 'Delete selected (1)' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Delete selected (1)' }).click()
+  await expect(page.getByRole('alertdialog', { name: 'Delete obsolete identities' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  verifyRequests()
+})

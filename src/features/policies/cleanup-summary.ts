@@ -1,0 +1,44 @@
+import type { PolicySummary } from './policy-state'
+
+/**
+ * Pure, shared helpers for page-scoped cleanup wording. Counts come only from the rows
+ * currently displayed; nothing here knows about other pages. Cleanup pages for other
+ * resources (for example identities) reuse the text helpers with their own noun.
+ */
+
+export const otherPagesHint = (noun: string) => `Other pages may contain more unattached ${noun}`
+export const runLimitText = (limit: number) => `Up to ${limit} per run`
+export const limitReachedText = (limit: number) => `Limit of ${limit} per run reached; the policy was not selected.`
+export const noCandidatesText = (noun: string) => `No unattached ${noun} on this page`
+export const pageSummaryText = (candidates: number, total: number, noun: string) => `${candidates} unattached of ${total} ${noun} on this page`
+
+/** Run wording (US3), shared by both cleanup pages. */
+export const progressText = (index: number, total: number) => `Deleting ${index} of ${total}`
+export const verificationGuidanceText = 'Refresh the list and check whether the items that need verification still exist before retrying.'
+
+/** Identity cleanup wording (US2). Same rules: only the displayed page, never a number beyond it. */
+export const identityPageSummaryText = (candidates: number, total: number) => `${candidates} cleanup candidates of ${total} identities on this page`
+export const identityOtherPagesHint = 'Other pages may contain more cleanup candidates'
+export const identityNoCandidatesText = 'No cleanup candidates on this page'
+export const identityLimitReachedText = (limit: number) => `Limit of ${limit} per run reached; the identity was not selected.`
+export const readinessIncludedText = 'Also included: the identity selected from configuration readiness, which is not on this page'
+export const identityPartialSelectionText = (selected: number, candidates: number, limit: number): string | null =>
+  selected > 0 && candidates > limit ? `${selected} of ${candidates} cleanup candidates on this page selected; select the rest after this run` : null
+
+/** Only when the page holds more candidates than one run can take and something is selected. */
+export function partialSelectionText(selected: number, candidates: number, limit: number, noun: string): string | null {
+  return selected > 0 && candidates > limit ? `${selected} of ${candidates} unattached ${noun} on this page selected; select the rest after this run` : null
+}
+
+export const isUnattachedPolicy = (policy: PolicySummary) => policy.deletable && policy.credential_attachment_count === 0 && policy.role_attachment_count === 0
+
+/** Separate counts for one page. Categories overlap, so they are never summed. */
+export function summarizePolicies(items: readonly PolicySummary[]) {
+  return {
+    total: items.length,
+    candidates: items.filter(isUnattachedPolicy).length,
+    attachedToIdentities: items.filter(policy => policy.credential_attachment_count > 0).length,
+    attachedToRoles: items.filter(policy => policy.role_attachment_count > 0).length,
+    builtIn: items.filter(policy => policy.built_in).length,
+  }
+}

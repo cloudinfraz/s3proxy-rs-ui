@@ -48,6 +48,11 @@ test('readiness cleanup deletes selected obsolete identities with existing opera
   await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: {
     items: [obsolete], next_after_id: null, default_page_size: 100, max_page_size: 200,
   } satisfies components['schemas']['IdentityProjectionPage'] }))
+  const reads: string[] = []
+  await page.route(`**/admin/ui/identities/${obsolete.credential_id}`, route => {
+    reads.push(route.request().method()) // recheck before delete (T006)
+    return route.fulfill({ json: obsolete })
+  })
   await page.route('**/admin/credentials/obsolete-access', route => {
     deletions.push(route.request().method())
     return route.fulfill({ status: 204 })
@@ -62,7 +67,50 @@ test('readiness cleanup deletes selected obsolete identities with existing opera
   await dialog.getByRole('button', { name: 'Delete 1 identities' }).click()
 
   await expect(page.getByRole('status')).toContainText('1 deleted, 0 failed, 0 need verification')
+  expect(reads).toEqual(['GET'])
   expect(deletions).toEqual(['DELETE'])
+  verify()
+})
+
+test('identity cleanup rechecks then deletes only the selected access keys, and skips one that changed', async ({ page }) => {
+  const verify = await mockControlApi(page)
+  const base = collections['/admin/ui/identities'].items[0]
+  const row = (n: number, mappings: number) => ({
+    ...base, credential_id: `00000000-0000-4000-8000-0000000001${String(n).padStart(2, '0')}`,
+    s3_access_key: `cleanup-${n}`, access_mode: 'virtual' as const, virtual_bucket_count: mappings, policy_attachment_count: 0,
+  })
+  const items = [row(1, 0), row(2, 0), row(3, 2), row(4, 0)]
+  const changed = new Set<string>() // identities that gained a mapping after the confirmation was shown
+  const log: string[] = []
+  await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: {
+    items, next_after_id: null, default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['IdentityProjectionPage'] }))
+  await page.route('**/admin/ui/identities/*', route => {
+    const found = items.find(item => new URL(route.request().url()).pathname.endsWith(item.credential_id))
+    log.push(`${route.request().method()} ${found?.s3_access_key}`)
+    if (!found) return route.fulfill({ status: 404 })
+    return route.fulfill({ json: changed.has(found.s3_access_key) ? { ...found, virtual_bucket_count: 1 } : found })
+  })
+  await page.route('**/admin/credentials/*', route => {
+    log.push(`${route.request().method()} ${new URL(route.request().url()).pathname.split('/').pop()}`)
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/admin/ui/credentials')
+  await expect(page.getByRole('checkbox', { name: 'Select cleanup-3 for cleanup' })).toHaveCount(0) // has mappings
+  await page.getByRole('checkbox', { name: 'Select cleanup-4 for cleanup' }).check()
+  await page.getByRole('checkbox', { name: 'Select cleanup-1 for cleanup' }).check()
+  await page.getByRole('button', { name: 'Delete selected (2)' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
+  changed.add('cleanup-4')
+  await dialog.getByRole('button', { name: 'Delete 2 identities' }).click()
+
+  await expect(page.getByRole('status')).toContainText('1 deleted, 1 failed, 0 need verification')
+  await expect(page.getByRole('status')).toContainText('cleanup-4: changed since review, not deleted')
+  // The full ordered request log: nothing is read or sent for unselected identities.
+  expect(log).toEqual([
+    'GET cleanup-1', 'DELETE cleanup-1', 'GET cleanup-4',
+  ])
   verify()
 })
 
