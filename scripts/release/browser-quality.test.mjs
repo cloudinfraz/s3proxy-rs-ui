@@ -68,3 +68,12 @@ test('local cross-browser fallback uses an immutable official image without priv
   assert.match(script, /--network none/)
   assert.match(makefile, /npm run test:e2e:cross-browser:container/)
 })
+
+test('Playwright container image pins match the package.json Playwright version', () => {
+  const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies['@playwright/test']
+  assert.match(version, /^\d+\.\d+\.\d+$/, 'pin @playwright/test exactly')
+  const live = readFileSync(join(root, 'Dockerfile.live'), 'utf8')
+  assert.match(live, new RegExp(`mcr\\.microsoft\\.com/playwright:v${version.replaceAll('.', '\\.')}-[a-z]+@sha256:[0-9a-f]{64}`), 'Dockerfile.live must pin the matching Playwright image')
+  const script = readFileSync(join(root, 'scripts/release/run-cross-browser-container.sh'), 'utf8')
+  assert.match(script, new RegExp(`^# Playwright v${version.replaceAll('.', '\\.')}-[a-z]+ `, 'm'), 'fallback script must declare the matching Playwright version')
+})
