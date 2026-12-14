@@ -12,6 +12,10 @@ export const limitReachedText = (limit: number) => `Limit of ${limit} per run re
 export const noCandidatesText = (noun: string) => `No unattached ${noun} on this page`
 export const pageSummaryText = (candidates: number, total: number, noun: string) => `${candidates} unattached of ${total} ${noun} on this page`
 
+/** Run wording (US3), shared by both cleanup pages. */
+export const progressText = (index: number, total: number) => `Deleting ${index} of ${total}`
+export const verificationGuidanceText = 'Refresh the list and check whether the items that need verification still exist before retrying.'
+
 /** Identity cleanup wording (US2). Same rules: only the displayed page, never a number beyond it. */
 export const identityPageSummaryText = (candidates: number, total: number) => `${candidates} cleanup candidates of ${total} identities on this page`
 export const identityOtherPagesHint = 'Other pages may contain more cleanup candidates'
