@@ -90,3 +90,44 @@ test('WCAG 2.2: cleanup controls meet target size (2.5.8) and are not obscured w
   }
   state.verify()
 })
+
+test('FR-035: keyboard focus stays on the confirm control while progress is held, then lands on the result region (identity page)', async ({ page }) => {
+  const items = [row(1), row(2)]
+  const state = await mockIdentities(page, items)
+  const gate = Promise.withResolvers<void>()
+  const log: string[] = []
+  await page.route('**/admin/ui/identities/*', route => {
+    const found = items.find(item => new URL(route.request().url()).pathname.endsWith(item.credential_id))
+    log.push(`GET ${found?.s3_access_key}`)
+    return route.fulfill({ json: found })
+  })
+  await page.route('**/admin/credentials/*', async route => {
+    const key = new URL(route.request().url()).pathname.split('/').at(-1)
+    log.push(`DELETE ${key}`)
+    if (key === 'summary-01') await gate.promise
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/admin/ui/credentials')
+  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  const trigger = page.getByRole('button', { name: 'Delete selected (2)' })
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
+  const confirm = dialog.getByRole('button', { name: 'Delete 2 identities' })
+  await confirm.focus()
+  await page.keyboard.press('Enter')
+  await expect(dialog.getByRole('status')).toHaveText('Deleting 1 of 2', { timeout: 1_000 })
+  const applying = dialog.getByRole('button', { name: 'Applying...' })
+  await expect(applying).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Space')
+  await expect(applying).toBeFocused()
+  expect(log).toEqual(['GET summary-01', 'DELETE summary-01'])
+  gate.resolve()
+  const result = page.getByRole('status').filter({ hasText: 'deleted' })
+  await expect(result).toContainText('2 deleted, 0 failed, 0 need verification.')
+  await expect(dialog).toHaveCount(0)
+  await expect(result).toBeFocused()
+  expect(log).toEqual(['GET summary-01', 'DELETE summary-01', 'GET summary-02', 'DELETE summary-02'])
+  state.verify()
+})

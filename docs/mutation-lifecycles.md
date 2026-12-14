@@ -74,9 +74,10 @@ and invalidates.
 Bulk cleanup (`usePolicyCleanup`) runs on `useReviewedMutation().submit`, like
 identity cleanup (US3, FR-038). The confirmation freezes the ordered selection
 (`review`); display, run and recheck all use that set. `runBoundedBatch` runs
-the items sequentially; before each item the run checks `isCurrent()`, so after
-unmount (navigating away) no further `getAdminPolicy`/delete is started, only
-the request already in flight finishes, and its result is dropped: no state
+the items sequentially; the run checks `isCurrent()` before each item and again
+after each recheck read, before any delete. After unmount (navigating away) only
+the one request already in flight (a read or a delete) completes: its response
+starts no delete and no later item, and is dropped: no state
 update, no `invalidateControl`, no error on the next visit. There are no
 retries and no automatic second run. Progress ("Deleting k of N") comes from
 the optional `onProgress` of `runBoundedBatch` and is shown only while pending.
