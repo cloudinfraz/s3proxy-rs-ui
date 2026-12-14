@@ -39,8 +39,8 @@ No implementation before G1 and G2.
 ## 4. Issue model
 
 - **Epic** (one per feature): goal, links to its stories, spec version, status.
-- **Story issue** (one per user story, P1..Pn): the parent. States the user value, acceptance scenarios, and lists its task issues. Closes when all tasks are closed and its scenarios are evidenced.
-- **Task issue** (one per task): self-contained body with what to do, files, test-first note, acceptance scenarios and `FR-xxx` it satisfies, dependencies as issue numbers, `UI-only` or `BACKEND-REQUIRED`, and its parent story. Closed by the PR that completes it.
+- **Story issue** (one per user story, P1..Pn): the parent. States the user value, acceptance scenarios, and lists its task issues. Closed by the lead when all tasks are closed and its scenarios are evidenced (see section 5).
+- **Task issue** (one per task): self-contained body with what to do, files, test-first note, acceptance scenarios and `FR-xxx` it satisfies, dependencies as issue numbers, `UI-only` or `BACKEND-REQUIRED`, and its parent story. Closed by the lead after the PR that completes it merges to `dev` (see section 5).
 - **BACKEND-REQUIRED task**: the task issue is *blocked by* the backend change; no UI work starts before the pinned contract declares it. The backend issue text stays drafted in the local spec and is filed in the backend repository only after the owner approves. Then link it from the task issue. See the contract rule in [Repository Instructions](../copilot-instructions.md).
 - Labels (same names as the backend repository): every epic issue gets `epic`, every story issue `story`, every task issue `task`; research tasks also get `spike` and test-only tasks also get `test`. Each issue gets exactly one `priority:P0`..`priority:P4` matching the story priority (P1..Pn maps to `priority:P1`..), and `enhancement` or `bug` as the issue type where it fits. Agents do not create new labels without the owner.
 - Carry trace IDs (story, `FR-xxx`, task) through issues, tests, and PR descriptions.
@@ -50,9 +50,13 @@ No implementation before G1 and G2.
 - Work starts from the task issue, never from the local spec.
 - One short-lived branch per PR, from current `origin/dev`, in a worktree. The PR targets `dev`.
 - Default: one PR per story. Closely related stories may share one PR. A very large story may be split afterwards along natural task boundaries, never by reshaping requirements.
-- The PR closes its task issues (`Closes #a`, `Closes #b`).
+- Closing issues: GitHub auto-closes `Closes #n` only when a PR merges into the default branch (`main`). Our PRs target `dev`, so nothing closes automatically. PR bodies therefore say `Completes #a, Completes #b` (never `Closes`). After the PR merges to `dev`, the lead closes each task issue by hand with a comment linking the PR.
+- A story or epic issue is closed by the lead when all its tasks are closed and its acceptance scenarios have evidence. Closure with disclosed gaps is allowed only on an explicit owner decision, and the gaps are listed in the closing comment.
 - Tests first, including characterization tests on the old code, are early commits inside the story PR, not a separate PR, unless the owner asks.
 - Each PR states evidence per acceptance scenario, what was not verified, and checks run and not run.
+- Independent review runs per PR, at its tier.
+- Review rounds are limited to two fix rounds; after that the owner decides.
+- A review finding about pre-existing behavior outside the approved scope goes to the owner as a scope question (fix now through spec change control, or track separately). It is never fixed silently.
 - These never ride along with a story PR: security or contract changes, dependency or CI changes, unrelated small fixes.
 
 ## 6. Consistency between the local spec and the issues
@@ -60,7 +64,7 @@ No implementation before G1 and G2.
 1. **Single writer**: only the spec worker changes `specs/`, after an owner decision.
 2. **Sync table** in `tasks.md`: task id, issue number, story, state (open or closed), PR number. Update it whenever an issue is created, changed, or closed.
 3. **Change control**: a change to scope, a story, an `FR-xxx`, or a task is made in this order, in one step: spec (with a dated changelog entry and reason), then `tasks.md`, then the issues. Never edit issue text alone for scope. Changes touching an approved story or FR need owner approval.
-4. **Close rule**: when a PR with `Closes #n` merges, mark the task done in `tasks.md` and the sync table. Close the story when its tasks are closed and its scenarios are evidenced; close the epic when all stories are closed.
+4. **Close rule**: when a PR with `Completes #n` merges to `dev`, mark the task done in `tasks.md` and the sync table. The lead closes the task issues, then the story and epic per section 5.
 5. **Consistency check**: run analyze and compare the sync table with the epic's issues (`gh issue list`) at G2, before starting each story, after each merge, and at epic close. A mismatch blocks the next step until fixed.
 6. If implementation reveals a spec gap, stop the task and raise a spec change request. The owner decides.
 
@@ -72,6 +76,6 @@ No implementation before G1 and G2.
 
 ## 8. Definition of done
 
-- **Task**: its issue is closed by a merged PR; tests were written first; the must-not-change list is green.
+- **Task**: its issue is closed by the lead after its PR merged; tests were written first; the must-not-change list is green.
 - **Story**: all task issues closed; every acceptance scenario has evidence at the user level; the PR states what was not verified, per [Change Safety](change-safety.instructions.md). Hook-level or mocked evidence does not close a story when page-level behavior is unproven.
 - **Epic**: all stories closed; sync table all closed; local spec and issues agree; one summary to the owner (what changed, evidence, gaps).
