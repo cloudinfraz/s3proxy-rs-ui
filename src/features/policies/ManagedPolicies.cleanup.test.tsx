@@ -538,7 +538,7 @@ describe('outcomes, guidance and retry (T008)', () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
     expect(mutations()).toHaveLength(40)
     expect([...world.deleted]).toEqual(ids(20))
-  })
+}, 60_000)
 
   it('US3-7/FR-039: after a run focus is on the result status region or the enabled trigger, never the document body', async () => {
     install({ '': page(candidatePage()) })

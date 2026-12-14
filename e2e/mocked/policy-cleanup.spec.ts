@@ -17,16 +17,19 @@ const rows: Summary[] = [
 
 const token = (row: Summary) => String(Number(row.id.slice(-4)) - 400).padStart(64, 'a')
 
-async function mockPolicyCleanup(page: Page, pageRows: Summary[] = rows, nextAfterId: string | null = null) {
+async function mockPolicyCleanup(page: Page, pageRows: Summary[] = rows, nextAfterId: string | null = null, script: { recheckGone?: Set<string>; attachedAtRecheck?: Set<string> } = {}) {
   const verify = await mockControlApi(page)
   const deleted = new Set<string>()
   const requests: string[] = []
+  /** Every policy request in arrival order, list reads included; never filtered. */
+  const log: string[] = []
   const unexpected: string[] = []
   await page.route('**/admin/ui/policies**', route => {
     const request = route.request()
     if (!['fetch', 'xhr'].includes(request.resourceType())) return route.fallback()
     const url = new URL(request.url())
     const method = request.method()
+    log.push(`${method} ${url.pathname}`)
     if (url.pathname === '/admin/ui/policies' && method === 'GET') {
       return route.fulfill({ json: { items: pageRows.filter(row => !deleted.has(row.id)), next_after_id: nextAfterId, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] })
     }
@@ -34,7 +37,8 @@ async function mockPolicyCleanup(page: Page, pageRows: Summary[] = rows, nextAft
     const row = pageRows.find(candidate => candidate.id === id)
     if (!row) { unexpected.push(`${method} ${url.pathname}`); return route.abort() }
     requests.push(`${method} ${url.pathname}`)
-    if (method === 'GET') return route.fulfill({ json: { policy: row, document: { Version: '2012-10-17', Statement: [] }, impact_token: token(row) } satisfies components['schemas']['AdminPolicyDetail'] })
+    if (method === 'GET' && script.recheckGone?.has(row.id)) return route.fulfill({ status: 404, json: { error: 'not found' } })
+    if (method === 'GET') return route.fulfill({ json: { policy: script.attachedAtRecheck?.has(row.id) ? { ...row, credential_attachment_count: 1 } : row, document: { Version: '2012-10-17', Statement: [] }, impact_token: token(row) } satisfies components['schemas']['AdminPolicyDetail'] })
     if (method === 'DELETE') {
       expect(request.headers()['x-csrf-token']).toBe('synthetic-csrf')
       expect(request.postDataJSON()).toEqual({ expected_impact_token: token(row) })
@@ -44,7 +48,7 @@ async function mockPolicyCleanup(page: Page, pageRows: Summary[] = rows, nextAft
     unexpected.push(`${method} ${url.pathname}`)
     return route.abort()
   })
-  return { requests, deleted, hide(id: string) { deleted.add(id) }, show(id: string) { deleted.delete(id) }, verify() { expect(unexpected).toEqual([]); verify() } }
+  return { requests, log, deleted, hide(id: string) { deleted.add(id) }, show(id: string) { deleted.delete(id) }, verify() { expect(unexpected).toEqual([]); verify() } }
 }
 
 test('policy bulk cleanup rechecks then deletes exactly the selected policies in order', async ({ page }) => {
@@ -208,5 +212,37 @@ test('a policy missing during a refresh does not reclaim its slot when it return
   await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
   await expect(page.getByRole('checkbox', { name: /for cleanup/ }).and(page.locator(':checked'))).toHaveCount(20)
   expect(state.requests).toEqual([])
+  state.verify()
+})
+
+test('US3: a run announces progress, reports already-deleted and no-longer-candidate items, and focuses the result', async ({ page }) => {
+  const state = await mockPolicyCleanup(page, rows, null, { recheckGone: new Set([policySummaryFixture(3).id]), attachedAtRecheck: new Set([policySummaryFixture(5).id]) })
+  await openPolicies(page)
+  await page.getByRole('button', { name: 'Select unattached' }).click()
+  const trigger = page.getByRole('button', { name: 'Delete selected (4)' })
+  await trigger.focus()
+  await trigger.click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete unattached policies' })
+  await dialog.getByRole('button', { name: 'Delete 4 policies' }).click()
+
+  const result = page.getByRole('status').filter({ hasText: 'deleted' })
+  await expect(result).toContainText('2 deleted, 1 failed, 0 need verification, 1 already deleted.')
+  await expect(result.getByRole('listitem')).toHaveText(['CleanupPolicy05: no longer an unattached cleanup candidate'])
+  await expect(dialog).toHaveCount(0)
+  // Focus lands on the result region or the still-enabled trigger, never on the document body.
+  await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(false)
+  const path = (index: number) => `/admin/ui/policies/${policySummaryFixture(index).id}`
+  expect(state.log).toEqual([
+    'GET /admin/ui/policies',
+    `GET ${path(1)}`, `DELETE ${path(1)}`,
+    `GET ${path(3)}`,
+    `GET ${path(5)}`,
+    `GET ${path(7)}`, `DELETE ${path(7)}`,
+    'GET /admin/ui/policies',
+  ])
+  // Nothing continues by itself: the failed policy stays selected and no further request arrives.
+  await expect(page.getByRole('button', { name: 'Delete selected (1)' })).toBeVisible()
+  await page.waitForTimeout(300)
+  expect(state.log).toHaveLength(8)
   state.verify()
 })

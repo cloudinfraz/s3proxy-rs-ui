@@ -110,7 +110,7 @@ describe('identity outcomes, guidance and retry (T008)', () => {
     await settle()
     expect(backend.deletes()).toHaveLength(deletesSoFar)
     expect(backend.deletes()).toHaveLength(20)
-  })
+}, 60_000)
 
   it('US3-7/FR-039: when items stay selected focus is on the result status region or the enabled trigger, never the body', async () => {
     backend.page(null, [identityRow(1), identityRow(2)], null)

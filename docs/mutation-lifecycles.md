@@ -69,7 +69,20 @@ Dialog reset is by unmount (parent owns visibility), plus unmount cancellation.
 input changes (input-change cancellation, A->B->A safe because the generation is
 bumped on every change). Prepare validates server-side then reads authoritative
 detail; persist from `review.request`. Failure drops the review; 409 sets `stale`
-and invalidates. Batch cleanup is a separate flow (`runBoundedBatch`).
+and invalidates.
+
+Bulk cleanup (`usePolicyCleanup`) runs on `useReviewedMutation().submit`, like
+identity cleanup (US3, FR-038). The confirmation freezes the ordered selection
+(`review`); display, run and recheck all use that set. `runBoundedBatch` runs
+the items sequentially; before each item the run checks `isCurrent()`, so after
+unmount (navigating away) no further `getAdminPolicy`/delete is started, only
+the request already in flight finishes, and its result is dropped: no state
+update, no `invalidateControl`, no error on the next visit. There are no
+retries and no automatic second run. Progress ("Deleting k of N") comes from
+the optional `onProgress` of `runBoundedBatch` and is shown only while pending.
+After a current completion the confirmation closes, the selection becomes the
+failed and indeterminate items, the control data is invalidated once, and focus
+moves to the result status region (or stays with the trigger when it is enabled).
 
 ### IdentitiesPage (D2)
 
