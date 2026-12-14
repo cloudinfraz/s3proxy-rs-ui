@@ -25,6 +25,8 @@ type World = {
   /** ids whose recheck answers 404 (deleted elsewhere) */
   gone: Set<string>
   gate?: Promise<void>
+  /** holds the recheck read (getAdminPolicy) */
+  readGate?: Promise<void>
 }
 let world: World
 const calls: Array<{ op: string; id?: string; after?: string; body?: unknown }> = []
@@ -41,6 +43,7 @@ function install(pages: World['pages']) {
       return { ...current, items: current.items.filter(row => !world.deleted.has(row.id)) } as never
     }
     if (op === 'getAdminPolicy') {
+      await world.readGate
       if (world.gone.has(id!)) throw new ApiError(404, 'not found')
       return { policy: world.truth.get(id!)!, document: { Version: '2012-10-17', Statement: [] }, impact_token: `fresh-${id}` } as never
     }
@@ -615,5 +618,23 @@ describe('policy run lifecycle (T009, US3-6)', () => {
     expect(checked()).toEqual([])
     expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toHaveProperty('disabled', true)
     expect(mutations()).toHaveLength(2)
+  })
+
+  it('starts no delete and no later item when the page is left while a recheck read is in flight', async () => {
+    install({ '': page(candidatePage()) })
+    const first = nextGate()
+    world.readGate = first.gate
+    const error = vi.spyOn(console, 'error')
+    const view = renderView()
+    await loaded('Candidate001')
+    names(3).forEach(name => fireEvent.click(checkbox(name)))
+    await confirm(3)
+    await waitFor(() => expect(calls.some(call => call.op === 'getAdminPolicy')).toBe(true))
+    view.unmount()
+    first.release() // the read answers successfully after the operator left
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+    expect(mutations().map(call => `${call.op}:${call.id}`)).toEqual(['getAdminPolicy:cand-001'])
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
   })
 })
