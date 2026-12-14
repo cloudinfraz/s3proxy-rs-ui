@@ -649,6 +649,26 @@ export interface paths {
         get: operations["getIdentityProjection"];
         put?: never;
         post?: never;
+        /** @description Deletes the identity only when expected_impact_token equals the token recomputed under lock, so nothing it would remove or that blocks it changed since getAdminIdentityDeletionReview. Like deleteCredential it also deletes the identity's virtual bucket mappings, policy attachments, credential-scoped bucket policies and STS sessions, records the same metadata revision events, writes one credential delete audit event and invalidates cached credential metadata and pooled backend clients. It never deletes Azure containers. Answers 409 when the identity changed since review, its dependent state is changing, it is the resource credential of an IAM role, or it has more than 10000 dependents in a token-input class. Answers 503, deleting nothing, when PostgreSQL is not configured or a statement exceeds its 5 s deadline. Browser sessions require same Origin and the CSRF token; bearer admin keys are accepted. */
+        delete: operations["deleteReviewedAdminIdentity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ui/identities/{credential_id}/deletion-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description Counts-only review of what deleting the identity would remove (virtual bucket mappings, policy attachments, credential-scoped bucket policies, active STS sessions) and what blocks it (IAM roles using it as resource credential), read in one consistent snapshot. Counts are capped at count_limit (10000); a capped count with truncated true means at least 10000, and deletable is then false when the truncated count is a token-input class. Pass impact_token to deleteReviewedAdminIdentity. Answers 503 when PostgreSQL is not configured or the review exceeds its 2 s statement deadline. The response holds no lists and no secret material and is at most 1 KiB. */
+        get: operations["getAdminIdentityDeletionReview"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1209,6 +1229,28 @@ export interface components {
             /** Format: uuid */
             next_after_id: string | null;
         };
+        /** @description Counts-only review of an identity deletion. Every count is exact up to count_limit (10000) and capped at it; when truncated is true a count equal to count_limit means at least 10000. truncated is true when any count exceeded the limit. deletable is false when an IAM role uses the identity as resource credential or when a count other than active_sts_session_count is truncated (such identities are too large for a reviewed delete). active_sts_session_count is informational and not part of impact_token. The response holds no lists and is at most 1 KiB. */
+        AdminIdentityDeletionReview: {
+            /** Format: int64 */
+            active_sts_session_count: number;
+            /** Format: int64 */
+            blocking_role_count: number;
+            /** @constant */
+            count_limit: 10000;
+            /** Format: uuid */
+            credential_id: string;
+            deletable: boolean;
+            /** Format: date-time */
+            evaluated_at: string;
+            impact_token: string;
+            /** Format: int64 */
+            policy_attachment_count: number;
+            /** Format: int64 */
+            scoped_bucket_policy_count: number;
+            truncated: boolean;
+            /** Format: int64 */
+            virtual_bucket_count: number;
+        };
         AdminIdentityPolicyAttachment: {
             /** Format: date-time */
             attached_at: string;
@@ -1763,6 +1805,9 @@ export interface components {
             expected_credential_revision: number;
             expected_impact_token: string;
             policy: components["schemas"]["ReviewedPolicyReference"];
+        };
+        ReviewIdentityDeleteRequest: {
+            expected_impact_token: string;
         };
         ReviewPolicyDeleteRequest: {
             expected_impact_token: string;
@@ -3722,6 +3767,63 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ControlError"];
+            default: components["responses"]["ControlError"];
+        };
+    };
+    deleteReviewedAdminIdentity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewIdentityDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Identity and its dependents deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ControlError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ControlError"];
+            409: components["responses"]["ControlError"];
+            503: components["responses"]["ControlError"];
+            default: components["responses"]["ControlError"];
+        };
+    };
+    getAdminIdentityDeletionReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Identity deletion review */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIdentityDeletionReview"];
+                };
+            };
+            400: components["responses"]["ControlError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["ControlError"];
+            503: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };

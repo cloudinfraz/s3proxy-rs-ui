@@ -1,5 +1,5 @@
 {
   "backend_repository": "cloudinfraz/s3proxy-rs",
-  "backend_revision": "fb15a24021c10971bb1080e2214d2b8d42c36940",
-  "openapi_sha256": "ba49d6819b6201743d1698226f7e3795c575ec8f921d5edd14b915ca87972cef"
+  "backend_revision": "ae0d1387d5ee6a0b1279871bce2df53b59508190",
+  "openapi_sha256": "a7dfeb24cd8eb6e228076c4000aa5ff4a58e888b849f8595dd54a20e25478ffa"
 }
