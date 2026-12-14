@@ -90,6 +90,20 @@ describe('deriveAuditHistoryState', () => {
     })
   })
 
+  it.each([
+    ['network', { kind: 'network' as const, message: 'boom' }, 'rows'],
+    ['unavailable', { kind: 'unavailable' as const }, 'rows'],
+    ['network', { kind: 'network' as const }, 'none'],
+    ['invalid-response', { kind: 'invalid-response' as const }, 'none'],
+    ['unavailable', { kind: 'unavailable' as const }, 'none'],
+    ['forbidden', { kind: 'forbidden' as const }, 'none'],
+  ])('a retry in flight (%s error retained, cached rows: %s) disables the whole pager and keeps rows and error copy', (_name, error, cached) => {
+    const idle = derive({ page: 2, rows: cached === 'rows' ? rows(50) : undefined, error })
+    const state = derive({ page: 2, rows: cached === 'rows' ? rows(50) : undefined, error, pending: true })
+    expect(state).toMatchObject({ canPrevious: false, canNext: false })
+    expect({ kind: state.kind, alert: state.alert, showRows: state.showRows, status: state.status }).toEqual({ kind: idle.kind, alert: idle.alert, showRows: idle.showRows, status: idle.status })
+  })
+
   it('appends the window description to row states so it is announced with the page', () => {
     expect(derive({ windowDescription: 'Showing events from 2026-09-07 10:00 UTC (inclusive).' }).status).toBe('Page 1, 50 events. Showing events from 2026-09-07 10:00 UTC (inclusive).')
     expect(derive({ nextCursor: null, windowDescription: 'Showing all events.' }).status).toBe('Page 1, 50 events. No older events in this view when this page was loaded. Showing all events.')

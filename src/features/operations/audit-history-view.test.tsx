@@ -183,6 +183,21 @@ describe('AuditHistoryView states (text and role)', () => {
   })
 })
 
+describe('AuditHistoryView pending retry with a retained error', () => {
+  it.each([
+    ['network', { kind: 'network' as const, message: 'refresh failed' }, true],
+    ['unavailable', { kind: 'unavailable' as const }, true],
+    ['invalid-response', { kind: 'invalid-response' as const }, false],
+  ])('%s: every pager control is disabled while the retry is pending; error copy stays', (_name, error, cached) => {
+    setup({ page: 2, rows: cached ? rows(3) : undefined, error, pending: true })
+    expect(button('Previous page').disabled).toBe(true)
+    expect(button('Next page').disabled).toBe(true)
+    expect(button('Back to newest').disabled).toBe(true)
+    expect(screen.getByRole('alert')).toBeTruthy()
+    expect(screen.queryByRole('table') !== null).toBe(cached)
+  })
+})
+
 describe('AuditHistoryView focus', () => {
   it('keeps focus on the activated pager button while it stays enabled', () => {
     const { update } = setup({ page: 2 })
