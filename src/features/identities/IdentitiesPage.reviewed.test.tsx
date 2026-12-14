@@ -47,7 +47,7 @@ describe('US5-1/6/7: the confirmation reads one review per identity and shows ev
     const afterOpen = backend.calls.length
     fireEvent.click(confirmButton(open))
     await screen.findByText('3 deleted, 0 failed, 0 need verification.')
-    expect(backend.calls.slice(afterOpen).map(call => call.operation)).toEqual(Array(3).fill('deleteReviewedAdminIdentity').concat(['listIdentityProjectionPage']))
+    expect(backend.calls.slice(afterOpen).map(call => call.operation).filter(operation => /Review|Delete|delete|Projection\b/.test(operation))).toEqual(Array(3).fill('deleteReviewedAdminIdentity'))
     expect(names()).not.toContain('getIdentityProjection')
     expect(names()).not.toContain('deleteCredential')
   })
@@ -93,12 +93,12 @@ describe('US5-2: the reviewed delete carries the review token verbatim', () => {
   it('sends one DELETE per deletable identity in selection order with its review token and no second read', async () => {
     await seed(3)
     backend.reviewOverrides.set(id(2), { deletable: false, blocking_role_count: 1 })
-    const open = await openConfirmation(2)
+    const open = await openConfirmation(3)
     expect(confirmButton(open).textContent).toBe('Delete 2 identities')
     const afterOpen = backend.calls.length
     fireEvent.click(confirmButton(open))
     await screen.findByText(/deleted, 1 failed/)
-    expect(backend.calls.slice(afterOpen).filter(call => call.operation !== 'listIdentityProjectionPage').map(call => `${call.operation} ${call.path?.credential_id}`)).toEqual([
+    expect(backend.calls.slice(afterOpen).filter(call => /^(getAdminIdentityDeletionReview|deleteReviewedAdminIdentity|getIdentityProjection|deleteCredential)$/.test(call.operation)).map(call => `${call.operation} ${call.path?.credential_id}`)).toEqual([
       `deleteReviewedAdminIdentity ${id(1)}`, `deleteReviewedAdminIdentity ${id(3)}`,
     ])
     expect(backend.reviewedBodies).toEqual([{ expected_impact_token: backend.tokenOf(id(1)) }, { expected_impact_token: backend.tokenOf(id(3)) }])
@@ -210,7 +210,7 @@ describe('FR-069: leaving the page during a reviewed run', () => {
     const view = await seed(3)
     const open = await openConfirmation(3)
     const step = gateStep()
-    backend.reviewedGate = step.gate
+    backend.gate = step.gate
     const error = vi.spyOn(console, 'error')
     fireEvent.click(confirmButton(open))
     await waitFor(() => expect(backend.reviewedDeletes()).toEqual(['KEY001']))

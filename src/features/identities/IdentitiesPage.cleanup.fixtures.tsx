@@ -1,6 +1,7 @@
 // Synthetic fixtures for the identity cleanup page tests: an in-memory backend behind `invokeOperation`
 // and rendered-page helpers. Imported by tests that mock '../../api/operations' themselves. Never real data.
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { expect } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useNavigate } from 'react-router'
 import { ApiError } from '../../api/client'
@@ -44,8 +45,6 @@ export class FakeBackend {
   reviewOverrides = new Map<string, Partial<Review>>()
   revisions = new Map<string, number>()
   reviewedBodies: unknown[] = []
-  /** Holds reviewed deletes (like `gate` for the old delete). */
-  reviewedGate: Promise<void> | null = null
 
   /** The token the backend currently accepts for an identity: lowercase hex, 64 chars, changes with each revision. */
   tokenOf(credentialId: string) { return credentialId.replaceAll('-', '') + String(this.revisions.get(credentialId) ?? 0).padStart(32, '0') }
@@ -66,9 +65,11 @@ export class FakeBackend {
     for (const item of items) this.detail.set(item.credential_id!, item)
   }
 
-  sequence(from = 0) { return this.calls.slice(from).filter(call => ['getIdentityProjection', 'deleteCredential'].includes(call.operation)).map(call => call.operation === 'deleteCredential' ? `DELETE ${call.path?.access_key}` : `GET ${call.path?.credential_id}`) }
+  /** Review reads and reviewed deletes in the order they were sent. */
+  sequence(from = 0) { return this.calls.slice(from).filter(call => ['getAdminIdentityDeletionReview', 'deleteReviewedAdminIdentity'].includes(call.operation)).map(call => call.operation === 'deleteReviewedAdminIdentity' ? `DELETE ${call.path?.credential_id}` : `GET ${call.path?.credential_id}`) }
 
-  deletes() { return this.calls.filter(call => call.operation === 'deleteCredential').map(call => call.path?.access_key) }
+  /** Access keys of every reviewed delete sent, in order (cleanup no longer uses deleteCredential). */
+  deletes() { return this.reviewedLog }
 
   readonly handler = async (operation: string, input?: { parameters?: { path?: Record<string, string>; query?: Record<string, unknown> } }) => {
     this.calls.push({ operation, path: input?.parameters?.path, query: input?.parameters?.query })
@@ -108,7 +109,7 @@ export class FakeBackend {
       this.inFlight += 1
       this.maxInFlight = Math.max(this.maxInFlight, this.inFlight)
       try {
-        if (this.reviewedGate) await this.reviewedGate
+        if (this.gate) await this.gate
         if (!/^[0-9a-f]{64}$/.test(body?.expected_impact_token ?? '')) throw new ApiError(400, 'bad token')
         const found = this.detail.get(requested)
         if (!found) throw new ApiError(404, 'not found')
@@ -172,9 +173,17 @@ export async function loaded(firstKey = 'KEY001') {
   await screen.findByText(firstKey)
 }
 
+/** Clicks the confirm button once every deletion review has settled (it is disabled until then). */
+export async function clickConfirm(open: HTMLElement, name: string) {
+  await waitFor(() => expect((within(open).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(within(open).getByRole('button', { name }))
+}
+
 export async function confirmRun(count: number) {
   fireEvent.click(deleteSelected(count))
   const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
+  // The confirm button stays disabled until every deletion review has settled.
+  await waitFor(() => expect((within(open).getByRole('button', { name: `Delete ${count} identities` }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(within(open).getByRole('button', { name: `Delete ${count} identities` }))
 }
 

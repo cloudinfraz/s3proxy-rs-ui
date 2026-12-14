@@ -2,128 +2,17 @@
 // T004 (US2, FR-001/FR-002/FR-030/FR-034): characterization of identity bulk cleanup.
 // The real page, real components, real queries and a real router are rendered; only the transport
 // (`invokeOperation`) is replaced by a synthetic in-memory backend. Fixtures are synthetic, never real data.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, useNavigate } from 'react-router'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '../../api/client'
-import type { Schema } from '../../api/control'
 import { invokeOperation } from '../../api/operations'
-import IdentitiesPage from './IdentitiesPage'
 
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 
-type Identity = Schema['IdentityProjection']
-type Call = { operation: string; path?: Record<string, string>; query?: Record<string, unknown> }
-
-const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
-const identityRow = (n: number, overrides: Partial<Identity> = {}): Identity => ({
-  credential_id: id(n), s3_access_key: `KEY${String(n).padStart(3, '0')}`, azure_account: 'syntheticaccount',
-  access_mode: 'virtual', use_managed_identity: true, versioning_enabled: false, default_backend_id: null,
-  enabled: true, virtual_bucket_count: 0, policy_attachment_count: 0, ...overrides,
-})
-const active = (n: number) => identityRow(n, { virtual_bucket_count: 3, policy_attachment_count: 1 })
-
-/** Synthetic backend: pages keyed by `after_id`, a detail store, scripted delete outcomes, a call log. */
-class FakeBackend {
-  calls: Call[] = []
-  pages = new Map<string | null, { items: Identity[]; next: string | null }>()
-  detail = new Map<string, Identity>()
-  deleteOutcome = new Map<string, 'ok' | '404' | '500' | 'transport'>()
-  readFailure = new Map<string, 'transport' | '500'>()
-  gate: Promise<void> | null = null
-  inFlight = 0
-  maxInFlight = 0
-
-  page(after: string | null, items: Identity[], next: string | null) {
-    this.pages.set(after, { items, next })
-    for (const item of items) this.detail.set(item.credential_id!, item)
-  }
-
-  sequence(from = 0) { return this.calls.slice(from).filter(call => ['getIdentityProjection', 'deleteCredential'].includes(call.operation)).map(call => call.operation === 'deleteCredential' ? `DELETE ${call.path?.access_key}` : `GET ${call.path?.credential_id}`) }
-
-  deletes() { return this.calls.filter(call => call.operation === 'deleteCredential').map(call => call.path?.access_key) }
-
-  readonly handler = async (operation: string, input?: { parameters?: { path?: Record<string, string>; query?: Record<string, unknown> } }) => {
-    this.calls.push({ operation, path: input?.parameters?.path, query: input?.parameters?.query })
-    if (operation === 'listIdentityProjectionPage') {
-      const query = input?.parameters?.query ?? {}
-      const page = this.pages.get((query.after_id as string | undefined) ?? null) ?? { items: [], next: null }
-      const direct = query.access_mode === 'direct'
-      return { items: direct ? page.items.filter(item => item.access_mode === 'direct') : page.items, next_after_id: page.next, default_page_size: 100, max_page_size: 200 }
-    }
-    if (operation === 'getIdentityProjection') {
-      const requested = input?.parameters?.path?.credential_id ?? ''
-      const failure = this.readFailure.get(requested)
-      if (failure === '500') throw new ApiError(500, 'read boom')
-      if (failure === 'transport') throw new ApiError(0, 'network', null, 'transport')
-      const found = this.detail.get(requested)
-      if (!found) throw new ApiError(404, 'not found')
-      return found
-    }
-    if (operation === 'listBackendOptions') return { items: [], next_after_id: null, default_page_size: 100, max_page_size: 200 }
-    if (operation === 'getCapabilities') return {}
-    if (operation === 'deleteCredential') {
-      const key = input?.parameters?.path?.access_key ?? ''
-      this.inFlight += 1
-      this.maxInFlight = Math.max(this.maxInFlight, this.inFlight)
-      try {
-        if (this.gate) await this.gate
-        const outcome = this.deleteOutcome.get(key) ?? 'ok'
-        if (outcome === '404') throw new ApiError(404, 'gone')
-        if (outcome === '500') throw new ApiError(500, 'boom')
-        if (outcome === 'transport') throw new ApiError(0, 'network', null, 'transport')
-        for (const [, page] of this.pages) page.items = page.items.filter(item => item.s3_access_key !== key)
-        for (const [credential, found] of this.detail) if (found.s3_access_key === key) this.detail.delete(credential)
-        return undefined
-      } finally { this.inFlight -= 1 }
-    }
-    throw new Error(`unexpected operation ${operation}`)
-  }
-}
-
-let backend: FakeBackend
-
-function NavigationProbe() {
-  const navigate = useNavigate()
-  return <nav>
-    <button onClick={() => navigate('/?finding=identity_no_enabled_mapping&credential_id=' + id(900))}>probe: readiness link</button>
-    <button onClick={() => navigate('/')}>probe: clear link</button>
-  </nav>
-}
-
-function renderPage(url = '/') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 0 }, mutations: { retry: false } } })
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}><NavigationProbe /><IdentitiesPage /></MemoryRouter></QueryClientProvider>)
-}
-
-const checkbox = (key: string) => screen.getByRole('checkbox', { name: `Select ${key} for cleanup` }) as HTMLInputElement
-const queryCheckbox = (key: string) => screen.queryByRole('checkbox', { name: `Select ${key} for cleanup` })
-const checkedKeys = () => screen.queryAllByRole('checkbox').filter(box => (box as HTMLInputElement).checked).map(box => box.getAttribute('aria-label')!.replace(/^Select (.*) for cleanup$/, '$1'))
-const deleteSelected = (count: number) => screen.getByRole('button', { name: `Delete selected (${count})`, hidden: true }) as HTMLButtonElement
-const selectListed = () => fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
-const dialog = () => screen.queryByRole('alertdialog', { name: 'Delete obsolete identities' })
-const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-
-async function loaded(firstKey = 'KEY001') {
-  await screen.findByText(firstKey)
-}
-
-async function confirmRun(count: number) {
-  fireEvent.click(deleteSelected(count))
-  const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
-  fireEvent.click(within(open).getByRole('button', { name: `Delete ${count} identities` }))
-}
-
-/** Page one: 25 candidates (KEY001..KEY025) among 100 rows, next page cursor set. */
-function seedTwentyFiveCandidates() {
-  const rows = Array.from({ length: 100 }, (_, index) => index < 25 ? identityRow(index + 1) : active(index + 1))
-  backend.page(null, rows, id(100))
-  backend.page(id(100), [identityRow(101), active(102)], null)
-}
+// The synthetic backend and page helpers are shared with the other identity page tests.
+import { active, backend, checkbox, checkedKeys, clickConfirm, confirmRun, deleteSelected, dialog, id, identityRow, loaded, queryCheckbox, renderPage, resetBackend, seedTwentyFiveCandidates, selectListed, settle } from './IdentitiesPage.cleanup.fixtures'
 
 beforeEach(() => {
-  backend = new FakeBackend()
+  resetBackend()
   vi.mocked(invokeOperation).mockImplementation(((operation: string, input: never) => backend.handler(operation, input)) as never)
   window.matchMedia = window.matchMedia ?? (((query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as never)
 })
@@ -214,10 +103,11 @@ describe('identity cleanup characterization (old behavior, before US2 changes)',
       fireEvent.click(checkbox('KEY002'))
       fireEvent.click(deleteSelected(2))
       const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
-      expect(open.textContent).toContain('Deletes each selected identity through the existing audited operation. Completed deletions are not rolled back if a later item fails.')
-      expect(within(open).getByRole('button', { name: 'Delete 2 identities' })).toBeTruthy()
+      // US5 intentional change (MNC-I6): the description gains the review time and the STS sentence, and the lines show every review count.
+      expect(open.textContent).toContain('Deletes each selected identity through the reviewed audited operation. Completed deletions are not rolled back if a later item fails.')
+      expect(await within(open).findByRole('button', { name: 'Delete 2 identities' })).toBeTruthy()
       const items = within(open).getAllByRole('listitem').map(item => item.textContent)
-      expect(items).toEqual(['KEY001: 0 mappings, 0 policy attachments', 'KEY002: 0 mappings, 2 policy attachments'])
+      expect(items).toEqual(['KEY001: 0 mappings, 0 policy attachments, 0 scoped bucket policies, 0 active STS sessions, 0 blocking IAM roles', 'KEY002: 0 mappings, 2 policy attachments, 0 scoped bucket policies, 0 active STS sessions, 0 blocking IAM roles'])
       expect(backend.deletes()).toEqual([])
     })
   })
@@ -331,8 +221,9 @@ describe('identity cleanup characterization (old behavior, before US2 changes)',
       expect(deleteSelected(2)).toBeTruthy()
       fireEvent.click(deleteSelected(2))
       const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
-      expect(within(open).getAllByRole('listitem').map(item => item.textContent)).toEqual(['KEY001: 0 mappings, 0 policy attachments', 'KEY900: 2 mappings, 1 policy attachments'])
-      fireEvent.click(within(open).getByRole('button', { name: 'Delete 2 identities' }))
+      await within(open).findByRole('button', { name: 'Delete 2 identities' })
+      expect(within(open).getAllByRole('listitem').map(item => item.textContent)).toEqual(['KEY001: 0 mappings, 0 policy attachments, 0 scoped bucket policies, 0 active STS sessions, 0 blocking IAM roles', 'KEY900: 2 mappings, 1 policy attachments, 0 scoped bucket policies, 0 active STS sessions, 0 blocking IAM roles'])
+      await clickConfirm(open, 'Delete 2 identities')
       await screen.findByText('2 deleted, 0 failed, 0 need verification.')
       expect(backend.deletes()).toEqual(['KEY001', 'KEY900'])
     })
@@ -427,13 +318,13 @@ describe('identity cleanup characterization (old behavior, before US2 changes)',
   })
 })
 
-// T006 (US2-4, US2-5, FR-033, FR-034): each identity is re-read right before its delete.
-describe('identity cleanup rechecks each identity before deleting it (intentional change, FR-033)', () => {
+// T006 (US2-4, US2-5, FR-033, FR-034), replaced by the reviewed delete (US5, FR-064, intentional change): the freshness
+// check is the review token the backend verifies, so there is no second read and no count comparison in the UI.
+describe('identity cleanup deletes through the reviewed delete (intentional change, FR-064)', () => {
   const link = `/?finding=identity_no_enabled_mapping&credential_id=${id(900)}`
   const changedLine = (key: string) => `${key}: changed since review, not deleted`
-  const recheckCalls = () => backend.calls.filter(call => call.operation === 'getIdentityProjection')
 
-  it('reads each identity first and then deletes it, in selection order, one at a time', async () => {
+  it('reads each review when the confirmation opens and then deletes each identity in selection order, one at a time', async () => {
     backend.page(null, [identityRow(1), identityRow(2)], null)
     renderPage()
     await loaded()
@@ -441,73 +332,57 @@ describe('identity cleanup rechecks each identity before deleting it (intentiona
     const mark = backend.calls.length
     await confirmRun(2)
     await screen.findByText('2 deleted, 0 failed, 0 need verification.')
-    expect(backend.sequence(mark)).toEqual([`GET ${id(1)}`, 'DELETE KEY001', `GET ${id(2)}`, 'DELETE KEY002'])
+    expect(backend.sequence(mark)).toEqual([`GET ${id(1)}`, `GET ${id(2)}`, `DELETE ${id(1)}`, `DELETE ${id(2)}`])
+    expect(backend.maxInFlight).toBe(1)
   })
 
-  it('does not delete an identity that gained a mapping after the confirmation was shown, reports it, and still deletes the others', async () => {
+  it('does not delete an identity that changed after the confirmation was shown (the backend refuses the token), reports it, and still deletes the others', async () => {
     backend.page(null, [identityRow(1), identityRow(2), identityRow(3)], null)
     renderPage()
     await loaded()
     selectListed()
     fireEvent.click(deleteSelected(3))
     const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
-    expect(within(open).getAllByRole('listitem')[1].textContent).toBe('KEY002: 0 mappings, 0 policy attachments')
-    backend.detail.set(id(2), identityRow(2, { virtual_bucket_count: 1 })) // changed elsewhere after review
-    fireEvent.click(within(open).getByRole('button', { name: 'Delete 3 identities' }))
+    await within(open).findByRole('button', { name: 'Delete 3 identities' })
+    expect(within(open).getAllByRole('listitem')[1].textContent).toBe('KEY002: 0 mappings, 0 policy attachments, 0 scoped bucket policies, 0 active STS sessions, 0 blocking IAM roles')
+    backend.changeAfterReview(id(2)) // changed elsewhere after review
+    await clickConfirm(open, 'Delete 3 identities')
     const result = (await screen.findByText('2 deleted, 1 failed, 0 need verification.')).closest('[role="status"]') as HTMLElement
     expect(within(result).getAllByRole('listitem').map(item => item.textContent)).toEqual([changedLine('KEY002')])
-    expect(backend.deletes()).toEqual(['KEY001', 'KEY003'])
+    expect(backend.deletes()).toEqual(['KEY001', 'KEY002', 'KEY003'])
     await waitFor(() => expect(screen.queryByText('KEY001')).toBeNull())
     expect(screen.getByText('KEY002')).toBeTruthy() // untouched
     expect(checkedKeys()).toEqual(['KEY002']) // retained like any failed item
   })
 
-  it.each([
-    ['gained a policy attachment', { policy_attachment_count: 2 }],
-    ['is no longer virtual', { access_mode: 'direct' as const }],
-    ['was recreated under another access key', { s3_access_key: 'OTHER_KEY' }],
-  ])('does not delete an identity that %s', async (_name, change) => {
-    backend.page(null, [identityRow(1)], null)
-    renderPage()
-    await loaded()
-    selectListed()
-    fireEvent.click(deleteSelected(1))
-    const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
-    backend.detail.set(id(1), identityRow(1, change))
-    fireEvent.click(within(open).getByRole('button', { name: 'Delete 1 identities' }))
-    await screen.findByText('0 deleted, 1 failed, 0 need verification.')
-    expect(screen.getByText(changedLine('KEY001'))).toBeTruthy()
-    expect(backend.deletes()).toEqual([])
-  })
-
-  it('counts a 404 on the read as already deleted, without sending a DELETE', async () => {
+  it('counts a 404 on the review as already deleted, without sending a DELETE', async () => {
     backend.page(null, [identityRow(1), identityRow(2)], null)
     renderPage()
     await loaded()
     selectListed()
-    fireEvent.click(deleteSelected(2))
-    const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
     backend.detail.delete(id(1)) // deleted elsewhere
-    fireEvent.click(within(open).getByRole('button', { name: 'Delete 2 identities' }))
+    fireEvent.click(deleteSelected(2))
+    await clickConfirm(await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' }), 'Delete 1 identities')
     await screen.findByText('2 deleted, 0 failed, 0 need verification.')
     expect(backend.deletes()).toEqual(['KEY002'])
   })
 
-  it('does not delete when the read fails, and says it could not be rechecked (never "needs verification")', async () => {
-    backend.page(null, [identityRow(1), identityRow(2)], null)
+  it('does not delete when the review read fails, and says the review is unavailable (never "needs verification")', async () => {
+    backend.page(null, [identityRow(1), identityRow(2), identityRow(3)], null)
     backend.readFailure.set(id(1), 'transport')
     backend.readFailure.set(id(2), '500')
     renderPage()
     await loaded()
     selectListed()
-    await confirmRun(2)
-    await screen.findByText('0 deleted, 2 failed, 0 need verification.')
-    expect(screen.getByText('KEY001: could not be rechecked, not deleted')).toBeTruthy()
-    expect(screen.getByText('KEY002: could not be rechecked, not deleted')).toBeTruthy()
-    expect(backend.deletes()).toEqual([])
+    fireEvent.click(deleteSelected(3))
+    await clickConfirm(await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' }), 'Delete 1 identities')
+    await screen.findByText('1 deleted, 2 failed, 0 need verification.')
+    expect(screen.getByText('KEY001: review unavailable, not deleted')).toBeTruthy()
+    expect(screen.getByText('KEY002: review unavailable, not deleted')).toBeTruthy()
+    expect(backend.deletes()).toEqual(['KEY003'])
   })
 
-  it('still counts a 404 on the DELETE as deleted after a successful read', async () => {
+  it('still counts a 404 on the DELETE as deleted after a successful review', async () => {
     backend.page(null, [identityRow(1)], null)
     backend.deleteOutcome.set('KEY001', '404')
     renderPage()
@@ -516,10 +391,10 @@ describe('identity cleanup rechecks each identity before deleting it (intentiona
     const mark = backend.calls.length
     await confirmRun(1)
     await screen.findByText('1 deleted, 0 failed, 0 need verification.')
-    expect(backend.sequence(mark).slice(0, 2)).toEqual([`GET ${id(1)}`, 'DELETE KEY001'])
+    expect(backend.sequence(mark).slice(0, 2)).toEqual([`GET ${id(1)}`, `DELETE ${id(1)}`])
   })
 
-  it('deletes an off-page readiness identity that has mappings when they equal the ones shown', async () => {
+  it('deletes an off-page readiness identity that has mappings, using its review', async () => {
     backend.page(null, [identityRow(1)], null)
     backend.detail.set(id(900), identityRow(900, { virtual_bucket_count: 2, policy_attachment_count: 1 }))
     renderPage(link)
@@ -528,10 +403,10 @@ describe('identity cleanup rechecks each identity before deleting it (intentiona
     const mark = backend.calls.length
     await confirmRun(2)
     await screen.findByText('2 deleted, 0 failed, 0 need verification.')
-    expect(backend.sequence(mark).slice(0, 4)).toEqual([`GET ${id(1)}`, 'DELETE KEY001', `GET ${id(900)}`, 'DELETE KEY900'])
+    expect(backend.sequence(mark).slice(0, 4)).toEqual([`GET ${id(1)}`, `GET ${id(900)}`, `DELETE ${id(1)}`, `DELETE ${id(900)}`])
   })
 
-  it('does not delete a readiness identity whose mapping count changed since review', async () => {
+  it('does not delete a readiness identity that changed after its review (token refused)', async () => {
     backend.page(null, [active(1)], null)
     backend.detail.set(id(900), identityRow(900, { virtual_bucket_count: 2, policy_attachment_count: 1 }))
     renderPage(link)
@@ -539,12 +414,12 @@ describe('identity cleanup rechecks each identity before deleting it (intentiona
     selectListed()
     fireEvent.click(deleteSelected(1))
     const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
-    backend.detail.set(id(900), identityRow(900, { virtual_bucket_count: 3, policy_attachment_count: 1 }))
-    fireEvent.click(within(open).getByRole('button', { name: 'Delete 1 identities' }))
+    await within(open).findByRole('button', { name: 'Delete 1 identities' })
+    backend.changeAfterReview(id(900))
+    await clickConfirm(open, 'Delete 1 identities')
     await screen.findByText('0 deleted, 1 failed, 0 need verification.')
     expect(screen.getByText(changedLine('KEY900'))).toBeTruthy()
-    expect(backend.deletes()).toEqual([])
-    expect(recheckCalls().length).toBeGreaterThan(0)
+    expect(backend.deletes()).toEqual(['KEY900'])
   })
 
   it('sends nothing when the confirmed identity list is empty (no read, no delete)', async () => {
@@ -553,5 +428,6 @@ describe('identity cleanup rechecks each identity before deleting it (intentiona
     await loaded()
     expect(deleteSelected(0).disabled).toBe(true)
     expect(backend.deletes()).toEqual([])
+    expect(backend.reviewCalls()).toEqual([])
   })
 })
