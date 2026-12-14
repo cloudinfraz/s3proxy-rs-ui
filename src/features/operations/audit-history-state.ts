@@ -50,6 +50,12 @@ function count(rows: number) {
 }
 
 export function deriveAuditHistoryState(input: AuditHistoryInput): AuditHistoryState {
+  const state = deriveUngated(input)
+  // While any request is in flight no navigation is offered, whatever error or cached rows are still on screen.
+  return input.pending ? { ...state, canPrevious: false, canNext: false } : state
+}
+
+function deriveUngated(input: AuditHistoryInput): AuditHistoryState {
   const { page, rows, pending, error, windowActive } = input
   const maxPages = input.maxPages ?? auditNavigationLimit
   const hasNext = Boolean(input.nextCursor)
