@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import test from 'node:test'
 
 const root = new URL('../../', import.meta.url).pathname
@@ -76,4 +77,16 @@ test('Playwright container image pins match the package.json Playwright version'
   assert.match(live, new RegExp(`mcr\\.microsoft\\.com/playwright:v${version.replaceAll('.', '\\.')}-[a-z]+@sha256:[0-9a-f]{64}`), 'Dockerfile.live must pin the matching Playwright image')
   const script = readFileSync(join(root, 'scripts/release/run-cross-browser-container.sh'), 'utf8')
   assert.match(script, new RegExp(`^# Playwright v${version.replaceAll('.', '\\.')}-[a-z]+ `, 'm'), 'fallback script must declare the matching Playwright version')
+})
+
+test('Playwright container digests ship the browser builds the locked Playwright expects', { timeout: 600_000 }, () => {
+  const locked = JSON.parse(readFileSync(join(root, 'node_modules/playwright-core/browsers.json'), 'utf8')).browsers
+  const expected = ['chromium', 'firefox', 'webkit'].map(name => `${name}-${locked.find(browser => browser.name === name).revision}`)
+  for (const path of ['Dockerfile.live', 'scripts/release/run-cross-browser-container.sh']) {
+    const image = readFileSync(join(root, path), 'utf8').match(/mcr\.microsoft\.com\/playwright[^"\s]*@sha256:[0-9a-f]{64}/)?.[0]
+    assert.ok(image, `${path} must pin the Playwright image by digest`)
+    // The digest, not the tag, decides what runs; inspect the browsers it actually contains (pulls the image if absent).
+    const installed = execFileSync('docker', ['run', '--rm', '--network', 'none', '--entrypoint', 'ls', image, '/ms-playwright'], { encoding: 'utf8' }).split('\n')
+    for (const browser of expected) assert.ok(installed.includes(browser), `${path}: ${image} lacks ${browser}; has ${installed.filter(Boolean).join(', ')}`)
+  }
 })
