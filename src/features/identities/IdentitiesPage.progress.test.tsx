@@ -152,3 +152,59 @@ describe('identity outcomes, guidance and retry (T008)', () => {
     expect(status.isConnected).toBe(true)
   })
 })
+
+// Owner-approved scope extension (FR-069): leaving the page starts no further request of the run.
+describe('identity run lifecycle: leaving the page', () => {
+  async function start(count: number) {
+    backend.page(null, Array.from({ length: count }, (_, index) => identityRow(index + 1)), null)
+    const view = renderPage()
+    await loaded()
+    selectListed()
+    return view
+  }
+  const settleLong = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+
+  it('leave during the first read: no delete and no later read after the read answers', async () => {
+    const view = await start(3)
+    const step = gateStep()
+    backend.readGate = step.gate
+    const error = vi.spyOn(console, 'error')
+    await confirmRun(3)
+    await waitFor(() => expect(backend.sequence()).toEqual([`GET ${id(1)}`]))
+    view.unmount()
+    step.release()
+    await settleLong()
+    expect(backend.sequence()).toEqual([`GET ${id(1)}`])
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  it('leave during a delete: that delete finishes, nothing later is read or deleted', async () => {
+    const view = await start(3)
+    const step = gateStep()
+    backend.gate = step.gate
+    await confirmRun(3)
+    await waitFor(() => expect(backend.deletes()).toEqual(['KEY001']))
+    view.unmount()
+    step.release()
+    await settleLong()
+    expect(backend.sequence()).toEqual([`GET ${id(1)}`, 'DELETE KEY001'])
+  })
+
+  it('shows no result, progress or selection on the next visit and refetches nothing for the abandoned run', async () => {
+    const view = await start(2)
+    const step = gateStep()
+    backend.gate = step.gate
+    await confirmRun(2)
+    await waitFor(() => expect(backend.deletes()).toEqual(['KEY001']))
+    view.unmount()
+    step.release()
+    await settleLong()
+    renderPage()
+    await loaded('KEY002')
+    expect(screen.queryByText(/deleted,/)).toBeNull()
+    expect(screen.queryByText(/^Deleting/)).toBeNull()
+    expect(checkedKeys()).toEqual([])
+    expect(deleteSelected(0).disabled).toBe(true)
+    expect(backend.deletes()).toEqual(['KEY001'])
+  })
+})

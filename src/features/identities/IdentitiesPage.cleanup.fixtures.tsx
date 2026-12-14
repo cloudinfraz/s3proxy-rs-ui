@@ -26,6 +26,8 @@ export class FakeBackend {
   deleteOutcome = new Map<string, 'ok' | '404' | '500' | 'transport'>()
   readFailure = new Map<string, 'transport' | '500'>()
   gate: Promise<void> | null = null
+  /** Holds identity reads (the recheck before each delete). */
+  readGate: Promise<void> | null = null
   /** Holds list responses (simulates a slow refresh) and/or makes them fail with 503. */
   listGate: Promise<void> | null = null
   listFails = false
@@ -52,6 +54,7 @@ export class FakeBackend {
       return { items: direct ? page.items.filter(item => item.access_mode === 'direct') : page.items, next_after_id: page.next, default_page_size: 100, max_page_size: 200 }
     }
     if (operation === 'getIdentityProjection') {
+      if (this.readGate) await this.readGate
       const requested = input?.parameters?.path?.credential_id ?? ''
       const failure = this.readFailure.get(requested)
       if (failure === '500') throw new ApiError(500, 'read boom')

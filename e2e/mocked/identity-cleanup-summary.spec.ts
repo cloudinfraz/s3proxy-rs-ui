@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { components } from '../../src/api/schema'
-import { collections, mockControlApi } from './control-fixtures'
+import { collections, mockControlApi, navigateTo } from './control-fixtures'
 
 type Identity = components['schemas']['IdentityProjection']
 
@@ -122,12 +122,38 @@ test('FR-035: keyboard focus stays on the confirm control while progress is held
   await page.keyboard.press('Enter')
   await page.keyboard.press('Space')
   await expect(applying).toBeFocused()
-  expect(log).toEqual(['GET summary-01', 'DELETE summary-01'])
+  await expect.poll(() => log).toEqual(['GET summary-01', 'DELETE summary-01'])
   gate.resolve()
   const result = page.getByRole('status').filter({ hasText: 'deleted' })
   await expect(result).toContainText('2 deleted, 0 failed, 0 need verification.')
   await expect(dialog).toHaveCount(0)
   await expect(result).toBeFocused()
-  expect(log).toEqual(['GET summary-01', 'DELETE summary-01', 'GET summary-02', 'DELETE summary-02'])
+  await expect.poll(() => log).toEqual(['GET summary-01', 'DELETE summary-01', 'GET summary-02', 'DELETE summary-02'])
+  state.verify()
+})
+
+test('FR-069: leaving the page while the first recheck is in flight sends no delete and no later read (identity page)', async ({ page }) => {
+  const items = [row(1), row(2), row(3)]
+  const state = await mockIdentities(page, items)
+  const gate = Promise.withResolvers<void>()
+  const log: string[] = []
+  await page.route('**/admin/ui/identities/*', async route => {
+    const found = items.find(item => new URL(route.request().url()).pathname.endsWith(item.credential_id))
+    log.push(`GET ${found?.s3_access_key}`)
+    if (found?.s3_access_key === 'summary-01') await gate.promise
+    return route.fulfill({ json: found })
+  })
+  await page.route('**/admin/credentials/*', route => { log.push(`DELETE ${new URL(route.request().url()).pathname.split('/').at(-1)}`); return route.fulfill({ status: 204 }) })
+  await page.goto('/admin/ui/')
+  await navigateTo(page, 'S3 identities')
+  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await page.getByRole('button', { name: 'Delete selected (3)' }).click()
+  await page.getByRole('alertdialog', { name: 'Delete obsolete identities' }).getByRole('button', { name: 'Delete 3 identities' }).click()
+  await expect.poll(() => log).toEqual(['GET summary-01'])
+  await page.goBack()
+  await expect(page).toHaveURL(/\/admin\/ui\/$/)
+  gate.resolve()
+  await page.waitForTimeout(350)
+  expect(log).toEqual(['GET summary-01'])
   state.verify()
 })

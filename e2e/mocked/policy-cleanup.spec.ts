@@ -269,7 +269,7 @@ test('US3-1/FR-035: keyboard focus stays on the confirm control while progress i
   await page.keyboard.press('Space')
   await expect(applying).toBeFocused()
   const path = (index: number) => `/admin/ui/policies/${policySummaryFixture(index).id}`
-  expect(state.log).toEqual(['GET /admin/ui/policies', `GET ${path(1)}`, `DELETE ${path(1)}`])
+  await expect.poll(() => state.log).toEqual(['GET /admin/ui/policies', `GET ${path(1)}`, `DELETE ${path(1)}`])
   state.gate.resolve()
   const result = page.getByRole('status').filter({ hasText: 'deleted' })
   await expect(result).toContainText('3 deleted, 0 failed, 0 need verification, 1 already deleted.')

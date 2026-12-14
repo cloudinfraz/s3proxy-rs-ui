@@ -73,6 +73,9 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
     setProgress(null)
     const targets = [...review]
     await mutation.submit((_, isCurrent) => runBoundedBatch(targets, async identity => {
+      // Ownership is re-checked before every read and every delete : once the operator leaves,
+      // only the one request already in flight finishes and nothing further of this run is started.
+      if (!isCurrent()) throw new Error('Cleanup was abandoned')
       // Recheck immediately before the delete: the backend delete has no review token and also removes
       // the identity's mappings and policy attachments.
       let current: Identity
@@ -86,6 +89,7 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
       const stillCandidate = current.access_mode === 'virtual' && (current.virtual_bucket_count === 0 || current.credential_id === readinessIdentityId)
       if (!stillCandidate || current.s3_access_key !== identity.s3_access_key
         || current.virtual_bucket_count !== identity.virtual_bucket_count || current.policy_attachment_count !== identity.policy_attachment_count) throw new ChangedSinceReviewError('Identity changed since review')
+      if (!isCurrent()) throw new Error('Cleanup was abandoned')
       try {
         await invokeOperation('deleteCredential', { parameters: { path: { access_key: identity.s3_access_key } } })
       } catch (cause) {
