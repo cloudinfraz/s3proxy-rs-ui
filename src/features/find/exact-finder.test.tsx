@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
-import { ExactFinder } from './exact-finder'
+import { ExactFinder, type ExactFinderControl } from './exact-finder'
 
 type Lookup = (value: string, signal: AbortSignal) => Promise<string>
 function deferred<Value>() {
@@ -142,6 +142,26 @@ describe('ExactFinder', () => {
     first.resolve('ALPHA')
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(onFound).not.toHaveBeenCalled()
+  })
+
+  it('cancel() aborts the in-flight lookup, clears the pending status and drops the late result', async () => {
+    const first = deferred<string>()
+    let signal: AbortSignal | undefined
+    const control: { current: ExactFinderControl | null } = { current: null }
+    const onFound = vi.fn((item: string) => `Found ${item}.`)
+    render(<ExactFinder controlRef={control} label="Find thing by exact name" pattern="[a-z]{1,8}" maxLength={8} rule="Exact name: 1 to 8 lowercase letters." invalidText="Not looked up." notFoundText={value => `No thing is named "${value}".`} validate={value => /^[a-z]{1,8}$/.test(value)} lookup={(_, received) => { signal = received; return first.promise }} onFound={onFound} />)
+    const input = screen.getByLabelText('Find thing by exact name') as HTMLInputElement
+    const status = input.closest('.exact-finder')!.querySelector('[aria-live]') as HTMLElement
+    type(input, 'alpha')
+    enter(input)
+    expect(status.textContent).toBe('Looking up "alpha"...')
+    act(() => control.current!.cancel())
+    expect(signal?.aborted).toBe(true)
+    expect(status.textContent).toBe('')
+    first.resolve('ALPHA')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(onFound).not.toHaveBeenCalled()
+    expect(input.value).toBe('alpha')
   })
 
   it('does not move focus on its own', async () => {

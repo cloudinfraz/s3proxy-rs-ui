@@ -6,7 +6,7 @@ import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
 import { DataTable, DestructiveDialog, ErrorBanner, Modal, RefreshButton } from '../../components/control'
-import { ExactFinder } from '../find/exact-finder'
+import { ExactFinder, type ExactFinderControl } from '../find/exact-finder'
 import { PickerPager, PickerPagingText } from '../find/picker-paging'
 import { IdentitySelectorPagination, useIdentitySelectorPage } from '../identities/identity-selector'
 import { completionGuard } from '../operations/state'
@@ -33,6 +33,7 @@ export default function IdentityPolicies() {
   const [choiceFromFind, setChoiceFromFind] = useState(false)
   const [focusReview, setFocusReview] = useState(0)
   const reviewButton = useRef<HTMLButtonElement>(null)
+  const finder = useRef<ExactFinderControl>(null)
   useEffect(() => { if (focusReview > 0) reviewButton.current?.focus() }, [focusReview])
   const [review, setReview] = useState<Review | null>(null)
   const [error, setError] = useState<Error | null>(null)
@@ -84,7 +85,8 @@ export default function IdentityPolicies() {
     invalidatePreparation(); setFound(policy); setChoiceFromFind(true); setPolicyId(policy.id); setFocusReview(value => value + 1)
     return `Policy "${policy.name}" found and selected. Review the attachment.`
   }
-  function pagePolicies(change: () => void) { invalidatePreparation(); setPolicyId(''); setFound(null); change() }
+  // A page change cancels an in-flight find so its late result cannot replace a choice made on the new page.
+  function pagePolicies(change: () => void) { finder.current?.cancel(); invalidatePreparation(); setPolicyId(''); setFound(null); change() }
   const foundOffPage = found !== null && !policies.data?.items.some(item => item.id === found.id)
   const reviewPolicyName = review ? 'name' in review.policy ? review.policy.name : review.policy.policy_name : ''
   const reviewPolicyRevision = review ? 'revision' in review.policy ? review.policy.revision : review.policy.policy_revision : 0
@@ -95,7 +97,7 @@ export default function IdentityPolicies() {
     {credentialId && identitySelector.selectedQuery.isError && <ErrorBanner error={new Error('Selected identity metadata unavailable')} retry={() => { void identitySelector.selectedQuery.refetch() }} />}
     {policies.isError && <ErrorBanner error={new Error('Managed policy metadata unavailable')} retry={() => { void policies.refetch() }} />}
     {relationships.isError && <ErrorBanner error={relationships.error} retry={() => { void relationships.refetch() }} />}
-    {credentialId && <><ExactFinder key={credentialId} label="Find policy by exact name" pattern={policyNameInputPattern} maxLength={policyNameMaxLength} rule={policyNameRule} invalidText={policyNameInvalidText} notFoundText={policyNotFoundText} validate={isPolicyName} lookup={findPolicyByName} onFound={chooseFound} />
+    {credentialId && <><ExactFinder key={credentialId} controlRef={finder} label="Find policy by exact name" pattern={policyNameInputPattern} maxLength={policyNameMaxLength} rule={policyNameRule} invalidText={policyNameInvalidText} notFoundText={policyNotFoundText} validate={isPolicyName} lookup={findPolicyByName} onFound={chooseFound} />
       <div className="policy-attach-row"><label>Managed policy<select value={policyId} onChange={event => { invalidatePreparation(); setChoiceFromFind(false); setPolicyId(event.target.value) }}><option value="">Select policy (this page)</option>{found && foundOffPage && <option value={found.id}>{`${found.name} (found)`}</option>}{policies.data?.items.filter(policy => !attached.has(policy.id)).map(policy => <option key={policy.id} value={policy.id}>{policy.name}</option>)}</select></label><button ref={reviewButton} disabled={!policyId || pending} onClick={() => { void prepare('attach') }}><LinkIcon size={16} />Review attachment</button></div>
       <PickerPagingText plural="Policies" order="ordered by id (not by name)" page={policyCursors.length} pageSize={100} shown={policies.data?.items.length ?? 0} hasNext={Boolean(policies.data?.next_after_id)} loading={policies.isFetching || !policies.data} />
       <PickerPager noun="policy" page={policyCursors.length} previous={() => pagePolicies(() => setPolicyCursors(value => value.slice(0, -1)))} next={() => { const nextCursor = policies.data?.next_after_id; if (nextCursor) pagePolicies(() => setPolicyCursors(value => [...value, nextCursor])) }} canPrevious={policyCursors.length > 1} canNext={Boolean(policies.data?.next_after_id)} pending={policies.isFetching} />

@@ -167,3 +167,45 @@ test('a manual pick back to the found id after picking another policy attaches t
   expect(state.attachBody()?.policy).toEqual({ policy_id: fresh.id, expected_policy_revision: 1 })
   state.verify()
 })
+
+for (const phase of ['getPolicy', 'getAdminPolicy'] as const) {
+  test(`a page change while the find waits on ${phase} drops the late result; the manual choice on the new page is attached`, async ({ page }) => {
+    const state = await findFixture(page)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let held = false
+    const matcher = phase === 'getPolicy' ? `**/admin/policies/${wantedName}` : `**/admin/ui/policies/${wanted.id}`
+    await page.route(matcher, async route => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      held = true
+      await gate
+      try { await route.fallback() } catch { /* the browser aborted the request */ }
+    })
+    await page.goto('/admin/ui/')
+    await navigateTo(page, 'Policies')
+    await page.getByRole('tab', { name: 'Identity attachments' }).click()
+    const region = page.getByRole('region', { name: 'Identity attachments' })
+    await region.getByRole('combobox').first().selectOption(identityId)
+    const picker = region.getByLabel('Managed policy')
+    await expect(region.getByText('Policies 1–100, ordered by id (not by name). More on the next page.')).toBeVisible()
+    const finder = region.getByLabel('Find policy by exact name')
+    await finder.fill(wantedName)
+    await finder.press('Enter')
+    await expect.poll(() => held).toBe(true)
+    await region.getByRole('button', { name: 'Next policy options page' }).click()
+    await expect(region.getByText('Policies 101–200, ordered by id (not by name). More on the next page.')).toBeVisible()
+    const manual = summary(105)
+    await picker.selectOption(manual.id)
+    release()
+    await page.waitForTimeout(300)
+    await expect(picker).toHaveValue(manual.id)
+    await expect(picker.locator('option', { hasText: `${wantedName} (found)` })).toHaveCount(0)
+    await region.getByRole('button', { name: 'Review attachment' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Confirm: attach policy' })
+    await expect(dialog).toContainText(manual.name)
+    await dialog.getByRole('button', { name: 'Attach policy' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(state.attachBody()?.policy).toEqual({ policy_id: manual.id, expected_policy_revision: manual.revision })
+    state.verify()
+  })
+}

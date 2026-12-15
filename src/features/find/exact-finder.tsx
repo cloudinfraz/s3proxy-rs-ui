@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useImperativeHandle, useState, type Ref } from 'react'
 import { Search } from 'lucide-react'
 import { ErrorBanner } from '../../components/control'
 import { useExactLookup, type ExactLookupOptions, type ExactLookupState } from './use-exact-lookup'
@@ -17,7 +17,11 @@ export type ExactFinderProps<Item> = ExactLookupOptions<Item> & {
   /** Status text when the lookup answers "not found" (HTTP 404). */
   notFoundText: (value: string) => string
   className?: string
+  /** Lets the consumer cancel an in-flight lookup and drop its result. */
+  controlRef?: Ref<ExactFinderControl>
 }
+
+export type ExactFinderControl = { cancel: () => void }
 
 function statusText(state: ExactLookupState, invalidText: string, notFoundText: (value: string) => string) {
   switch (state.status) {
@@ -34,9 +38,10 @@ function statusText(state: ExactLookupState, invalidText: string, notFoundText: 
  * status region that stays in the DOM, and an error shown for this finder only (with retry).
  * It never requests a list page; the consumer decides what "found" opens or selects.
  */
-export function ExactFinder<Item>({ label, pattern, maxLength, rule, invalidText, notFoundText, validate, lookup, onFound, className }: ExactFinderProps<Item>) {
+export function ExactFinder<Item>({ label, pattern, maxLength, rule, invalidText, notFoundText, validate, lookup, onFound, className, controlRef }: ExactFinderProps<Item>) {
   const [value, setValue] = useState('')
-  const { state, submit } = useExactLookup({ validate, lookup, onFound })
+  const { state, submit, cancel } = useExactLookup({ validate, lookup, onFound })
+  useImperativeHandle(controlRef, () => ({ cancel }), [cancel])
   const inputId = useId()
   const ruleId = useId()
   const statusId = useId()

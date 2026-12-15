@@ -262,6 +262,32 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     expect(api.mock.calls.filter(([id]) => id === 'getAdminPolicy')).toHaveLength(0)
   })
 
+  it.each(['getPolicy', 'getAdminPolicy'])('a page change while the find waits on %s drops its late result; the manual choice on the new page is reviewed and attached', async phase => {
+    const late = deferred<unknown>()
+    let signal: AbortSignal | undefined
+    setup({ override: (operationId, input) => operationId === phase ? (signal = input?.signal, late.promise) : undefined })
+    await chooseIdentity()
+    find(wantedName)
+    await waitFor(() => expect(signal).toBeDefined())
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
+    expect(signal?.aborted).toBe(true)
+    await screen.findByRole('option', { name: 'policy-0101' })
+    expect(status().textContent).toBe('')
+    const manual = summary(105)
+    fireEvent.change(policySelect(), { target: { value: manual.id } })
+    late.resolve(phase === 'getPolicy' ? policyResponse() : policyDetail())
+    await settle()
+    expect(policySelect().value).toBe(manual.id)
+    expect(optionNames()).not.toContain(`${wantedName} (found)`)
+    fireEvent.click(reviewButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: attach policy' })
+    expect(dialog.textContent).toContain(manual.name)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Attach policy' }))
+    await waitFor(() => expect(api.mock.calls.some(([id]) => id === 'attachReviewedAdminIdentityPolicy')).toBe(true))
+    expect((api.mock.calls.find(([id]) => id === 'attachReviewedAdminIdentityPolicy')![1]!.body as { policy: unknown }).policy).toEqual({ policy_id: manual.id, expected_policy_revision: manual.revision })
+    if (phase === 'getPolicy') expect(api.mock.calls.filter(([id]) => id === 'getAdminPolicy')).toHaveLength(0)
+  })
+
   it('clears the found choice when the option page changes (retention arrives with T008)', async () => {
     setup()
     await chooseIdentity()

@@ -59,5 +59,14 @@ export function useExactLookup<Item>({ validate, lookup, onFound }: ExactLookupO
     }
   }, [])
 
-  return { state, submit }
+  /** Aborts an in-flight lookup and drops its result (for example when the picker it fills changes page). */
+  const cancel = useCallback(() => {
+    if (!controller.current) return
+    generation.current += 1
+    controller.current.abort()
+    controller.current = null
+    setState({ status: 'idle' })
+  }, [])
+
+  return { state, submit, cancel }
 }
