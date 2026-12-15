@@ -119,6 +119,33 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     expect(optionNames().filter(name => name?.startsWith(summary(5).name))).toEqual([summary(5).name])
   })
 
+  it('reviews and attaches the found revision when the found policy is also on the shown option page with an older cached revision', async () => {
+    const fresh = summary(5, { revision: 9 })
+    setup({ override: (operationId, input) => operationId === 'getAdminPolicy' && input?.parameters?.path?.policy_id === fresh.id ? Promise.resolve(policyDetail(fresh)) : undefined })
+    await chooseIdentity()
+    find(fresh.name)
+    await waitFor(() => expect(policySelect().value).toBe(fresh.id))
+    fireEvent.click(reviewButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: attach policy' })
+    expect(within(dialog).getByText('Policy revision').nextElementSibling?.textContent).toBe('9')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Attach policy' }))
+    await waitFor(() => expect(api.mock.calls.some(([id]) => id === 'attachReviewedAdminIdentityPolicy')).toBe(true))
+    expect((api.mock.calls.find(([id]) => id === 'attachReviewedAdminIdentityPolicy')![1]!.body as { policy: unknown }).policy).toEqual({ policy_id: fresh.id, expected_policy_revision: 9 })
+  })
+
+  it('a manual choice after a find still reviews with the option page revision', async () => {
+    setup()
+    await chooseIdentity()
+    find(wantedName)
+    await waitFor(() => expect(policySelect().value).toBe(wanted.id))
+    fireEvent.change(policySelect(), { target: { value: summary(6).id } })
+    fireEvent.click(reviewButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: attach policy' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Attach policy' }))
+    await waitFor(() => expect(api.mock.calls.some(([id]) => id === 'attachReviewedAdminIdentityPolicy')).toBe(true))
+    expect((api.mock.calls.find(([id]) => id === 'attachReviewedAdminIdentityPolicy')![1]!.body as { policy: unknown }).policy).toEqual({ policy_id: summary(6).id, expected_policy_revision: 1 })
+  })
+
   it('US1-2: does not select a found policy that is in the displayed attachments and says it is already attached', async () => {
     setup({ attachments: [asAttachment(attachedOnPage1), asAttachment(wanted)] })
     await chooseIdentity()

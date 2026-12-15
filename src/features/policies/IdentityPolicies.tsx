@@ -44,7 +44,8 @@ export default function IdentityPolicies() {
 
   async function prepare(operation: 'attach' | 'detach', attachment?: IdentityPolicyAttachment) {
     if (!credentialId || pending) return
-    const selectedPolicy = operation === 'attach' ? policies.data?.items.find(item => item.id === policyId) ?? (found?.id === policyId ? found : undefined) : attachment
+    // An exact-find result is the fresher read (getAdminPolicy just now): its revision wins over the cached option page.
+    const selectedPolicy = operation === 'attach' ? (found?.id === policyId ? found : policies.data?.items.find(item => item.id === policyId)) : attachment
     if (!selectedPolicy) { setError(new Error('Select an available policy')); return }
     const intent = { operation, credentialId, policy: selectedPolicy } as const
     const request = guard.current.begin()
