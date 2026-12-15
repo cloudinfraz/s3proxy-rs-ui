@@ -143,8 +143,11 @@ make aks-ui-live-test-job
 ```
 
 For the cleanup smoke, add `UI_E2E_LIVE_PROFILE=cleanup-smoke` to the same
-invocation. On success it writes `cleanup-summary.txt` and `evidence.json` (with
-`profile` and `run_id`) instead of keeping `job.log`.
+invocation. It writes only into a fresh private `OUTPUT_DIR/cleanup-smoke-<run id>`
+directory and never keeps the raw Job log: on success `cleanup-summary.txt`,
+`test-result.json`, and an `evidence.json` published only after key revocation and
+removal of the run's Jobs and Secrets are verified; on failure a `failure-record.txt`
+with the fixture intents and UUIDs needed for recovery.
 
 The approval phrase is an execution interlock, not standing authorization.
 Do not place it in a checked-in workflow, shell profile, or persistent secret.

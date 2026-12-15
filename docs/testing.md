@@ -210,10 +210,13 @@ separate approval for that specific invocation, like any live run.
 
 **Gate.** The wrapper requires exactly **two** passes (desktop, mobile), no failed,
 skipped, flaky, interrupted, or not-run tests, no test of another profile in the
-log, and the fixed step manifest: every step below exactly once per viewport, each
-marker carrying this run's ID, plus one metric line per viewport. Missing, duplicate,
-foreign, or mismatched step IDs fail the run. The default profile still requires
-exactly four passes and rejects a log that contains cleanup markers.
+log, and a fixed structure: the 21 named steps plus the `CLEANUP-ledger-reconciled`
+marker below exactly once per viewport, one creation intent and one stable-UUID
+registration for each of the 13 fixture aliases per viewport (UUIDs unique across the
+run), and one metric line per viewport, all carrying this run's ID. Every line that
+mentions the profile tag must have one of these fixed forms. Missing, duplicate,
+foreign, or mismatched IDs fail the run. The default profile still requires exactly
+four passes, keeps its artifacts, and rejects a log that contains cleanup markers.
 
 **Fixtures.** Each viewport keeps its own ledger of the stable UUIDs of the fixtures
 it creates: at most 7 managed policies and 6 metadata-only virtual identities (managed
@@ -259,17 +262,37 @@ deletes a candidate it did not create.
 | `A4-policy-recheck-refusal` | A run-owned attachment made while the confirmation is open: the recheck refuses it, no DELETE |
 | `A8-policy-already-gone`, `A8-identity-already-gone` | Owned fixture removed through a normal reviewed delete before the recheck/review: 404, no DELETE, reported as already deleted |
 | `A3-policy-reviewed-delete` | One authoritative read then at most one reviewed DELETE per policy, sequential, confirmed order, HTTP 200, token equal to the read (compared as a boolean), nothing sent for unselected policies, no page walk |
-| `A5-identity-reviewed-delete` | One deletion review per selected identity, all five counts (one positive attachment count), review time and STS text, review payload at most 1 KiB, one reviewed DELETE per eligible identity in order with its own review token, HTTP 204, attachment removed |
+| `A5-identity-reviewed-delete` | One deletion review per selected identity, all five counts (one positive attachment count), the full freshness and STS description with the review time(s) the reviews returned, review payload at most 1 KiB, one reviewed DELETE per eligible identity in order with its own review token, HTTP 204, attachment removed |
 | `A6-identity-stale-review`, `A6-identity-explicit-retry` | Ordinary update while the confirmation is open: 409, "changed since review", still present and selected, no automatic retry; an explicit retry reads a fresh review and deletes (204) |
-| `A9-policy-result-focus`, `A9-identity-result-focus` | After the run, focus is not on the document body; no automatic retry; bulk identity cleanup used no legacy delete, projection re-read, or dependency list |
+| `A9-policy-result-focus`, `A9-identity-result-focus` | After the run, focus is on the result region or on a still-enabled `Delete selected (N)` trigger (nothing else counts); no automatic retry; bulk identity cleanup used no legacy delete, projection re-read, or dependency list |
 | `A14-policy-single-delete`, `A14-identity-single-delete` | Old single-delete dialogs: cancel sends nothing, confirm deletes (policy reviewed 200, identity legacy `deleteCredential` 204) |
 | `SENTINELS-unchanged` | Owned unselected sentinels are unchanged and never written by the browser |
 | `CLEANUP-ledger-reconciled` | Every ledger fixture removed through normal reviewed deletes and proven absent (404) |
 
-Each viewport has a 150 s workflow deadline and a 240 s test timeout, so both fit
-the existing 600 s Job deadline. Cleanup runs in `finally` after the page is closed,
-also after a failure or the workflow deadline; a failed reconciliation fails the
-test and names only fixture aliases.
+**Ownership and writes.** Before each create request the spec prints a creation
+intent (kind, alias, and the non-secret policy name or Azure account) and, as soon as
+the server confirms it, the stable UUID. The wrapper keeps both in its record, so a
+lost create response or a crashed pod still leaves a recovery handle. An intent that
+never resolves to a UUID cannot be proven owned: the run fails as cleanup pending and
+the owner of the disposable dataset recovers it by that handle; nothing is ever
+deleted by name prefix. Every browser write is held at the route before it is sent
+and allowed only inside an explicit grant built from ledger UUIDs of the expected
+kind (and, for creates, the declared body); any other write is aborted and fails the
+step. Requests are continued unmodified and responses are never gated. Confirmation
+dialogs are re-checked for run-owned items right before confirming, so isolation does
+not rest on one list snapshot.
+
+**Deadlines and cleanup.** Per viewport: a 120 s workflow deadline, then a stop
+barrier (the browser may start nothing more, new helper requests are refused, in-flight
+ones are aborted and awaited, at most one 10 s helper timeout), then reconciliation
+under its own fixed 90 s budget, with a 240 s test timeout; both viewports fit the
+600 s Job deadline. An aborted request may still have executed, so reconciliation
+re-reads every fixture. Before deleting, it checks that the server returns exactly
+the registered fixture (ID, access key or name) with only the dependencies this run
+made (for identities: no mappings, scoped bucket policies, blocking roles or STS
+sessions, and only the known run-owned attachment); anything else is left alone and
+reported, never removed on the strength of a fresh review. Fixtures not proven absent
+within the budget fail the test as cleanup pending, naming only aliases.
 
 **Stays synthetic or unverified.** These are not exercised against the deployed
 backend by this profile and are never counted as deployed passes: every review
@@ -284,14 +307,21 @@ refusal, 34/25-candidate distributions, multi-page and off-page readiness layout
 sets, non-default `count_limit` rendering and malformed reviews (A13); enterprise-scale
 performance. Their existing evidence is the mocked browser and component tests.
 
-**Output.** The spec prints only fixed marker lines
-(`UICLEANUP-LIVE run=… viewport=… step=… result=passed`) and one
-`UICLEANUP-METRIC` line per viewport (request count, timing in ms, largest review
-payload in bytes). Failures are generic stage codes; tokens are compared only as a
-boolean and never printed. On success the wrapper writes `cleanup-summary.txt` (the
-marker and metric lines only) and `evidence.json`, and deletes the raw `job.log`; on
-failure `job.log` is kept with mode `0600` for the operator and must not be
-uploaded.
+**Output.** The spec prints only fixed lines: step markers
+(`UICLEANUP-LIVE`), fixture intents (`UICLEANUP-INTENT`) and registrations
+(`UICLEANUP-LEDGER`), and one `UICLEANUP-METRIC` line per viewport (request count,
+timing in ms, largest review payload in bytes). Failures are generic stage codes;
+tokens are compared only as a boolean and never printed. The wrapper holds the Job
+output in memory only and writes into a fresh private run directory
+`OUTPUT_DIR/cleanup-smoke-<run id>` (mode `0700`, files `0600`, never reused or
+overwritten; a linked output root is rejected before any cluster command):
+- on success, `cleanup-summary.txt` (the allowlisted lines), `test-result.json` (the
+  test pass, recorded on its own), and `evidence.json`, which is written atomically
+  only after the temporary key is revoked and the run's Jobs and Secrets are verified
+  absent;
+- on failure, only `failure-record.txt`: the allowlisted lines (including the fixture
+  intents and UUIDs for recovery), the generic stage messages and the result counts.
+  No raw log is kept.
 
 ## Which suite proves what
 
@@ -354,10 +384,8 @@ each suite's test root, browser matrix, server, and artifact policy stay explici
   - `pass.txt`: written only on the Job `Complete` branch.
   - `evidence.json`: written after the result checks pass and before key revocation
     and cleanup, so none of these files proves that cleanup completed.
-  - With `UI_E2E_LIVE_PROFILE=cleanup-smoke` the files are created with mode `0600`;
-    on success `job.log` is replaced by `cleanup-summary.txt` (allowlisted marker and
-    metric lines only). A kept `job.log` from a failed run has the same handling rules
-    as above.
+  - With `UI_E2E_LIVE_PROFILE=cleanup-smoke` none of these files is written; see
+    [Cleanup smoke profile](#cleanup-smoke-profile) for its private run directory.
 
   On failure the wrapper only limits what it echoes to the terminal; filtering
   lines in a terminal is not redaction, and `job.log` stays on disk unfiltered. The

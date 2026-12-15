@@ -109,12 +109,16 @@ test('default profile keeps its historical settings', () => {
 test('cleanup spec source policy: allowlisted output, generic failures, finite deadlines, ledger-scoped helpers, cleanup in finally', async () => {
   const { readFileSync } = await import('node:fs')
   const spec = readFileSync(`${root}e2e/live/cleanup-live.spec.ts`, 'utf8')
-  // Output: only the fixed marker and metric lines; nothing else is logged.
+  // Output: only the fixed marker, fixture intent, fixture registration and metric lines; nothing else is logged.
   const logs = [...spec.matchAll(/console\.(log|info|warn|error|debug)\(([^\n]*)\)/g)]
-  assert.equal(logs.length, 2)
+  assert.equal(logs.length, 4)
   assert.ok(logs.every(([, method]) => method === 'log'))
   assert.match(logs[0][2], /^`UICLEANUP-LIVE run=\$\{runId\} profile=cleanup-smoke viewport=\$\{viewport\} step=\$\{step\} result=passed`$/)
-  assert.match(logs[1][2], /^`UICLEANUP-METRIC run=\$\{runId\} viewport=\$\{viewport\}( [a-z_]+=\$\{[A-Za-z]+\}| identity_review_requests=4)+`$/)
+  assert.match(logs[1][2], /^`UICLEANUP-INTENT run=\$\{runId\} viewport=\$\{this\.viewport\} kind=\$\{kind\} alias=\$\{alias\} handle=\$\{handle\}`$/)
+  assert.match(logs[2][2], /^`UICLEANUP-LEDGER run=\$\{runId\} viewport=\$\{this\.viewport\} kind=\$\{kind\} alias=\$\{alias\} id=\$\{id\}`$/)
+  assert.match(logs[3][2], /^`UICLEANUP-METRIC run=\$\{runId\} viewport=\$\{viewport\} policy_run_requests=\$\{policyRunRequests\} policy_run_ms=\$\{policyRunMs\} identity_review_requests=4 identity_run_ms=\$\{identityRunMs\} max_review_bytes=\$\{maxReviewBytes\}`$/)
+  // The intent handle is validated as a plain alphanumeric name before it is printed.
+  assert.ok(spec.indexOf('/^[A-Za-z0-9]{3,64}$/.test(handle)') < spec.indexOf('console.log(`UICLEANUP-INTENT'))
   assert.doesNotMatch(spec, /process\.stdout|process\.stderr|testInfo\.attach|test\.info\(\)\.attach|\.har\b|storageState|screenshot\(|tracing\./)
   // Secrets and tokens never enter a message: errors are fixed stage codes; tokens are compared, never interpolated.
   const interpolations = [...spec.matchAll(/new (?:StageFailure|Error)\(`([^`]*)`\)|(?:fail\(|, )`([^`]*)`\)/g)].flatMap(match => [...(match[1] ?? match[2]).matchAll(/\$\{([^}]*)\}/g)].map(inner => inner[1]))
@@ -127,9 +131,9 @@ test('cleanup spec source policy: allowlisted output, generic failures, finite d
   assert.ok(!/throw error\b|throw cause\b|new Error\(`[^`]*\$\{(error|cause)/.test(spec.replace('if (error instanceof StageFailure) throw error', '')), 'only generic stage failures are rethrown')
   // Finite deadlines and cleanup in finally, after the page is closed.
   assert.match(spec, /test\.setTimeout\(testTimeoutMs\)/)
-  assert.match(spec, /AbortSignal\.timeout\(helperTimeoutMs\)/)
+  assert.match(spec, /AbortSignal\.timeout\(Math\.min\(helperTimeoutMs, remaining\)\)/)
   assert.match(spec, /workflowDeadlineMs/)
-  assert.match(spec, /finally \{[\s\S]*page\.close\(\)[\s\S]*reconcileLedger\(ledger\)/)
+  assert.match(spec, /finally \{[\s\S]*gate\.stopped = true[\s\S]*await ledger\.stopWorkflow\(\)[\s\S]*page\.close\(\)[\s\S]*reconcileLedger\(ledger\)/)
   // Helpers only touch registered fixtures and an allowlist of declared operations; no page walking.
   assert.match(spec, /helper-target-not-owned/)
   assert.match(spec, /helper-operation-not-allowlisted/)
@@ -148,8 +152,8 @@ test('cleanup spec matches the backend-confirmed fixture contract (backend d00eb
   assert.match(spec, /const accessKeyPattern = \/\^AKIA\[A-Z0-9\]\{16\}\$\//)
   assert.doesNotMatch(spec, /s3_access_key:/)
   assert.doesNotMatch(spec, /\[A-Za-z0-9\]\+/)
-  assert.match(spec, /\['PUT', \/\^\\\/admin\\\/credentials\\\/\(AKIA\[A-Z0-9\]\{16\}\)\$\/\]/)
-  assert.match(spec, /\['POST', \/\^\\\/admin\\\/credentials\\\/\(AKIA\[A-Z0-9\]\{16\}\)\\\/policies\$\/\]/)
+  assert.ok(spec.includes("{ method: 'PUT', pattern: /^\\/admin\\/credentials\\/(AKIA[A-Z0-9]{16})$/, target: 'access-key' }"))
+  assert.ok(spec.includes("{ method: 'POST', pattern: /^\\/admin\\/credentials\\/(AKIA[A-Z0-9]{16})\\/policies$/, target: 'access-key' }"))
   assert.match(spec, /accessKeyPattern\.test\(name\)/)
   // Minimal virtual identity: managed identity, no azure_key; create is an upsert, so pre-existing ids are refused.
   const creates = [...spec.matchAll(/helper\(ledger, 'POST', '\/admin\/credentials', (\{[^}]*\})\)/g)].map(match => match[1])
@@ -164,4 +168,51 @@ test('cleanup spec matches the backend-confirmed fixture contract (backend d00eb
   // Attachment is observed through the counts only; unsupported list filters and audit windows are never sent.
   assert.doesNotMatch(spec, /attachment_state|name_prefix|\/admin\/audit/)
   assert.match(spec, /credential_attachment_count === 1/)
+})
+
+test('cleanup spec stop barrier, budgets, creation intents, write gate and reconciliation (PR #216 review)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const spec = readFileSync(`${root}e2e/live/cleanup-live.spec.ts`, 'utf8')
+  const ms = name => Number(spec.match(new RegExp(`const ${name} = ([0-9_]+)`))[1].replaceAll('_', ''))
+  // Budgets: workflow deadline, one stop-barrier helper timeout, a fixed cleanup budget, margin; two viewports fit 600 s.
+  assert.match(spec, /const testTimeoutMs = workflowDeadlineMs \+ helperTimeoutMs \+ cleanupBudgetMs \+ 20_000/)
+  assert.ok(2 * (ms('workflowDeadlineMs') + ms('helperTimeoutMs') + ms('cleanupBudgetMs') + 20_000) <= 600_000)
+  // Stop barrier: new workflow requests refused, in-flight ones aborted and awaited before reconciliation.
+  assert.match(spec, /check\(this\.phase === phase, 'helper-phase-closed'\)/)
+  assert.match(spec, /this\.stopSignal\.abort\(\)\n\s*await Promise\.allSettled\(\[\.\.\.this\.inflight\]\)/)
+  assert.match(spec, /check\(remaining > 0, 'cleanup-budget-exhausted'\)/)
+  // Creation intent is printed before every create request and the UUID registered only against its pending intent.
+  for (const [intent, request] of [
+    ["ledger.intend('policy', alias, name)", "helper(ledger, 'POST', '/admin/ui/policies'"],
+    ["ledger.intend('identity', alias, azureAccount)", "helper(ledger, 'POST', '/admin/credentials'"],
+    ["ledger.intend('policy', 'P1', policyName(1))", "name: 'Confirm change' }).click(),\n          ]))"],
+    ["ledger.intend('identity', 'I1', account(1))", "name: 'Create identity', exact: true }).click(),\n          ]))"],
+  ]) {
+    assert.ok(spec.indexOf(intent) > 0 && spec.indexOf(intent) < spec.indexOf(request), `${intent} precedes its request`)
+  }
+  assert.match(spec, /intent\.state === 'pending' && intent\.kind === kind && intent\.handle === handle/)
+  assert.match(spec, /ledger\.unresolved\(\)\.map\(alias => `\$\{alias\}:unresolved`\)/)
+  assert.doesNotMatch(spec, /startsWith\('UiCleanup'\)|startsWith\('uicln'\)/, 'no sweep by name prefix')
+  // Browser writes are gated before they are sent: every UI mutation runs inside an explicit grant.
+  assert.match(spec, /page\.route\(\(\) => true/)
+  assert.match(spec, /if \(!granted\) \{\n\s*state\.violations \+= 1\n\s*return route\.abort\('blockedbyclient'\)/)
+  assert.match(spec, /check\(gate\.violations === 0, `\$\{id\}-browser-write-outside-grant`\)/)
+  const clicks = ["'Delete 4 policies'", "`Delete ${p1.name}` }).click()", "'Delete 3 identities' }).click()", "'Delete 1 identities' }).click()", "`Delete ${i1.name}`, exact: true }).click(),", "name: 'Confirm change' }).click(),\n          ]))", "name: 'Create identity', exact: true }).click(),\n          ]))"]
+  for (const click of clicks) {
+    const at = spec.indexOf(click)
+    assert.ok(at > 0, click)
+    assert.ok(spec.lastIndexOf('await granted(', at) > spec.lastIndexOf('await step(', at), `${click} runs inside a grant`)
+  }
+  // Reconciliation verifies identity and known dependencies before deleting, and never trusts a fresh review alone.
+  assert.match(spec, /seen\?\.credential_id !== fixture\.id \|\| seen\.s3_access_key !== fixture\.name/)
+  assert.match(spec, /read\.policy_attachment_count >= minimum && read\.policy_attachment_count <= maximum/)
+  assert.match(spec, /read\.policy\.credential_attachment_count === 0 && read\.policy\.role_attachment_count === 0/)
+  // A5: the full STS and freshness description with the actual review time; identical to the production text.
+  const production = readFileSync(`${root}src/features/identities/identity-review.ts`, 'utf8').match(/return `(Deletes each selected identity[^`]*)`/)[1]
+  const expected = spec.match(/const stsReviewDescription = \(when: string\) => `([^`]*)`/)[1]
+  assert.equal(expected, production.replace('${plus}', ''))
+  assert.match(spec, /identityDialog\.getByText\(stsReviewDescription\(when\), \{ exact: true \}\)/)
+  // A9: only the result region or a still-enabled trigger counts as focus.
+  assert.equal(spec.match(/expect\.poll\(\(\) => focusOnResultOrEnabledTrigger\(page\)\)\.toBe\(true\)/g)?.length, 2)
+  assert.doesNotMatch(spec, /document\.activeElement !== document\.body/)
 })

@@ -21,9 +21,14 @@ const controlOrigin = new URL(process.env.UI_E2E_CONTROL_BASE_URL ?? browserOrig
 const runId = /^[0-9]{1,12}-[0-9]{1,6}$/.test(process.env.UI_E2E_RUN_ID ?? '') ? process.env.UI_E2E_RUN_ID as string : `local-${randomUUID().slice(0, 8)}`
 const pageLimit = 100
 const helperTimeoutMs = 10_000
-/** Workflow budget per viewport; cleanup gets the rest of the test timeout. Two viewports fit the 600 s Job deadline. */
-const workflowDeadlineMs = 150_000
-const testTimeoutMs = 240_000
+/**
+ * Per-viewport budgets. The workflow deadline is followed by the stop barrier (in-flight helpers aborted and awaited,
+ * at most one helper timeout), then reconciliation under its own fixed budget: at most 13 fixtures x 4 bounded requests,
+ * all inside cleanupBudgetMs (anything left is reported as cleanup pending). Two viewports fit the 600 s Job deadline.
+ */
+const workflowDeadlineMs = 120_000
+const cleanupBudgetMs = 90_000
+const testTimeoutMs = workflowDeadlineMs + helperTimeoutMs + cleanupBudgetMs + 20_000
 const reviewPayloadBudget = 1024
 const allowDocument = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:ListAllMyBuckets', Resource: 'arn:aws:s3:::*' }] })
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -69,62 +74,154 @@ function marker(viewport: string, step: StepId) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Fixture ledger: every fixture is registered by stable UUID the moment creation succeeds. Helper operations accept
-// only registered ids (plus the bounded creation and page-1 list reads), so nothing outside this run is touched.
+// Fixture ledger. A creation intent (kind, alias, non-secret handle) is printed BEFORE the create request is sent,
+// and the stable UUID is printed the moment creation is confirmed, so the wrapper keeps a recovery record even if
+// the pod dies mid-request. An intent that never resolves to a UUID cannot be proven owned: the run fails closed and
+// the dataset owner recovers it by its handle; nothing is ever swept by name prefix.
 // ---------------------------------------------------------------------------------------------------------------
 
-type Fixture = { kind: 'policy' | 'identity'; alias: string; id: string; name: string }
+type Kind = 'policy' | 'identity'
+type Fixture = { kind: Kind; alias: string; id: string; name: string }
+type Intent = { kind: Kind; alias: string; handle: string; state: 'pending' | 'registered' | 'unresolved' }
+type Phase = 'workflow' | 'cleanup' | 'closed'
 
 class Ledger {
   readonly fixtures: Fixture[] = []
+  readonly intents: Intent[] = []
   /** Ids seen on the first pages before any creation. Create is an upsert, so a fixture must never resolve to one of these. */
   readonly preexisting = new Set<string>()
-  register(kind: Fixture['kind'], alias: string, id: unknown, name: unknown) {
+  /** Run-owned dependency edges made by the declared attachment race: identity alias -> policy alias -> confirmed or unknown outcome. */
+  readonly attachments = new Map<string, Map<string, 'attached' | 'indeterminate'>>()
+  phase: Phase = 'workflow'
+  private readonly stopSignal = new AbortController()
+  private readonly inflight = new Set<Promise<unknown>>()
+  private cleanupDeadline = 0
+  constructor(readonly viewport: string) {}
+
+  intend(kind: Kind, alias: string, handle: string) {
+    check(this.phase === 'workflow', `ledger-intent-after-stop-${alias}`)
+    check(/^[A-Za-z0-9]{3,64}$/.test(handle) && !this.intents.some(intent => intent.alias === alias || intent.handle === handle), `ledger-intent-${alias}`)
+    if (this.intents.length >= 16) fail('ledger-budget')
+    this.intents.push({ kind, alias, handle, state: 'pending' })
+    console.log(`UICLEANUP-INTENT run=${runId} viewport=${this.viewport} kind=${kind} alias=${alias} handle=${handle}`)
+  }
+
+  /** Registers the stable UUID of a confirmed creation. `handle` is what the create response echoed (policy name or Azure account). */
+  register(kind: Kind, alias: string, id: unknown, name: unknown, handle: unknown) {
+    const intent = this.intents.find(candidate => candidate.alias === alias)
+    check(intent !== undefined && intent.state === 'pending' && intent.kind === kind && intent.handle === handle, `ledger-register-${alias}`)
     check(typeof id === 'string' && uuidPattern.test(id) && typeof name === 'string' && name.length > 0, `ledger-register-${alias}`)
     check(kind === 'policy' || accessKeyPattern.test(name), `ledger-register-${alias}`)
     check(!this.preexisting.has(id), `ledger-preexisting-${alias}`)
     check(!this.fixtures.some(fixture => fixture.id === id || fixture.alias === alias), `ledger-duplicate-${alias}`)
-    if (this.fixtures.length >= 16) fail('ledger-budget')
     const fixture = { kind, alias, id, name }
     this.fixtures.push(fixture)
+    intent.state = 'registered'
+    console.log(`UICLEANUP-LEDGER run=${runId} viewport=${this.viewport} kind=${kind} alias=${alias} id=${id}`)
     return fixture
   }
+
   get(alias: string) { return this.fixtures.find(fixture => fixture.alias === alias) ?? fail(`ledger-missing-${alias}`) }
-  owns(id: string) { return this.fixtures.some(fixture => fixture.id === id) }
+  /** A registered fixture of the expected kind, by stable UUID; nothing else may be targeted. */
+  ownsId(id: string, kind?: Kind) { return this.fixtures.some(fixture => fixture.id === id && (kind === undefined || fixture.kind === kind)) }
+  ownsKey(accessKey: string) { return this.fixtures.some(fixture => fixture.kind === 'identity' && fixture.name === accessKey) }
   ownsName(name: string) { return this.fixtures.some(fixture => fixture.name === name) }
+  unresolved() { return this.intents.filter(intent => intent.state !== 'registered').map(intent => intent.alias) }
+
+  /** Runs one helper request: blocked once the workflow is stopped, aborted by the stop barrier, bounded by its phase budget. */
+  async track<T>(phase: Exclude<Phase, 'closed'>, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    check(this.phase === phase, 'helper-phase-closed')
+    const remaining = phase === 'cleanup' ? this.cleanupDeadline - Date.now() : helperTimeoutMs
+    check(remaining > 0, 'cleanup-budget-exhausted')
+    const signals = [AbortSignal.timeout(Math.min(helperTimeoutMs, remaining))]
+    if (phase === 'workflow') signals.push(this.stopSignal.signal)
+    const pending = run(AbortSignal.any(signals))
+    this.inflight.add(pending)
+    try { return await pending } finally { this.inflight.delete(pending) }
+  }
+
+  /**
+   * Stop barrier: refuse new workflow requests, abort the ones in flight and wait until every one has settled. An aborted
+   * request may still have executed on the server; its fixture is read again during reconciliation, never assumed absent.
+   */
+  async stopWorkflow() {
+    this.phase = 'cleanup'
+    this.stopSignal.abort()
+    await Promise.allSettled([...this.inflight])
+    for (const intent of this.intents) if (intent.state === 'pending') intent.state = 'unresolved'
+    for (const edges of this.attachments.values()) for (const [policy, state] of edges) if (state !== 'attached') edges.set(policy, 'indeterminate')
+    this.cleanupDeadline = Date.now() + cleanupBudgetMs
+  }
 }
 
 type HelperResult = { status: number; body: unknown }
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
 
-/** Normal declared operations for fixture setup, race and verification. Never logs; returns parsed JSON only. */
-async function helper(ledger: Ledger, method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<HelperResult> {
-  const allowed = [
-    ['POST', /^\/admin\/ui\/policies$/],
-    ['POST', /^\/admin\/credentials$/],
-    ['GET', /^\/admin\/ui\/policies\?limit=100$/],
-    ['GET', /^\/admin\/ui\/identity-pages\?limit=100$/],
-    ['GET', /^\/admin\/ui\/policies\/([0-9a-f-]{36})$/],
-    ['DELETE', /^\/admin\/ui\/policies\/([0-9a-f-]{36})$/],
-    ['GET', /^\/admin\/ui\/identities\/([0-9a-f-]{36})$/],
-    ['GET', /^\/admin\/ui\/identities\/([0-9a-f-]{36})\/deletion-review$/],
-    ['DELETE', /^\/admin\/ui\/identities\/([0-9a-f-]{36})$/],
-    ['PUT', /^\/admin\/credentials\/(AKIA[A-Z0-9]{16})$/],
-    ['POST', /^\/admin\/credentials\/(AKIA[A-Z0-9]{16})\/policies$/],
-  ] as const
-  const rule = allowed.find(([verb, pattern]) => verb === method && pattern.test(path))
+/** Declared normal operations for fixture setup, race and verification; targets must be registered with the right kind. */
+const helperRoutes: readonly { method: Method; pattern: RegExp; target?: 'policy' | 'identity' | 'access-key' }[] = [
+  { method: 'POST', pattern: /^\/admin\/ui\/policies$/ },
+  { method: 'POST', pattern: /^\/admin\/credentials$/ },
+  { method: 'GET', pattern: /^\/admin\/ui\/policies\?limit=100$/ },
+  { method: 'GET', pattern: /^\/admin\/ui\/identity-pages\?limit=100$/ },
+  { method: 'GET', pattern: /^\/admin\/ui\/policies\/([0-9a-f-]{36})$/, target: 'policy' },
+  { method: 'DELETE', pattern: /^\/admin\/ui\/policies\/([0-9a-f-]{36})$/, target: 'policy' },
+  { method: 'GET', pattern: /^\/admin\/ui\/identities\/([0-9a-f-]{36})$/, target: 'identity' },
+  { method: 'GET', pattern: /^\/admin\/ui\/identities\/([0-9a-f-]{36})\/deletion-review$/, target: 'identity' },
+  { method: 'DELETE', pattern: /^\/admin\/ui\/identities\/([0-9a-f-]{36})$/, target: 'identity' },
+  { method: 'PUT', pattern: /^\/admin\/credentials\/(AKIA[A-Z0-9]{16})$/, target: 'access-key' },
+  { method: 'POST', pattern: /^\/admin\/credentials\/(AKIA[A-Z0-9]{16})\/policies$/, target: 'access-key' },
+]
+
+/** Normal declared operations. Never logs; returns parsed JSON only. Bearer admin key: no CSRF token is needed. */
+async function helper(ledger: Ledger, method: Method, path: string, body?: unknown, phase: 'workflow' | 'cleanup' = 'workflow'): Promise<HelperResult> {
+  const rule = helperRoutes.find(candidate => candidate.method === method && candidate.pattern.test(path))
   check(rule !== undefined, 'helper-operation-not-allowlisted')
-  const target = rule[1].exec(path)?.[1]
-  if (target !== undefined) check(uuidPattern.test(target) ? ledger.owns(target) : ledger.ownsName(target), 'helper-target-not-owned')
-  const response = await fetch(`${controlOrigin}${path}`, {
-    method,
-    headers: { authorization: `Bearer ${adminKey}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(helperTimeoutMs),
+  const target = rule.pattern.exec(path)?.[1]
+  if (rule.target !== undefined) check(target !== undefined && (rule.target === 'access-key' ? ledger.ownsKey(target) : ledger.ownsId(target, rule.target)), 'helper-target-not-owned')
+  return ledger.track(phase, async signal => {
+    const response = await fetch(`${controlOrigin}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${adminKey}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    })
+    const text = await response.text()
+    let parsed: unknown = null
+    try { parsed = text ? JSON.parse(text) : null } catch { parsed = null }
+    return { status: response.status, body: parsed }
   })
-  const text = await response.text()
-  let parsed: unknown = null
-  try { parsed = text ? JSON.parse(text) : null } catch { parsed = null }
-  return { status: response.status, body: parsed }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Browser write gate. Every non-GET request the page makes is held at the route and checked against an explicit grant
+// (method, path built from a ledger UUID of the expected kind, and for creates the declared body) BEFORE it is sent.
+// Anything else is aborted and fails the step. Requests are continued unmodified; responses are never gated.
+// ---------------------------------------------------------------------------------------------------------------
+
+type Grant = { method: 'POST' | 'DELETE'; path: string; body?: (value: unknown) => boolean }
+/** Non-mutating POSTs the UI needs: session login and policy draft validation. */
+const readOnlyPosts = new Set(['/admin/session/login', '/admin/ui/policies/validate'])
+
+async function installWriteGate(page: Page) {
+  const state = { grants: [] as Grant[], violations: 0, stopped: false }
+  await page.route(() => true, async route => {
+    const request = route.request()
+    if (state.stopped) return route.abort('blockedbyclient')
+    const method = request.method()
+    if (method === 'GET' || method === 'HEAD') return route.continue()
+    const url = new URL(request.url())
+    const path = url.origin === browserOrigin ? url.pathname : ''
+    if (method === 'POST' && readOnlyPosts.has(path)) return route.continue()
+    let body: unknown = null
+    try { body = request.postDataJSON() } catch { body = null }
+    const granted = state.grants.some(grant => grant.method === method && grant.path === path && url.search === '' && (grant.body === undefined || grant.body(body)))
+    if (!granted) {
+      state.violations += 1
+      return route.abort('blockedbyclient')
+    }
+    return route.continue()
+  })
+  return state
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -159,6 +256,19 @@ async function tokenMatches(entries: readonly Entry[], deleteEntry: Entry, readP
   return typeof issued === 'string' && /^[0-9a-fA-F]{64}$/.test(issued) && sent === issued
 }
 
+/** The identity confirmation description (src/features/identities/identity-review.ts) for untruncated reviews. */
+const stsReviewDescription = (when: string) => `Deletes each selected identity through the reviewed audited operation. Completed deletions are not rolled back if a later item fails. Counts come from the review${when}. Active STS sessions are those unexpired at review time; they are not part of the freshness check, and sessions issued after review are also removed.`
+
+/** After a run, focus must be on the result region or on a still-enabled "Delete selected (N)" trigger; nothing else counts. */
+function focusOnResultOrEnabledTrigger(page: Page) {
+  return page.evaluate(() => {
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement) || active === document.body) return false
+    if (active.getAttribute('role') === 'status' && /\bdeleted\b/.test(active.textContent ?? '')) return true
+    return active instanceof HTMLButtonElement && !active.disabled && /^Delete selected \(\d+\)$/.test(active.textContent?.trim() ?? '')
+  })
+}
+
 async function statusOf(entry: Entry) { return (await entry.request.response())?.status() ?? 0 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -186,23 +296,25 @@ const isPolicyCandidate = (policy: PolicyPage['items'][number]) => policy.deleta
 const isIdentityCandidate = (identity: Identity) => identity.access_mode === 'virtual' && identity.virtual_bucket_count === 0
 
 async function createPolicyFixture(ledger: Ledger, alias: string, name: string) {
+  ledger.intend('policy', alias, name)
   const created = await helper(ledger, 'POST', '/admin/ui/policies', { name, description: 'UI cleanup smoke fixture', document: JSON.parse(allowDocument) })
   check(created.status === 201, `fixture-policy-create-${alias}`)
   const detail = created.body as PolicyDetail
-  return ledger.register('policy', alias, detail.policy?.id, detail.policy?.name)
+  return ledger.register('policy', alias, detail.policy?.id, detail.policy?.name, detail.policy?.name)
 }
 
 async function createIdentityFixture(ledger: Ledger, alias: string, azureAccount: string) {
-  // Minimal metadata-only virtual identity: managed identity, no azure_key, no s3_access_key (the server generates the key).
+  ledger.intend('identity', alias, azureAccount)
+  // Minimal metadata-only virtual identity: managed identity, no Azure key, and no S3 access key (the server generates it).
   const created = await helper(ledger, 'POST', '/admin/credentials', { azure_account: azureAccount, use_managed_identity: true, access_mode: 'virtual' })
   check(created.status === 201, `fixture-identity-create-${alias}`)
   // The one-time secret in this response is never read or kept; only the stable id and access key are registered.
-  const body = created.body as { credential_id?: unknown; s3_access_key?: unknown }
-  return ledger.register('identity', alias, body.credential_id, body.s3_access_key)
+  const body = created.body as { credential_id?: unknown; s3_access_key?: unknown; azure_account?: unknown }
+  return ledger.register('identity', alias, body.credential_id, body.s3_access_key, body.azure_account)
 }
 
-async function policyGone(ledger: Ledger, id: string) { return (await helper(ledger, 'GET', policyPath(id))).status === 404 }
-async function identityGone(ledger: Ledger, id: string) { return (await helper(ledger, 'GET', identityPath(id))).status === 404 }
+async function policyGone(ledger: Ledger, id: string, phase: 'workflow' | 'cleanup' = 'workflow') { return (await helper(ledger, 'GET', policyPath(id), undefined, phase)).status === 404 }
+async function identityGone(ledger: Ledger, id: string, phase: 'workflow' | 'cleanup' = 'workflow') { return (await helper(ledger, 'GET', identityPath(id), undefined, phase)).status === 404 }
 
 /** Comparable, non-secret state of a sentinel fixture. */
 async function sentinelState(ledger: Ledger, fixture: Fixture) {
@@ -218,33 +330,57 @@ async function sentinelState(ledger: Ledger, fixture: Fixture) {
   return JSON.stringify([identity.credential_id, identity.enabled, identity.virtual_bucket_count, identity.policy_attachment_count, identity.access_mode])
 }
 
-/** Removes every registered fixture through normal reviewed deletes (identities first), then proves absence. */
+/** Policy attachments this run may have created for an identity: [confirmed, confirmed + outcome unknown]. */
+function expectedAttachments(ledger: Ledger, alias: string) {
+  const edges = [...(ledger.attachments.get(alias)?.values() ?? [])]
+  return [edges.filter(state => state === 'attached').length, edges.length] as const
+}
+
+/**
+ * Removes every registered fixture through normal reviewed deletes (identities first), then proves absence. Before each
+ * delete the returned object must be exactly the registered fixture with only known run-owned dependencies; any other
+ * state stops that fixture (it is reported, never removed on the strength of a fresh review). Bounded by the cleanup budget.
+ */
 async function reconcileLedger(ledger: Ledger) {
-  const failures: string[] = []
+  const leftovers = new Set(ledger.unresolved().map(alias => `${alias}:unresolved`))
+  const blocked = new Set<string>()
   for (const fixture of ledger.fixtures.filter(item => item.kind === 'identity')) {
     try {
-      const review = await helper(ledger, 'GET', reviewPath(fixture.id))
+      const projection = await helper(ledger, 'GET', identityPath(fixture.id), undefined, 'cleanup')
+      if (projection.status === 404) continue
+      const seen = projection.body as Identity | null
+      if (projection.status !== 200 || seen?.credential_id !== fixture.id || seen.s3_access_key !== fixture.name || seen.access_mode !== 'virtual' || seen.virtual_bucket_count !== 0) { blocked.add(fixture.alias); continue }
+      const review = await helper(ledger, 'GET', reviewPath(fixture.id), undefined, 'cleanup')
       if (review.status === 404) continue
-      const token = (review.body as IdentityReview | null)?.impact_token
-      const removed = review.status === 200 && typeof token === 'string' ? await helper(ledger, 'DELETE', identityPath(fixture.id), { expected_impact_token: token }) : null
-      if (!removed || ![204, 404].includes(removed.status)) failures.push(fixture.alias)
-    } catch { failures.push(fixture.alias) }
+      const read = review.body as IdentityReview | null
+      const [minimum, maximum] = expectedAttachments(ledger, fixture.alias)
+      const known = review.status === 200 && read !== null && read.credential_id === fixture.id && read.deletable && !read.truncated
+        && read.virtual_bucket_count === 0 && read.scoped_bucket_policy_count === 0 && read.blocking_role_count === 0 && read.active_sts_session_count === 0
+        && read.policy_attachment_count >= minimum && read.policy_attachment_count <= maximum
+      if (!known) { blocked.add(fixture.alias); continue }
+      const removed = await helper(ledger, 'DELETE', identityPath(fixture.id), { expected_impact_token: read.impact_token }, 'cleanup')
+      if (![204, 404].includes(removed.status)) blocked.add(fixture.alias)
+    } catch { blocked.add(fixture.alias) }
   }
   for (const fixture of ledger.fixtures.filter(item => item.kind === 'policy')) {
     try {
-      const detail = await helper(ledger, 'GET', policyPath(fixture.id))
+      const detail = await helper(ledger, 'GET', policyPath(fixture.id), undefined, 'cleanup')
       if (detail.status === 404) continue
       const read = detail.body as PolicyDetail | null
-      const removed = detail.status === 200 && read?.policy.name === fixture.name ? await helper(ledger, 'DELETE', policyPath(fixture.id), { expected_impact_token: read.impact_token }) : null
-      if (!removed || ![200, 404].includes(removed.status)) failures.push(fixture.alias)
-    } catch { failures.push(fixture.alias) }
+      const known = detail.status === 200 && read !== null && read.policy.id === fixture.id && read.policy.name === fixture.name && read.policy.deletable
+        && read.policy.credential_attachment_count === 0 && read.policy.role_attachment_count === 0
+      if (!known) { blocked.add(fixture.alias); continue }
+      const removed = await helper(ledger, 'DELETE', policyPath(fixture.id), { expected_impact_token: read.impact_token }, 'cleanup')
+      if (![200, 404].includes(removed.status)) blocked.add(fixture.alias)
+    } catch { blocked.add(fixture.alias) }
   }
   for (const fixture of ledger.fixtures) {
     try {
-      if (!(fixture.kind === 'policy' ? await policyGone(ledger, fixture.id) : await identityGone(ledger, fixture.id))) failures.push(fixture.alias)
-    } catch { failures.push(fixture.alias) }
+      if (!(fixture.kind === 'policy' ? await policyGone(ledger, fixture.id, 'cleanup') : await identityGone(ledger, fixture.id, 'cleanup'))) blocked.add(fixture.alias)
+    } catch { blocked.add(fixture.alias) }
   }
-  return [...new Set(failures)]
+  ledger.phase = 'closed'
+  return [...leftovers, ...blocked]
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -271,12 +407,24 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
 
     test('UICLEANUP-LIVE policy and identity cleanup, create and single delete on run-owned fixtures', async ({ page }) => {
       test.setTimeout(testTimeoutMs)
-      const ledger = new Ledger()
+      const ledger = new Ledger(viewport)
       const suffix = randomUUID().replace(/-/g, '').slice(0, 8)
       const tag = viewport === 'desktop' ? 'd' : 'm'
       const policyName = (n: number) => `UiCleanup${suffix}${tag}${n}`
       const account = (n: number) => `uicln${suffix}${tag}${n}`
       const entries = recordRequests(page)
+      const gate = await installWriteGate(page)
+      /** Grants exactly these writes (built from ledger UUIDs of the stated kind) for the duration of one action. */
+      const granted = async <T>(grants: Grant[], action: () => Promise<T>) => {
+        gate.grants = grants
+        try { return await action() } finally { gate.grants = [] }
+      }
+      const deleteGrant = (kind: Kind, alias: string, route: 'reviewed' | 'legacy' = 'reviewed'): Grant => {
+        const fixture = ledger.get(alias)
+        check(fixture.kind === kind && (route === 'reviewed' || kind === 'identity'), `grant-${alias}`)
+        const path = route === 'legacy' ? `/admin/credentials/${fixture.name}` : kind === 'policy' ? policyPath(fixture.id) : identityPath(fixture.id)
+        return { method: 'DELETE', path, body: route === 'legacy' ? undefined : value => typeof (value as { expected_impact_token?: unknown } | null)?.expected_impact_token === 'string' }
+      }
       const sentinelsBefore = new Map<string, string>()
       let stage = 'PRE-isolation'
       let workflowFailure: Error | null = null
@@ -285,6 +433,7 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
         stage = id
         await test.step(id, async () => {
           try { await body() } catch (error) { if (error instanceof StageFailure) throw error; fail(id) }
+          check(gate.violations === 0, `${id}-browser-write-outside-grant`)
         })
         marker(viewport, id)
       }
@@ -320,13 +469,14 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           await dialog.getByLabel('Description').fill('UI cleanup smoke fixture')
           await dialog.getByLabel('Policy document').fill(allowDocument)
           await dialog.getByRole('button', { name: 'Review change' }).click()
-          const [created] = await Promise.all([
+          ledger.intend('policy', 'P1', policyName(1))
+          const [created] = await granted([{ method: 'POST', path: '/admin/ui/policies', body: value => (value as { name?: unknown } | null)?.name === policyName(1) }], () => Promise.all([
             page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/admin/ui/policies'),
             dialog.getByRole('button', { name: 'Confirm change' }).click(),
-          ])
+          ]))
           check(created.status() === 201, 'A14-policy-create-status')
           const detail = await created.json() as PolicyDetail
-          ledger.register('policy', 'P1', detail.policy?.id, detail.policy?.name)
+          ledger.register('policy', 'P1', detail.policy?.id, detail.policy?.name, detail.policy?.name)
           await expect(page.getByRole('region', { name: 'Managed policy detail' })).toContainText(policyName(1))
           await page.getByRole('button', { name: 'Close dialog' }).click()
         })
@@ -394,9 +544,12 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           const dialog = page.getByRole('alertdialog', { name: 'Delete unattached policies' })
           const lines = await dialog.getByRole('listitem').allTextContents()
           confirmedPolicies = lines.map(line => line.replace(/: 0 identity attachments, 0 role attachments$/, ''))
-          check(confirmedPolicies.length === 4 && [2, 3, 4, 6].every(n => confirmedPolicies.includes(policyName(n))), 'A3-policy-confirmed-set')
+          check(confirmedPolicies.length === 4 && owned(confirmedPolicies) && [2, 3, 4, 6].every(n => confirmedPolicies.includes(policyName(n))), 'A3-policy-confirmed-set')
+          // Legacy attach (201, or 200 when already attached); the result is observed only through the attachment counts.
+          ledger.attachments.set('I2', new Map([['P2', 'indeterminate']]))
           const attach = await helper(ledger, 'POST', `/admin/credentials/${ledger.get('I2').name}/policies`, { policy_name: ledger.get('P2').name })
           check([200, 201].includes(attach.status), 'A4-policy-race-attach')
+          ledger.attachments.set('I2', new Map([['P2', 'attached']]))
           const p6 = ledger.get('P6')
           const detail = await helper(ledger, 'GET', policyPath(p6.id))
           check(detail.status === 200, 'A8-policy-race-read')
@@ -404,7 +557,11 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           check(removed.status === 200, 'A8-policy-race-remove')
           policyRunStart = entries.length
           const started = Date.now()
-          await dialog.getByRole('button', { name: 'Delete 4 policies' }).click()
+          // The run may delete only the confirmed run-owned policies; anything else is aborted before it is sent.
+          await granted([2, 3, 4, 6].map(n => deleteGrant('policy', `P${n}`)), async () => {
+            await dialog.getByRole('button', { name: 'Delete 4 policies' }).click()
+            await expect(page.getByRole('status').filter({ hasText: 'deleted' })).toContainText('2 deleted, 1 failed, 0 need verification, 1 already deleted.')
+          })
           const result = page.getByRole('status').filter({ hasText: 'deleted' })
           await expect(result).toContainText('2 deleted, 1 failed, 0 need verification, 1 already deleted.')
           await expect(result.getByRole('listitem')).toHaveText([`${policyName(2)}: no longer an unattached cleanup candidate`])
@@ -449,7 +606,7 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
         })
 
         await step('A9-policy-result-focus', async () => {
-          await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true)
+          await expect.poll(() => focusOnResultOrEnabledTrigger(page)).toBe(true)
           // The failed policy is no longer a candidate, so nothing stays selected and nothing restarts by itself.
           const settled = entries.length
           await page.waitForTimeout(1_000)
@@ -472,10 +629,10 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           await page.getByRole('dialog', { name: `Delete ${p1.name}` }).getByRole('button', { name: 'Cancel' }).click()
           check(!since(mark).some(entry => entry.method === 'DELETE'), 'A14-policy-single-delete-cancel')
           dialog = await review()
-          const [removed] = await Promise.all([
+          const [removed] = await granted([deleteGrant('policy', 'P1')], () => Promise.all([
             page.waitForResponse(response => response.request().method() === 'DELETE' && new URL(response.url()).pathname === policyPath(p1.id)),
             dialog.getByRole('button', { name: `Delete ${p1.name}` }).click(),
-          ])
+          ]))
           check(removed.status() === 200, 'A14-policy-single-delete-status')
           check(await policyGone(ledger, p1.id), 'A14-policy-single-delete-absent')
           check(await sentinelState(ledger, ledger.get('P5')) === sentinelsBefore.get('P5'), 'A14-policy-unrelated-survives')
@@ -491,14 +648,20 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           const dialog = page.getByRole('dialog', { name: 'Create S3 identity' })
           await dialog.getByLabel('Azure account').fill(account(1))
           await dialog.getByLabel('Mode', { exact: true }).selectOption('virtual')
-          const [created] = await Promise.all([
+          ledger.intend('identity', 'I1', account(1))
+          // The UI must send a managed-identity virtual identity for exactly this account and never choose an access key.
+          const createGrant: Grant = { method: 'POST', path: '/admin/credentials', body: value => {
+            const sent = value as { azure_account?: unknown; access_mode?: unknown; use_managed_identity?: unknown; s3_access_key?: unknown; azure_key?: unknown } | null
+            return sent?.azure_account === account(1) && sent.access_mode === 'virtual' && sent.use_managed_identity !== false && !sent.s3_access_key && !sent.azure_key
+          } }
+          const [created] = await granted([createGrant], () => Promise.all([
             page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/admin/credentials'),
             dialog.getByRole('button', { name: 'Create identity', exact: true }).click(),
-          ])
+          ]))
           check(created.status() === 201, 'A14-identity-create-status')
           // Only the stable id and access key are kept; the one-time secret is acknowledged and dismissed unread.
-          const body = await created.json() as { credential_id?: unknown; s3_access_key?: unknown }
-          ledger.register('identity', 'I1', body.credential_id, body.s3_access_key)
+          const body = await created.json() as { credential_id?: unknown; s3_access_key?: unknown; azure_account?: unknown }
+          ledger.register('identity', 'I1', body.credential_id, body.s3_access_key, body.azure_account)
           const oneTime = page.getByRole('dialog', { name: 'One-time S3 credentials' }).or(page.getByRole('alertdialog', { name: 'One-time S3 credentials' }))
           await expect(oneTime).toBeVisible()
           await page.getByRole('button', { name: /stored (this|these) securely/i }).click()
@@ -578,16 +741,32 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           }
           check(maxReviewBytes > 0 && maxReviewBytes <= reviewPayloadBudget, 'A5-identity-review-payload-budget')
           await expect(identityDialog.getByRole('listitem').filter({ hasText: ledger.get('I2').name })).toContainText('0 mappings, 1 policy attachments, 0 scoped bucket policies, 0 active STS sessions, 0 blocking IAM roles')
-          await expect(identityDialog).toContainText('Counts come from the review')
-          await expect(identityDialog).toContainText('Active STS sessions are those unexpired at review time')
+          // The full freshness and STS description, with the review time(s) the successful reviews actually returned.
+          const times: string[] = []
+          for (const entry of reviews) {
+            const response = await entry.request.response()
+            if (response?.status() !== 200) continue
+            const read = await response.json() as IdentityReview
+            check(!read.truncated, 'A5-identity-review-untruncated')
+            times.push(read.evaluated_at)
+          }
+          times.sort()
+          check(times.length === 3, 'A5-identity-review-times')
+          const when = times[0] === times[times.length - 1] ? ` at ${times[0]}` : ` between ${times[0]} and ${times[times.length - 1]}`
+          await expect(identityDialog.getByText(stsReviewDescription(when), { exact: true })).toBeVisible()
+          // The frozen confirmation lists only run-owned identities, re-checked right before confirming.
+          const listed = await identityDialog.locator('li code').allTextContents()
+          check(listed.length === 4 && owned(listed) && ['I2', 'I3', 'I4', 'I6'].every(alias => listed.includes(ledger.get(alias).name)), 'A5-identity-confirmed-set')
           // I4 changes through an ordinary update while the confirmation is open (A6).
           const update = await helper(ledger, 'PUT', `/admin/credentials/${ledger.get('I4').name}`, { enabled: false })
           check(update.status === 200, 'A6-identity-race-update')
           identityRunStart = entries.length
           const started = Date.now()
-          await identityDialog.getByRole('button', { name: 'Delete 3 identities' }).click()
           const result = page.getByRole('status').filter({ hasText: 'deleted' })
-          await expect(result).toContainText('3 deleted, 1 failed, 0 need verification.')
+          await granted(['I2', 'I3', 'I4', 'I6'].map(alias => deleteGrant('identity', alias)), async () => {
+            await identityDialog.getByRole('button', { name: 'Delete 3 identities' }).click()
+            await expect(result).toContainText('3 deleted, 1 failed, 0 need verification.')
+          })
           identityRunMs = Date.now() - started
           await expect(identityDialog).toHaveCount(0)
           const run = since(identityRunStart).filter(entry => entry.path.startsWith('/admin/ui/identities/') || entry.path.startsWith('/admin/credentials'))
@@ -618,8 +797,12 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           const i4 = ledger.get('I4')
           const mark = entries.length
           await identityTrigger(1).click()
-          await identityDialog.getByRole('button', { name: 'Delete 1 identities' }).click()
-          await expect(page.getByRole('status').filter({ hasText: 'deleted' })).toContainText('1 deleted, 0 failed, 0 need verification.')
+          const listed = await identityDialog.locator('li code').allTextContents()
+          check(listed.length === 1 && listed[0] === i4.name, 'A6-identity-retry-confirmed-set')
+          await granted([deleteGrant('identity', 'I4')], async () => {
+            await identityDialog.getByRole('button', { name: 'Delete 1 identities' }).click()
+            await expect(page.getByRole('status').filter({ hasText: 'deleted' })).toContainText('1 deleted, 0 failed, 0 need verification.')
+          })
           const retry = since(mark).filter(entry => entry.path.startsWith(identityPath(i4.id)))
           check(retry.map(entry => `${entry.method} ${entry.path}`).join() === [`GET ${reviewPath(i4.id)}`, `DELETE ${identityPath(i4.id)}`].join(), 'A6-identity-retry-fresh-review')
           check(await statusOf(retry[1]) === 204 && await tokenMatches(entries, retry[1], reviewPath(i4.id)), 'A6-identity-retry-delete')
@@ -627,7 +810,7 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
         })
 
         await step('A9-identity-result-focus', async () => {
-          await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true)
+          await expect.poll(() => focusOnResultOrEnabledTrigger(page)).toBe(true)
           // Bulk cleanup never used the legacy delete, a projection re-read or a dependency list.
           check(!since(identityOpen).some(entry => entry.path.startsWith('/admin/credentials/') || (entry.method === 'GET' && /\/admin\/ui\/identities\/[^/]+(\/policies)?$/.test(entry.path))), 'A9-identity-no-legacy-or-extra-reads')
         })
@@ -642,10 +825,10 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           check(!since(mark).some(entry => entry.method === 'DELETE'), 'A14-identity-single-delete-cancel')
           await page.getByRole('button', { name: `Delete ${i1.name}`, exact: true }).click()
           dialog = page.getByRole('alertdialog', { name: 'Delete identity' })
-          const [removed] = await Promise.all([
+          const [removed] = await granted([deleteGrant('identity', 'I1', 'legacy')], () => Promise.all([
             page.waitForResponse(response => response.request().method() === 'DELETE' && new URL(response.url()).pathname === `/admin/credentials/${i1.name}`),
             dialog.getByRole('button', { name: `Delete ${i1.name}`, exact: true }).click(),
-          ])
+          ]))
           check(removed.status() === 204, 'A14-identity-single-delete-status')
           check(await identityGone(ledger, i1.id), 'A14-identity-single-delete-absent')
         })
@@ -670,7 +853,11 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
         workflowFailure = error instanceof StageFailure ? error : new Error(`Live cleanup smoke failed at ${stage}; diagnostics suppressed`)
       } finally {
         clearTimeout(deadline)
-        // Stop all browser activity of this run before reconciling the ledger.
+        // Stop barrier before reconciliation: the browser may start nothing more, new workflow helper requests are refused,
+        // in-flight ones are aborted and awaited. An aborted request may still have executed; reconciliation re-reads.
+        gate.stopped = true
+        gate.grants = []
+        await ledger.stopWorkflow()
         await page.close().catch(() => {})
         let leftovers: string[] = []
         try { leftovers = await reconcileLedger(ledger) } catch { leftovers = ['ledger'] }
