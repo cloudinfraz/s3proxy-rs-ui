@@ -27,8 +27,8 @@ describe('API architecture boundary', () => {
     const operationIds = contents.flatMap(file => [...file.source.matchAll(/invokeOperation\(['"]([^'"]+)['"]/g)].map(match => match[1]))
     const unknown = operationIds.filter(operationId => !(operationId in operationMetadata))
     // US4 (#191): +1 invocation and +1 operation id, getAdminPolicyCleanupSummary on Managed policies.
-    expect(operationIds).toHaveLength(75)
-    expect(new Set(operationIds).size).toBe(65)
+    expect(operationIds).toHaveLength(77)
+    expect(new Set(operationIds).size).toBe(66)
     expect(unknown).toEqual([])
   })
 
