@@ -1,14 +1,16 @@
 import { useId, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Eye, Plus, Trash2 } from 'lucide-react'
 import { invokeOperation } from '../../api/operations'
 import { DataTable, DestructiveDialog, DialogFlow, ErrorBanner, RefreshButton } from '../../components/control'
+import { ExactFinder } from '../find/exact-finder'
 import { batchOperationLimit } from '../operations/batch'
 import { CleanupProgress, CleanupResult } from '../operations/cleanup-run'
 import { useCursorHistory } from '../lifecycle/use-cursor-history'
 import { createdPolicyNoticeText, limitReachedText, noCandidatesText, otherPagesHint, pageSummaryText, partialSelectionText, runLimitText, serverCleanupCount, serverTotalText, summarizePolicies } from './cleanup-summary'
 import { policyCleanupCapability } from './policy-cleanup-capability'
-import { policyKeys, type PolicySummary } from './policy-state'
+import { findPolicyByName, isPolicyName, policyNameInputPattern, policyNameInvalidText, policyNameMaxLength, policyNameRule, policyNotFoundText } from './policy-lookup'
+import { policyKeys, type PolicyDetail, type PolicySummary } from './policy-state'
 import ManagedPolicyDetail from './ManagedPolicyDetail'
 import PolicyDialog from './PolicyDialog'
 import { usePolicyCleanup } from './use-policy-cleanup'
@@ -35,8 +37,11 @@ export default function ManagedPolicies() {
   const serverCount = useQuery({ queryKey: policyKeys.cleanupSummary, enabled: filtered && policyCleanupCapability.serverCount, queryFn: async ({ signal }) => serverCleanupCount(await invokeOperation('getAdminPolicyCleanupSummary', { signal })) })
   // Decided from the current query state: after a later failed or invalid read the cached total is stale, so it is not shown.
   const total = filtered && serverCount.isSuccess ? serverTotalText(serverCount.data) : null
+  const client = useQueryClient()
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const detail = useQuery({ queryKey: policyKeys.managedDetail(selectedId ?? ''), enabled: selectedId !== null, queryFn: ({ signal }) => invokeOperation('getAdminPolicy', { parameters: { path: { policy_id: selectedId! } }, signal }) })
+  // A detail seeded by the exact finder is fresh: opening it must not read it a second time.
+  const [seededId, setSeededId] = useState<string | null>(null)
+  const detail = useQuery({ queryKey: policyKeys.managedDetail(selectedId ?? ''), enabled: selectedId !== null, staleTime: selectedId !== null && selectedId === seededId ? Infinity : 0, queryFn: ({ signal }) => invokeOperation('getAdminPolicy', { parameters: { path: { policy_id: selectedId! } }, signal }) })
   const [operation, setOperation] = useState<PolicyOperation | null>(null)
   const [createdName, setCreatedName] = useState<string | null>(null)
   // After a run the filtered view restarts at its first page; the refetch then updates the list and the total (FR-062).
@@ -50,7 +55,12 @@ export default function ManagedPolicies() {
 
   const createdNotice = createdName === null ? null : createdPolicyNoticeText(createdName)
 
-  function select(policy: PolicySummary) { setSelectedId(policy.id); setOperation(null); setCreatedName(null) }
+  function select(policy: PolicySummary) { setSeededId(null); setSelectedId(policy.id); setOperation(null); setCreatedName(null) }
+  function openFound(found: PolicyDetail) {
+    client.setQueryData(policyKeys.managedDetail(found.policy.id), found)
+    select(found.policy); setSeededId(found.policy.id)
+    return `Policy "${found.policy.name}" found. Its detail is open.`
+  }
   function changeView(next: PolicyView) {
     if (next === view) return
     cleanup.clearSelection()
@@ -60,6 +70,7 @@ export default function ManagedPolicies() {
 
   return <section className="policy-section" aria-labelledby="managed-policy-title">
     <div className="section-heading"><div><h2 id="managed-policy-title">Managed policies</h2><p>Names are immutable after creation. Permission changes affect attached identities and active role sessions.</p></div><div className="page-actions"><RefreshButton pending={policies.isFetching || detail.isFetching || (filtered && serverCount.isFetching)} refresh={() => { void policies.refetch(); if (selectedId) void detail.refetch(); if (filtered && policyCleanupCapability.serverCount) void serverCount.refetch() }} />{cleanup.candidates.length > 0 && <button type="button" aria-describedby={described} onClick={cleanup.selectUnattached}>Select unattached</button>}<button className="danger" disabled={cleanup.selected.length === 0 || cleanup.pending} onClick={() => { setCreatedName(null); cleanup.openDialog() }}><Trash2 size={16} />Delete selected ({cleanup.selected.length})</button><button ref={createButton} className="primary" onClick={() => { setCreatedName(null); setOperation('create') }}><Plus size={16} />Create policy</button></div></div>
+    <ExactFinder label="Find policy by exact name" pattern={policyNameInputPattern} maxLength={policyNameMaxLength} rule={policyNameRule} invalidText={policyNameInvalidText} notFoundText={policyNotFoundText} validate={isPolicyName} lookup={findPolicyByName} onFound={openFound} />
     {policyCleanupCapability.unattachedFilter && <div className="scope-switch" role="group" aria-label="Managed policy view"><button type="button" className={view === 'all' ? 'active' : ''} aria-pressed={view === 'all'} disabled={cleanup.pending} onClick={() => changeView('all')}>All</button><button type="button" className={view === 'unattached' ? 'active' : ''} aria-pressed={view === 'unattached'} disabled={cleanup.pending} onClick={() => changeView('unattached')}>Unattached only</button></div>}
     <div className="policy-create-notice" aria-live="polite" aria-atomic="true">{createdNotice && <p className="policy-notice">{createdNotice}</p>}</div>
     {policies.isError && <ErrorBanner error={policies.error} retry={() => { void policies.refetch() }} />}
