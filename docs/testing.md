@@ -67,11 +67,15 @@ them or widen the exclusions to make a change pass; add tests instead.
 - **Deploy**: `npm run test:deploy` runs `node --test scripts/deploy/*.test.mjs`
   and `scripts/deploy/render-ui-manifest.test.sh`. It covers the manifest
   renderer, health probes, the runtime/digest verifier, the AKS Job wrappers
-  (including the live-Job interlocks), and workflow security rules.
+  (including the live-Job interlocks, the live profile selection, and the exact
+  default and cleanup-smoke pass gates, run against a stubbed `kubectl`), and workflow
+  security rules.
 - **Release**: `npm run test:release` runs `node --test scripts/release/*.test.mjs`:
   release preparation and source verification, the validation scripts, and
   `browser-quality.test.mjs`, which asserts that the Playwright configs and CI
   keep their fixed scope, retry-free settings, artifact policy, and no axe rule exclusions.
+  `live-profile.test.mjs` lists the live suite per profile (no test runs) and checks
+  the cleanup spec's output, deadline, and ownership rules at source level.
 - **API generator**: `node --test scripts/api/generate-operations.test.mjs`
   (not part of `npm test`; run it whenever you touch the generator).
 
@@ -185,6 +189,96 @@ interlock for one approved invocation, not standing authorization: never put it
 in a workflow, shell profile, or persistent secret. Full procedure:
 [deployment.md](deployment.md#dev-aks-live-authorization-job).
 
+The live config accepts exactly two profiles through `UI_E2E_LIVE_PROFILE`:
+`default` (the scope above; also the value when the variable is unset) and
+`cleanup-smoke` (below). Any other value, including an empty one, and
+`cleanup-smoke` combined with `UI_E2E_BACKEND_COORDINATED` (any value) fail closed:
+the config refuses to load and the wrapper exits before any cluster command. The
+wrapper forwards the validated profile and its run ID to the Job. It exposes no
+grep, config, or expected-pass override.
+
+### Cleanup smoke profile
+
+`UI_E2E_LIVE_PROFILE=cleanup-smoke make aks-ui-live-test-job` runs only
+`e2e/live/cleanup-live.spec.ts` (tests tagged `UICLEANUP-LIVE`): one scenario on the
+desktop and one on the mobile viewport, one worker, no retries, trace, screenshot and
+video off, output under `/tmp/s3proxy-ui-live-cleanup-results`, `preserveOutput: 'never'`.
+It needs a live-test image built from a revision that contains this profile; an older
+image runs the default scope instead and the wrapper rejects its log. The same
+approval phrase and every interlock of the default run apply. Running it needs a
+separate approval for that specific invocation, like any live run.
+
+**Gate.** The wrapper requires exactly **two** passes (desktop, mobile), no failed,
+skipped, flaky, interrupted, or not-run tests, no test of another profile in the
+log, and the fixed step manifest: every step below exactly once per viewport, each
+marker carrying this run's ID, plus one metric line per viewport. Missing, duplicate,
+foreign, or mismatched step IDs fail the run. The default profile still requires
+exactly four passes and rejects a log that contains cleanup markers.
+
+**Fixtures.** Each viewport keeps its own ledger of the stable UUIDs of the fixtures
+it creates: at most 7 managed policies and 6 metadata-only virtual identities (managed
+identity, no Azure key, no mappings, no containers, no S3 objects). One policy and one
+identity are created through the visible UI; the others through the declared normal
+operations. Helper calls are restricted to an allowlist of declared operations and to
+ledger-registered IDs; their only list reads are the bounded first pages
+(`limit=100`), never a page walk. Bulk selection is used only after proving that every
+selectable candidate on the page is run-owned.
+
+**Isolation precondition.** Before creating anything, the first policy page and the
+first identity page must each be the only page, hold room for the fixtures, and
+contain **no** cleanup candidate (unattached deletable policy, virtual identity
+without mappings) that this run does not own. Otherwise the smoke stops at
+`PRE-isolation` with no mutation. A shared dev environment that does not meet this
+needs an isolated, disposable metadata dataset first; the smoke never selects or
+deletes a candidate it did not create.
+
+**Steps per viewport** (IDs from the plan's acceptance matrix):
+
+| Step | What is real (L) |
+| --- | --- |
+| `PRE-isolation` | Precondition above; helper fixtures; sentinel snapshots |
+| `A14-policy-create`, `A14-identity-create` | Old create dialogs; the one-time S3 secret is acknowledged unread |
+| `A1-policy-page-scope`, `A1-identity-page-scope` | "on this page" counts and categories, `Up to 20 per run`, no other-pages hint, ownership-checked bulk selection, owned sentinel left unselected |
+| `A2-policy-cancel`, `A2-identity-cancel` | Cancel sends no request and returns focus to the trigger; opening the identity confirmation reads only the reviews |
+| `A2-policy-refresh` | Refresh keeps valid selection and drops an owned policy removed meanwhile |
+| `A2-identity-view-transition` | Direct view hides the cleanup summary; returning clears the selection |
+| `A4-policy-recheck-refusal` | A run-owned attachment made while the confirmation is open: the recheck refuses it, no DELETE |
+| `A8-policy-already-gone`, `A8-identity-already-gone` | Owned fixture removed through a normal reviewed delete before the recheck/review: 404, no DELETE, reported as already deleted |
+| `A3-policy-reviewed-delete` | One authoritative read then at most one reviewed DELETE per policy, sequential, confirmed order, HTTP 200, token equal to the read (compared as a boolean), nothing sent for unselected policies, no page walk |
+| `A5-identity-reviewed-delete` | One deletion review per selected identity, all five counts (one positive attachment count), review time and STS text, review payload at most 1 KiB, one reviewed DELETE per eligible identity in order with its own review token, HTTP 204, attachment removed |
+| `A6-identity-stale-review`, `A6-identity-explicit-retry` | Ordinary update while the confirmation is open: 409, "changed since review", still present and selected, no automatic retry; an explicit retry reads a fresh review and deletes (204) |
+| `A9-policy-result-focus`, `A9-identity-result-focus` | After the run, focus is not on the document body; no automatic retry; bulk identity cleanup used no legacy delete, projection re-read, or dependency list |
+| `A14-policy-single-delete`, `A14-identity-single-delete` | Old single-delete dialogs: cancel sends nothing, confirm deletes (policy reviewed 200, identity legacy `deleteCredential` 204) |
+| `SENTINELS-unchanged` | Owned unselected sentinels are unchanged and never written by the browser |
+| `CLEANUP-ledger-reconciled` | Every ledger fixture removed through normal reviewed deletes and proven absent (404) |
+
+Each viewport has a 150 s workflow deadline and a 240 s test timeout, so both fit
+the existing 600 s Job deadline. Cleanup runs in `finally` after the page is closed,
+also after a failure or the workflow deadline; a failed reconciliation fails the
+test and names only fixture aliases.
+
+**Stays synthetic or unverified.** These are not exercised against the deployed
+backend by this profile and are never counted as deployed passes: every review
+unavailable and the report-only action (A12, existing mocked test returns 503 for each
+review); the role-blocked review (A12, no supported disposable role fixture); forced
+transport, timeout, or invalid-response failures and lost-response "need verification"
+outcomes (A7, A8); pending-response progress and focus while held, and leaving either
+page while a recheck, review, or delete is pending (A9, A10, A11: no response gating
+is approved); a policy 409 between its read and delete (A7); the 21st-selection
+refusal, 34/25-candidate distributions, multi-page and off-page readiness layouts
+(A1, A2: they need more than 20 or 100 fixtures); capped `10000+` counts, large STS
+sets, non-default `count_limit` rendering and malformed reviews (A13); enterprise-scale
+performance. Their existing evidence is the mocked browser and component tests.
+
+**Output.** The spec prints only fixed marker lines
+(`UICLEANUP-LIVE run=… viewport=… step=… result=passed`) and one
+`UICLEANUP-METRIC` line per viewport (request count, timing in ms, largest review
+payload in bytes). Failures are generic stage codes; tokens are compared only as a
+boolean and never printed. On success the wrapper writes `cleanup-summary.txt` (the
+marker and metric lines only) and `evidence.json`, and deletes the raw `job.log`; on
+failure `job.log` is kept with mode `0600` for the operator and must not be
+uploaded.
+
 ## Which suite proves what
 
 | Suite | Backend | Proves |
@@ -193,6 +287,7 @@ in a workflow, shell profile, or persistent secret. Full procedure:
 | Live | real, disposable, local | UI works with a real backend session and key lifecycle |
 | Deployed / anonymous Job | real, deployed | The released artifact serves correctly (headers, routes, checksum) |
 | AKS live Job | real, dev cluster | By default only `UI068-LIVE` (login, session, logout revocation) and `UI078-LIVE` (administrator-key lifecycle), with approval; not S3 allow/deny |
+| AKS live Job, `cleanup-smoke` profile | real, dev cluster | Policy and identity bulk cleanup, old create and single delete on run-owned metadata fixtures, desktop and mobile, with approval; the synthetic-only cases listed in [Cleanup smoke profile](#cleanup-smoke-profile) are not proven |
 
 ## What CI runs
 
@@ -245,6 +340,10 @@ each suite's test root, browser matrix, server, and artifact policy stay explici
   - `pass.txt`: written only on the Job `Complete` branch.
   - `evidence.json`: written after the result checks pass and before key revocation
     and cleanup, so none of these files proves that cleanup completed.
+  - With `UI_E2E_LIVE_PROFILE=cleanup-smoke` the files are created with mode `0600`;
+    on success `job.log` is replaced by `cleanup-summary.txt` (allowlisted marker and
+    metric lines only). A kept `job.log` from a failed run has the same handling rules
+    as above.
 
   On failure the wrapper only limits what it echoes to the terminal; filtering
   lines in a terminal is not redaction, and `job.log` stays on disk unfiltered. The

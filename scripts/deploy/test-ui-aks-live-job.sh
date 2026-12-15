@@ -10,6 +10,47 @@ EXPECTED_CLUSTER_UID="${EXPECTED_CLUSTER_UID:?set EXPECTED_CLUSTER_UID to the ku
   echo "ERROR: explicit user authorization is required for the credential-bearing AKS Job" >&2
   exit 1
 }
+# Allowlisted live profile, validated before any cluster operation. `default` keeps the historical scope and its
+# exact four-pass gate; `cleanup-smoke` runs only e2e/live/cleanup-live.spec.ts with its own fixed step manifest.
+LIVE_PROFILE="${UI_E2E_LIVE_PROFILE-default}"
+case "$LIVE_PROFILE" in
+  default | cleanup-smoke) ;;
+  *)
+    echo "ERROR: UI_E2E_LIVE_PROFILE must be default or cleanup-smoke" >&2
+    exit 1
+    ;;
+esac
+if [[ "$LIVE_PROFILE" == "cleanup-smoke" && -n "${UI_E2E_BACKEND_COORDINATED+set}" ]]; then
+  echo "ERROR: the cleanup-smoke profile cannot be combined with backend-coordinated selection" >&2
+  exit 1
+fi
+# The fixed cleanup-smoke manifest: every step must pass exactly once on each viewport (desktop, mobile).
+# Keep in the same order as cleanupSteps in e2e/live/cleanup-live.spec.ts (a script test compares them).
+CLEANUP_STEPS=(
+  PRE-isolation
+  A14-policy-create
+  A1-policy-page-scope
+  A2-policy-cancel
+  A2-policy-refresh
+  A4-policy-recheck-refusal
+  A8-policy-already-gone
+  A3-policy-reviewed-delete
+  A9-policy-result-focus
+  A14-policy-single-delete
+  A14-identity-create
+  A1-identity-page-scope
+  A2-identity-view-transition
+  A2-identity-cancel
+  A8-identity-already-gone
+  A5-identity-reviewed-delete
+  A6-identity-stale-review
+  A6-identity-explicit-retry
+  A9-identity-result-focus
+  A14-identity-single-delete
+  SENTINELS-unchanged
+  CLEANUP-ledger-reconciled
+)
+CLEANUP_VIEWPORTS=(desktop mobile)
 NAMESPACE="${S3PROXY_NAMESPACE:-s3proxy}"
 RUN_ID="$(date +%s)-$RANDOM"
 JOB_NAME="s3proxy-ui-live-test-$RUN_ID"
@@ -298,6 +339,8 @@ spec:
             - {name: UI_E2E_CONTROL_BASE_URL, value: "$CONTROL_BASE_URL"}
             - {name: UI_E2E_S3_ENDPOINT, value: "$S3_ENDPOINT"}
             - {name: UI_E2E_REMOTE_MUTATION_ALLOWED, value: "1"}
+            - {name: UI_E2E_LIVE_PROFILE, value: "$LIVE_PROFILE"}
+            - {name: UI_E2E_RUN_ID, value: "$RUN_ID"}
             - name: UI_E2E_ADMIN_KEY
               valueFrom:
                 secretKeyRef: {name: $ADMIN_KEY_SECRET, key: $ADMIN_KEY_FIELD}
@@ -326,6 +369,7 @@ for _ in {1..300}; do
 done
 
 log_file="$OUTPUT_DIR/job.log"
+[[ "$LIVE_PROFILE" == "default" ]] || umask 077
 kube logs "job/$JOB_NAME" --all-containers >"$log_file" 2>&1 || true
 if [[ "$result" != "complete" ]]; then
   grep -E '^(Running|  [0-9]+\)|  ✓|  ✘|[[:space:]]*[0-9]+ (passed|failed)|Error: Live)' "$log_file" >&2 || true
@@ -333,7 +377,9 @@ if [[ "$result" != "complete" ]]; then
   exit 1
 fi
 grep -E '[0-9]+ passed' "$log_file" >"$OUTPUT_DIR/pass.txt"
-[[ "$(grep -Eo '[0-9]+ passed' "$OUTPUT_DIR/pass.txt" | tail -1)" == "4 passed" ]] || {
+expected_passes="4 passed"
+[[ "$LIVE_PROFILE" == "default" ]] || expected_passes="${#CLEANUP_VIEWPORTS[@]} passed"
+[[ "$(grep -Eo '[0-9]+ passed' "$OUTPUT_DIR/pass.txt" | tail -1)" == "$expected_passes" ]] || {
   echo "ERROR: in-cluster live UI test omitted pass evidence" >&2
   exit 1
 }
@@ -342,11 +388,48 @@ grep -E '[0-9]+ passed' "$log_file" >"$OUTPUT_DIR/pass.txt"
   exit 1
 }
 
-jq -n \
-  --arg image "$LIVE_TEST_IMAGE" \
-  --arg context "$EXPECTED_KUBE_CONTEXT" \
-  '{schema_version:1,image:$image,context:$context,result:"passed"}' \
-  >"$OUTPUT_DIR/evidence.json"
+# Cleanup smoke: only the fixed manifest for this run counts. Reject skips, flaky or interrupted results, missing,
+# duplicate, foreign or mismatched step ids, and any test of another profile in the same log.
+validate_cleanup_log() {
+  local log="$1" viewport step expected actual
+  ! grep -Eq '[0-9]+ (flaky|interrupted|did not run)' "$log" || return 1
+  ! grep -Eq 'UI0[0-9]{2}-LIVE' "$log" || return 1
+  for viewport in "${CLEANUP_VIEWPORTS[@]}"; do
+    [[ "$(grep -Ec "^  ✓ .* › $viewport › UICLEANUP-LIVE " "$log")" == "1" ]] || return 1
+    [[ "$(grep -Ec "^UICLEANUP-METRIC run=$RUN_ID viewport=$viewport policy_run_requests=[0-9]+ policy_run_ms=[0-9]+ identity_review_requests=[0-9]+ identity_run_ms=[0-9]+ max_review_bytes=[0-9]+$" "$log")" == "1" ]] || return 1
+  done
+  # Every line that mentions the profile tag must be an allowlisted marker, metric or passed title line.
+  ! grep -E 'UICLEANUP' "$log" | grep -Evq "^(UICLEANUP-LIVE run=$RUN_ID profile=cleanup-smoke viewport=(desktop|mobile) step=[A-Za-z0-9-]+ result=passed|UICLEANUP-METRIC run=$RUN_ID viewport=(desktop|mobile)( [a-z_]+=[0-9]+)+|  ✓ .* › (desktop|mobile) › UICLEANUP-LIVE .*)$" || return 1
+  expected="$(for viewport in "${CLEANUP_VIEWPORTS[@]}"; do for step in "${CLEANUP_STEPS[@]}"; do echo "$viewport:$step"; done; done | sort)"
+  actual="$(grep -E '^UICLEANUP-LIVE ' "$log" | sed -E 's/^UICLEANUP-LIVE run=[^ ]+ profile=cleanup-smoke viewport=([a-z]+) step=([A-Za-z0-9-]+) result=passed$/\1:\2/' | sort)"
+  [[ -n "$actual" && "$actual" == "$expected" ]]
+}
+if [[ "$LIVE_PROFILE" == "default" ]]; then
+  ! grep -q 'UICLEANUP' "$log_file" || {
+    echo "ERROR: default live run contained cleanup-smoke results" >&2
+    exit 1
+  }
+  jq -n \
+    --arg image "$LIVE_TEST_IMAGE" \
+    --arg context "$EXPECTED_KUBE_CONTEXT" \
+    '{schema_version:1,image:$image,context:$context,result:"passed"}' \
+    >"$OUTPUT_DIR/evidence.json"
+else
+  validate_cleanup_log "$log_file" || {
+    echo "ERROR: cleanup-smoke results did not match the fixed step manifest" >&2
+    exit 1
+  }
+  # Positive allowlist only: marker and metric lines. The raw log is removed once the summary is extracted.
+  grep -E '^UICLEANUP-(LIVE|METRIC) ' "$log_file" >"$OUTPUT_DIR/cleanup-summary.txt"
+  rm -f "$log_file"
+  jq -n \
+    --arg image "$LIVE_TEST_IMAGE" \
+    --arg context "$EXPECTED_KUBE_CONTEXT" \
+    --arg run_id "$RUN_ID" \
+    --argjson steps "$(( ${#CLEANUP_STEPS[@]} * ${#CLEANUP_VIEWPORTS[@]} ))" \
+    '{schema_version:1,image:$image,context:$context,profile:"cleanup-smoke",run_id:$run_id,steps:$steps,result:"passed"}' \
+    >"$OUTPUT_DIR/evidence.json"
+fi
 
 revoke_admin_key
 cleanup

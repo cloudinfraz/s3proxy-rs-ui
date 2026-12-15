@@ -37,3 +37,106 @@ test('backend-coordinated mode adds only UI077-LIVE to the default scope', () =>
   assert.deepEqual(run.titles.filter(title => !title.includes('UI077-LIVE')), defaultTitles)
   assert.deepEqual(run.titles.filter(title => title.includes('UI077-LIVE')).map(title => title.split(' › ')[0]), ['desktop', 'mobile'])
 })
+
+/** Loads the live config under the given environment in a separate process and returns its settings. */
+function load(env = {}) {
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', "const c = (await import('./e2e/config/playwright.live.config.ts')).default; console.log(JSON.stringify({ ...c, grep: c.grep?.source ?? null, hasWebServer: c.webServer !== undefined }))"], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
+  })
+  return { status: run.status, config: run.status === 0 ? JSON.parse(run.stdout) : null, output: run.stderr }
+}
+
+test('cleanup-smoke profile lists exactly the dedicated spec on desktop and mobile', () => {
+  const run = list({ UI_E2E_LIVE_PROFILE: 'cleanup-smoke' })
+  assert.equal(run.status, 0, run.output)
+  assert.deepEqual(run.titles, ['desktop', 'mobile'].map(viewport => `${viewport} › UICLEANUP-LIVE policy and identity cleanup, create and single delete on run-owned fixtures`))
+  assert.ok(run.output.split('\n').filter(line => / › /.test(line)).every(line => line.trim().startsWith('cleanup-live.spec.ts:')))
+})
+
+test('explicit default profile equals the implicit default and never lists the cleanup spec', () => {
+  for (const env of [{ UI_E2E_LIVE_PROFILE: 'default' }, { UI_E2E_LIVE_PROFILE: 'default', UI_E2E_BACKEND_COORDINATED: '1' }]) {
+    const run = list(env)
+    assert.equal(run.status, 0, run.output)
+    assert.ok(run.titles.length >= 4)
+    assert.ok(run.titles.every(title => !title.includes('UICLEANUP-LIVE')))
+  }
+  assert.deepEqual(list({ UI_E2E_LIVE_PROFILE: 'default' }).titles, defaultTitles)
+})
+
+for (const [label, env] of [
+  ['an unknown profile', { UI_E2E_LIVE_PROFILE: 'cleanup' }],
+  ['an empty profile', { UI_E2E_LIVE_PROFILE: '' }],
+  ['cleanup-smoke with backend-coordinated selection', { UI_E2E_LIVE_PROFILE: 'cleanup-smoke', UI_E2E_BACKEND_COORDINATED: '1' }],
+  ['cleanup-smoke with a disabled backend-coordinated flag', { UI_E2E_LIVE_PROFILE: 'cleanup-smoke', UI_E2E_BACKEND_COORDINATED: '0' }],
+]) {
+  test(`live config fails closed for ${label}`, () => {
+    const run = list(env)
+    assert.notEqual(run.status, 0)
+    assert.deepEqual(run.titles, [])
+  })
+}
+
+test('cleanup-smoke profile: dedicated file, one worker, no retries, no artifacts, output in /tmp, no local server remotely', () => {
+  const { status, config, output } = load({ UI_E2E_LIVE_PROFILE: 'cleanup-smoke', UI_E2E_BASE_URL: 'https://127.0.0.1:8443' })
+  assert.equal(status, 0, output)
+  assert.equal(config.testDir, '../live')
+  assert.equal(config.testMatch, 'cleanup-live.spec.ts')
+  assert.equal(config.grep, 'UICLEANUP-LIVE')
+  assert.equal(config.workers, 1)
+  assert.equal(config.retries, 0)
+  assert.equal(config.fullyParallel, false)
+  assert.equal(config.preserveOutput, 'never')
+  assert.match(config.outputDir, /^\/tmp\//)
+  assert.equal(config.reporter, 'list')
+  assert.deepEqual([config.use.trace, config.use.screenshot, config.use.video], ['off', 'off', 'off'])
+  assert.equal(config.hasWebServer, false)
+})
+
+test('default profile keeps its historical settings', () => {
+  const { status, config, output } = load({ UI_E2E_BASE_URL: 'https://127.0.0.1:8443' })
+  assert.equal(status, 0, output)
+  assert.equal(config.grep, 'UI068-LIVE|UI078-LIVE')
+  assert.equal(config.testIgnore, 'cleanup-live.spec.ts')
+  assert.equal(config.outputDir, '/tmp/s3proxy-ui-live-results')
+  assert.deepEqual([config.workers, config.retries, config.preserveOutput], [1, 0, 'never'])
+  assert.deepEqual([config.use.trace, config.use.screenshot, config.use.video], ['off', 'off', 'off'])
+  assert.equal(config.hasWebServer, false)
+})
+
+test('cleanup spec source policy: allowlisted output, generic failures, finite deadlines, ledger-scoped helpers, cleanup in finally', async () => {
+  const { readFileSync } = await import('node:fs')
+  const spec = readFileSync(`${root}e2e/live/cleanup-live.spec.ts`, 'utf8')
+  // Output: only the fixed marker and metric lines; nothing else is logged.
+  const logs = [...spec.matchAll(/console\.(log|info|warn|error|debug)\(([^\n]*)\)/g)]
+  assert.equal(logs.length, 2)
+  assert.ok(logs.every(([, method]) => method === 'log'))
+  assert.match(logs[0][2], /^`UICLEANUP-LIVE run=\$\{runId\} profile=cleanup-smoke viewport=\$\{viewport\} step=\$\{step\} result=passed`$/)
+  assert.match(logs[1][2], /^`UICLEANUP-METRIC run=\$\{runId\} viewport=\$\{viewport\}( [a-z_]+=\$\{[A-Za-z]+\}| identity_review_requests=4)+`$/)
+  assert.doesNotMatch(spec, /process\.stdout|process\.stderr|testInfo\.attach|test\.info\(\)\.attach|\.har\b|storageState|screenshot\(|tracing\./)
+  // Secrets and tokens never enter a message: errors are fixed stage codes; tokens are compared, never interpolated.
+  const interpolations = [...spec.matchAll(/new (?:StageFailure|Error)\(`([^`]*)`\)|(?:fail\(|, )`([^`]*)`\)/g)].flatMap(match => [...(match[1] ?? match[2]).matchAll(/\$\{([^}]*)\}/g)].map(inner => inner[1]))
+  assert.ok(interpolations.length > 5)
+  assert.deepEqual([...new Set(interpolations)].filter(value => !['stage', 'alias', 'fixture.alias', 'id', 'n', 'pageLimit', 'entry.path', 'leftovers.length', "leftovers.join(', ')", 'workflowFailure.message', 'cleanupFailure.message'].includes(value)), [])
+  assert.equal(spec.match(/\$\{adminKey\}/g)?.length, 1, 'the admin key is interpolated only into the helper authorization header')
+  assert.match(spec, /authorization: `Bearer \$\{adminKey\}`/)
+  assert.doesNotMatch(spec, /s3_secret_key/)
+  assert.match(spec, /diagnostics suppressed/)
+  assert.ok(!/throw error\b|throw cause\b|new Error\(`[^`]*\$\{(error|cause)/.test(spec.replace('if (error instanceof StageFailure) throw error', '')), 'only generic stage failures are rethrown')
+  // Finite deadlines and cleanup in finally, after the page is closed.
+  assert.match(spec, /test\.setTimeout\(testTimeoutMs\)/)
+  assert.match(spec, /AbortSignal\.timeout\(helperTimeoutMs\)/)
+  assert.match(spec, /workflowDeadlineMs/)
+  assert.match(spec, /finally \{[\s\S]*page\.close\(\)[\s\S]*reconcileLedger\(ledger\)/)
+  // Helpers only touch registered fixtures and an allowlist of declared operations; no page walking.
+  assert.match(spec, /helper-target-not-owned/)
+  assert.match(spec, /helper-operation-not-allowlisted/)
+  assert.doesNotMatch(spec, /after_id=/)
+  assert.doesNotMatch(spec, /UI_E2E_BACKEND_COORDINATED === '1'|UI077|S3_ENDPOINT|listBuckets/)
+  // Bulk selection happens only after proving every selectable candidate on the page is run-owned.
+  assert.ok(spec.indexOf("'A1-policy-bulk-scope-owned'") < spec.indexOf("name: 'Select unattached'"))
+  assert.ok(spec.indexOf("'A1-identity-bulk-scope-owned'") < spec.indexOf("name: 'Select listed candidates'"))
+  assert.ok(spec.indexOf("'PRE-isolation-foreign-policy-candidate'") < spec.indexOf('createPolicyFixture(ledger, `P${n}`'))
+})
