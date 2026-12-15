@@ -140,3 +140,28 @@ test('cleanup spec source policy: allowlisted output, generic failures, finite d
   assert.ok(spec.indexOf("'A1-identity-bulk-scope-owned'") < spec.indexOf("name: 'Select listed candidates'"))
   assert.ok(spec.indexOf("'PRE-isolation-foreign-policy-candidate'") < spec.indexOf('createPolicyFixture(ledger, `P${n}`'))
 })
+
+test('cleanup spec matches the backend-confirmed fixture contract (backend d00ebd7)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const spec = readFileSync(`${root}e2e/live/cleanup-live.spec.ts`, 'utf8')
+  // Access keys are server generated (^AKIA[A-Z0-9]{16}$): never sent, invented, or matched loosely.
+  assert.match(spec, /const accessKeyPattern = \/\^AKIA\[A-Z0-9\]\{16\}\$\//)
+  assert.doesNotMatch(spec, /s3_access_key:/)
+  assert.doesNotMatch(spec, /\[A-Za-z0-9\]\+/)
+  assert.match(spec, /\['PUT', \/\^\\\/admin\\\/credentials\\\/\(AKIA\[A-Z0-9\]\{16\}\)\$\/\]/)
+  assert.match(spec, /\['POST', \/\^\\\/admin\\\/credentials\\\/\(AKIA\[A-Z0-9\]\{16\}\)\\\/policies\$\/\]/)
+  assert.match(spec, /accessKeyPattern\.test\(name\)/)
+  // Minimal virtual identity: managed identity, no azure_key; create is an upsert, so pre-existing ids are refused.
+  const creates = [...spec.matchAll(/helper\(ledger, 'POST', '\/admin\/credentials', (\{[^}]*\})\)/g)].map(match => match[1])
+  assert.deepEqual(creates, ["{ azure_account: azureAccount, use_managed_identity: true, access_mode: 'virtual' }"])
+  assert.doesNotMatch(spec, /use_managed_identity: false|azure_key:/)
+  assert.match(spec, /ledger-preexisting-/)
+  assert.ok(spec.indexOf('ledger.preexisting.add(id)') < spec.indexOf('createPolicyFixture(ledger, `P${n}`'))
+  // updateCredential is the legacy route, not under /admin/ui; legacy attach answers 201, or 200 when already attached.
+  assert.match(spec, /helper\(ledger, 'PUT', `\/admin\/credentials\/\$\{ledger\.get\('I4'\)\.name\}`, \{ enabled: false \}\)/)
+  assert.doesNotMatch(spec, /'PUT', `?\/admin\/ui\/(credentials|identities)/)
+  assert.match(spec, /\[200, 201\]\.includes\(attach\.status\)/)
+  // Attachment is observed through the counts only; unsupported list filters and audit windows are never sent.
+  assert.doesNotMatch(spec, /attachment_state|name_prefix|\/admin\/audit/)
+  assert.match(spec, /credential_attachment_count === 1/)
+})

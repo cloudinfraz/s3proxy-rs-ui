@@ -27,6 +27,8 @@ const testTimeoutMs = 240_000
 const reviewPayloadBudget = 1024
 const allowDocument = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:ListAllMyBuckets', Resource: 'arn:aws:s3:::*' }] })
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** Server-generated S3 access keys (backend d00ebd7). The spec never sends or invents one. */
+const accessKeyPattern = /^AKIA[A-Z0-9]{16}$/
 
 /** The fixed acceptance steps of one viewport, in execution order. The wrapper requires exactly these, once each. */
 const cleanupSteps = [
@@ -75,8 +77,12 @@ type Fixture = { kind: 'policy' | 'identity'; alias: string; id: string; name: s
 
 class Ledger {
   readonly fixtures: Fixture[] = []
+  /** Ids seen on the first pages before any creation. Create is an upsert, so a fixture must never resolve to one of these. */
+  readonly preexisting = new Set<string>()
   register(kind: Fixture['kind'], alias: string, id: unknown, name: unknown) {
     check(typeof id === 'string' && uuidPattern.test(id) && typeof name === 'string' && name.length > 0, `ledger-register-${alias}`)
+    check(kind === 'policy' || accessKeyPattern.test(name), `ledger-register-${alias}`)
+    check(!this.preexisting.has(id), `ledger-preexisting-${alias}`)
     check(!this.fixtures.some(fixture => fixture.id === id || fixture.alias === alias), `ledger-duplicate-${alias}`)
     if (this.fixtures.length >= 16) fail('ledger-budget')
     const fixture = { kind, alias, id, name }
@@ -102,8 +108,8 @@ async function helper(ledger: Ledger, method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     ['GET', /^\/admin\/ui\/identities\/([0-9a-f-]{36})$/],
     ['GET', /^\/admin\/ui\/identities\/([0-9a-f-]{36})\/deletion-review$/],
     ['DELETE', /^\/admin\/ui\/identities\/([0-9a-f-]{36})$/],
-    ['PUT', /^\/admin\/credentials\/([A-Za-z0-9]+)$/],
-    ['POST', /^\/admin\/credentials\/([A-Za-z0-9]+)\/policies$/],
+    ['PUT', /^\/admin\/credentials\/(AKIA[A-Z0-9]{16})$/],
+    ['POST', /^\/admin\/credentials\/(AKIA[A-Z0-9]{16})\/policies$/],
   ] as const
   const rule = allowed.find(([verb, pattern]) => verb === method && pattern.test(path))
   check(rule !== undefined, 'helper-operation-not-allowlisted')
@@ -187,6 +193,7 @@ async function createPolicyFixture(ledger: Ledger, alias: string, name: string) 
 }
 
 async function createIdentityFixture(ledger: Ledger, alias: string, azureAccount: string) {
+  // Minimal metadata-only virtual identity: managed identity, no azure_key, no s3_access_key (the server generates the key).
   const created = await helper(ledger, 'POST', '/admin/credentials', { azure_account: azureAccount, use_managed_identity: true, access_mode: 'virtual' })
   check(created.status === 201, `fixture-identity-create-${alias}`)
   // The one-time secret in this response is never read or kept; only the stable id and access key are registered.
@@ -294,6 +301,7 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           check(identities.next_after_id === null && identities.items.length + 6 <= pageLimit, 'PRE-isolation-identity-page')
           check(!policies.items.some(isPolicyCandidate), 'PRE-isolation-foreign-policy-candidate')
           check(!identities.items.some(isIdentityCandidate), 'PRE-isolation-foreign-identity-candidate')
+          for (const id of [...policies.items.map(policy => policy.id), ...identities.items.map(identity => identity.credential_id)]) ledger.preexisting.add(id)
           // Helper fixtures: P2..P7 policies, I2..I6 identities. P1 and I1 are created through the visible UI below.
           for (const n of [2, 3, 4, 5, 6, 7]) await createPolicyFixture(ledger, `P${n}`, policyName(n))
           for (const n of [2, 3, 4, 5, 6]) await createIdentityFixture(ledger, `I${n}`, account(n))

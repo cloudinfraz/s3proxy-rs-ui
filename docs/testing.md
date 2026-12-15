@@ -224,6 +224,20 @@ ledger-registered IDs; their only list reads are the bounded first pages
 (`limit=100`), never a page walk. Bulk selection is used only after proving that every
 selectable candidate on the page is run-owned.
 
+Fixture operations follow the backend contract confirmed at backend `d00ebd7`:
+identities are created with `POST /admin/credentials`
+`{"azure_account", "use_managed_identity": true, "access_mode": "virtual"}` and no
+`s3_access_key` (the server generates an `AKIA` + 16 uppercase alphanumeric key; the
+spec never invents one, and never sends `use_managed_identity: false`). Creation is an
+upsert, so a returned ID that already existed before the run fails the smoke. The
+stale-review race uses `PUT /admin/credentials/{access_key}` `{"enabled": false}`,
+which bumps the metadata revision so the old review token gets 409. The attachment
+race uses the legacy `POST /admin/credentials/{access_key}/policies`
+`{"policy_name"}` (201, or 200 when already attached) and observes the result only
+through `credential_attachment_count`. Helper calls use the bearer admin key, which
+needs no CSRF token. The spec sends no `attachment_state` or `name_prefix` list filter
+and reads no audit window.
+
 **Isolation precondition.** Before creating anything, the first policy page and the
 first identity page must each be the only page, hold room for the fixtures, and
 contain **no** cleanup candidate (unattached deletable policy, virtual identity
