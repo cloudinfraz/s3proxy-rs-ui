@@ -125,7 +125,7 @@ export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, rea
     if (!action || pending) return
     setFormError(null)
     const target = action
-    const operationName = target.kind === 'rotate' ? 'Secret rotation' : target.kind === 'replace' ? 'Identity replacement' : 'Identity update'
+    const operationName = target.kind === 'rotate' ? 'Secret rotation' : target.kind === 'replace' ? 'Identity replacement' : target.kind === 'delete' ? 'Identity delete' : 'Identity update'
     if (target.kind === 'rotate') {
       const token = credential.begin()
       await mutation.submit(() => {
