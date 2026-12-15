@@ -13,6 +13,9 @@ export const emptyPolicyDocument = JSON.stringify({ Version: '2012-10-17', State
 export const policyKeys = {
   all: ['control', 'policy-workspace'] as const,
   managedList: (afterId: string | null) => ['control', 'policy-workspace', 'managed', 'list', { afterId }] as const,
+  /** "Unattached only" view (US4): its own key, never shared with `managedList`, which Identity policies also uses. */
+  unattachedList: (afterId: string | null) => ['control', 'policy-workspace', 'managed', 'unattached', { afterId }] as const,
+  cleanupSummary: ['control', 'policy-workspace', 'managed', 'cleanup-summary'] as const,
   managedDetail: (policyId: string) => ['control', 'policy-workspace', 'managed', 'detail', policyId] as const,
   identity: (credentialId: string, afterId: string | null) => ['control', 'policy-workspace', 'identity', credentialId, { afterId }] as const,
   bucketList: (kind: PolicyScope['kind'], afterKey: string | null) => ['control', 'policy-workspace', 'bucket', 'list', { kind, afterKey }] as const,

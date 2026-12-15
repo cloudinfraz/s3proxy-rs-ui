@@ -1,3 +1,4 @@
+import type { Schema } from '../../api/control'
 import type { PolicySummary } from './policy-state'
 
 /**
@@ -45,3 +46,32 @@ export function summarizePolicies(items: readonly PolicySummary[]) {
 
 /** Shown after a successful managed policy create: lists are ordered by id, so the new policy may not be on page one. */
 export const createdPolicyNoticeText = (name: string) => `Policy ${name} created. The list is ordered by id, so the new policy may be on a later page. Its detail opened automatically.`
+
+/**
+ * Server total of unattached policies (US4, FR-061, FR-066). Bounded: exact only when `truncated` is false;
+ * a truncated count means more than `limit`, which comes from the response, never from a constant here.
+ */
+export type ServerCleanupCount = { count: number; truncated: boolean; limit: number; evaluatedAt: Date }
+
+/** Rejects anything the page could misreport; the caller then falls back to the page-scoped summary. */
+export function serverCleanupCount(summary: Schema['AdminPolicyCleanupSummary']): ServerCleanupCount {
+  const { unattached_deletable_count: count, truncated, count_limit: limit, evaluated_at: evaluated } = summary
+  const evaluatedAt = new Date(evaluated)
+  if (!Number.isInteger(limit) || limit < 1 || !Number.isInteger(count) || count < 0 || count > limit || typeof truncated !== 'boolean' || typeof evaluated !== 'string' || Number.isNaN(evaluatedAt.getTime())) {
+    throw new Error('Invalid policy cleanup summary')
+  }
+  return { count, truncated, limit, evaluatedAt }
+}
+
+const twoDigits = (value: number) => String(value).padStart(2, '0')
+/** "as of" local time, 24-hour HH:MM. */
+export const asOfTime = (date: Date) => `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`
+
+/** Visible number, the accessible number, and the rest of the sentence. A truncated count is never shown as exact. */
+export function serverTotalText(total: ServerCleanupCount) {
+  return {
+    visible: total.truncated ? `${total.limit}+` : String(total.count),
+    accessible: total.truncated ? `more than ${total.limit}` : String(total.count),
+    rest: ` unattached policies, as of ${asOfTime(total.evaluatedAt)}`,
+  }
+}

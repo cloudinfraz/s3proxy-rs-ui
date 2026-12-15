@@ -6,27 +6,40 @@ import { DataTable, DestructiveDialog, DialogFlow, ErrorBanner, RefreshButton } 
 import { batchOperationLimit } from '../operations/batch'
 import { CleanupProgress, CleanupResult } from '../operations/cleanup-run'
 import { useCursorHistory } from '../lifecycle/use-cursor-history'
-import { createdPolicyNoticeText, limitReachedText, noCandidatesText, otherPagesHint, pageSummaryText, partialSelectionText, runLimitText, summarizePolicies } from './cleanup-summary'
+import { createdPolicyNoticeText, limitReachedText, noCandidatesText, otherPagesHint, pageSummaryText, partialSelectionText, runLimitText, serverCleanupCount, serverTotalText, summarizePolicies } from './cleanup-summary'
+import { policyCleanupCapability } from './policy-cleanup-capability'
 import { policyKeys, type PolicySummary } from './policy-state'
 import ManagedPolicyDetail from './ManagedPolicyDetail'
 import PolicyDialog from './PolicyDialog'
 import { usePolicyCleanup } from './use-policy-cleanup'
 import type { PolicyOperation } from './use-policy-workflow'
 
+type PolicyView = 'all' | 'unattached'
+
 export default function ManagedPolicies() {
   const createButton = useRef<HTMLButtonElement>(null)
-  const cursors = useCursorHistory()
+  const [view, setView] = useState<PolicyView>('all')
+  // "Unattached only" (US4) exists only while the pinned contract declares the filter (FR-060, FR-063).
+  const filtered = view === 'unattached' && policyCleanupCapability.unattachedFilter
+  // Each view has its own cursor history: a view change starts at that view's first page.
+  const cursors = useCursorHistory({ resetKey: view })
   const { cursor } = cursors
-  const policies = useQuery({ queryKey: policyKeys.managedList(cursor), queryFn: async ({ signal }) => {
-    const page = await invokeOperation('listAdminPolicies', { parameters: { query: { limit: 100, after_id: cursor ?? undefined } }, signal })
+  const policies = useQuery({ queryKey: filtered ? policyKeys.unattachedList(cursor) : policyKeys.managedList(cursor), queryFn: async ({ signal }) => {
+    // The filtered view adds exactly one attachment_state; a rejection is that view's error, never an unfiltered fallback.
+    const query = filtered ? { limit: 100, after_id: cursor ?? undefined, attachment_state: 'unattached_deletable' as const } : { limit: 100, after_id: cursor ?? undefined }
+    const page = await invokeOperation('listAdminPolicies', { parameters: { query }, signal })
     if (!Array.isArray(page.items) || page.items.length > page.max_page_size) throw new Error('Invalid managed policy page')
     return page
   } })
+  // Server total, read only in the filtered view. Any failure leaves the page-scoped summary alone (FR-061).
+  const serverCount = useQuery({ queryKey: policyKeys.cleanupSummary, enabled: filtered && policyCleanupCapability.serverCount, queryFn: async ({ signal }) => serverCleanupCount(await invokeOperation('getAdminPolicyCleanupSummary', { signal })) })
+  const total = filtered && serverCount.data ? serverTotalText(serverCount.data) : null
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const detail = useQuery({ queryKey: policyKeys.managedDetail(selectedId ?? ''), enabled: selectedId !== null, queryFn: ({ signal }) => invokeOperation('getAdminPolicy', { parameters: { path: { policy_id: selectedId! } }, signal }) })
   const [operation, setOperation] = useState<PolicyOperation | null>(null)
   const [createdName, setCreatedName] = useState<string | null>(null)
-  const cleanup = usePolicyCleanup(policies.data?.items ?? [])
+  // After a run the filtered view restarts at its first page; the refetch then updates the list and the total (FR-062).
+  const cleanup = usePolicyCleanup(policies.data?.items ?? [], { onRunFinished: filtered ? cursors.reset : undefined })
   const nextCursor = policies.data?.next_after_id
   const limitId = useId()
   const noticeId = useId()
@@ -37,13 +50,21 @@ export default function ManagedPolicies() {
   const createdNotice = createdName === null ? null : createdPolicyNoticeText(createdName)
 
   function select(policy: PolicySummary) { setSelectedId(policy.id); setOperation(null); setCreatedName(null) }
+  function changeView(next: PolicyView) {
+    if (next === view) return
+    cleanup.clearSelection()
+    setCreatedName(null)
+    setView(next)
+  }
 
   return <section className="policy-section" aria-labelledby="managed-policy-title">
-    <div className="section-heading"><div><h2 id="managed-policy-title">Managed policies</h2><p>Names are immutable after creation. Permission changes affect attached identities and active role sessions.</p></div><div className="page-actions"><RefreshButton pending={policies.isFetching || detail.isFetching} refresh={() => { void policies.refetch(); if (selectedId) void detail.refetch() }} />{cleanup.candidates.length > 0 && <button type="button" aria-describedby={described} onClick={cleanup.selectUnattached}>Select unattached</button>}<button className="danger" disabled={cleanup.selected.length === 0 || cleanup.pending} onClick={() => { setCreatedName(null); cleanup.openDialog() }}><Trash2 size={16} />Delete selected ({cleanup.selected.length})</button><button ref={createButton} className="primary" onClick={() => { setCreatedName(null); setOperation('create') }}><Plus size={16} />Create policy</button></div></div>
+    <div className="section-heading"><div><h2 id="managed-policy-title">Managed policies</h2><p>Names are immutable after creation. Permission changes affect attached identities and active role sessions.</p></div><div className="page-actions"><RefreshButton pending={policies.isFetching || detail.isFetching || (filtered && serverCount.isFetching)} refresh={() => { void policies.refetch(); if (selectedId) void detail.refetch(); if (filtered && policyCleanupCapability.serverCount) void serverCount.refetch() }} />{cleanup.candidates.length > 0 && <button type="button" aria-describedby={described} onClick={cleanup.selectUnattached}>Select unattached</button>}<button className="danger" disabled={cleanup.selected.length === 0 || cleanup.pending} onClick={() => { setCreatedName(null); cleanup.openDialog() }}><Trash2 size={16} />Delete selected ({cleanup.selected.length})</button><button ref={createButton} className="primary" onClick={() => { setCreatedName(null); setOperation('create') }}><Plus size={16} />Create policy</button></div></div>
+    {policyCleanupCapability.unattachedFilter && <div className="scope-switch" role="group" aria-label="Managed policy view"><button type="button" className={view === 'all' ? 'active' : ''} aria-pressed={view === 'all'} disabled={cleanup.pending} onClick={() => changeView('all')}>All</button><button type="button" className={view === 'unattached' ? 'active' : ''} aria-pressed={view === 'unattached'} disabled={cleanup.pending} onClick={() => changeView('unattached')}>Unattached only</button></div>}
     <div className="policy-create-notice" aria-live="polite" aria-atomic="true">{createdNotice && <p className="policy-notice">{createdNotice}</p>}</div>
     {policies.isError && <ErrorBanner error={policies.error} retry={() => { void policies.refetch() }} />}
     <CleanupResult regionRef={cleanup.regionRef} result={cleanup.result} guidance={cleanup.guidance} failures={cleanup.failures} />
     {summary && <div className="cleanup-summary">
+      {total && <p className="cleanup-total"><strong>{total.visible === total.accessible ? total.visible : <><span aria-hidden="true">{total.visible}</span><span className="visually-hidden">{total.accessible}</span></>}{total.rest}</strong></p>}
       <p><strong>{pageSummaryText(summary.candidates, summary.total, 'policies')}</strong></p>
       <p>{`attached to identities: ${summary.attachedToIdentities}, attached to roles: ${summary.attachedToRoles}, built in: ${summary.builtIn}`}</p>
       <p id={limitId}>{runLimitText(batchOperationLimit)}</p>

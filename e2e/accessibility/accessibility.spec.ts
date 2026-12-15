@@ -75,6 +75,25 @@ test('policy cleanup summary, selection and confirmation are accessible', async 
   verifyRequests()
 })
 
+test('policy "Unattached only" view with a truncated server total is accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.route('**/admin/ui/policies/cleanup-summary', route => route.fulfill({ json: { unattached_deletable_count: 10000, truncated: true, count_limit: 10000, evaluated_at: '2026-12-15T14:02:00Z' } satisfies components['schemas']['AdminPolicyCleanupSummary'] }))
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  await expect(page.getByText('1 unattached of 1 policies on this page')).toBeVisible()
+  const views = page.getByRole('group', { name: 'Managed policy view' })
+  await views.getByRole('button', { name: 'Unattached only' }).click()
+  await expect(views.getByRole('button', { name: 'Unattached only' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.cleanup-total')).toContainText('more than 10000 unattached policies, as of')
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await page.getByRole('button', { name: 'Delete selected (1)' }).click()
+  await expect(page.getByRole('alertdialog', { name: 'Delete unattached policies' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  verifyRequests()
+})
+
 test('identity cleanup summary, selection and confirmation are accessible', async ({ page }) => {
   const verifyRequests = await mockControlApi(page)
   const base = { credential_id: '00000000-0000-4000-8000-000000000201', s3_access_key: 'cleanup-a11y', azure_account: 'fixtureaccount', access_mode: 'virtual' as const, use_managed_identity: true, versioning_enabled: false, default_backend_id: null, enabled: true, virtual_bucket_count: 0, policy_attachment_count: 0 }

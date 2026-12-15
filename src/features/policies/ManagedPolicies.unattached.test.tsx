@@ -281,7 +281,7 @@ describe('US4-2, US4-5: server total (T012)', () => {
     const text = document.body.textContent!
     expect(text.match(/10000/g)).toHaveLength(2)
     expect(text).not.toMatch(/10000(?![+\s]| unattached)|(?<!more than )10000 unattached/)
-    expect(text).not.toMatch(/\bruns?\b/i)
+    expect(text).not.toMatch(/runs\b|remaining/i)
     expect(text).not.toMatch(/500/)
   })
 

@@ -26,8 +26,9 @@ describe('API architecture boundary', () => {
   it('maps every literal operation invocation to generated OpenAPI metadata', () => {
     const operationIds = contents.flatMap(file => [...file.source.matchAll(/invokeOperation\(['"]([^'"]+)['"]/g)].map(match => match[1]))
     const unknown = operationIds.filter(operationId => !(operationId in operationMetadata))
-    expect(operationIds).toHaveLength(74)
-    expect(new Set(operationIds).size).toBe(64)
+    // US4 (#191): +1 invocation and +1 operation id, getAdminPolicyCleanupSummary on Managed policies.
+    expect(operationIds).toHaveLength(75)
+    expect(new Set(operationIds).size).toBe(65)
     expect(unknown).toEqual([])
   })
 
