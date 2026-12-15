@@ -338,10 +338,21 @@ describe('IdentitiesPage mutation lifecycle', () => {
     render(<IdentitiesPage />)
     const dialog = openDelete()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete ACCESS_ONE' }))
-    expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'Identity update failed (HTTP 503)')
+    expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'Identity delete failed (HTTP 503)')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete ACCESS_ONE' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(api).toHaveBeenCalledTimes(2)
+  })
+
+  it('words a failed delete as a delete failure on an HTTP 500 and sends only the delete', async () => {
+    mockQueries(query({ data: [identity] }))
+    vi.mocked(api).mockRejectedValueOnce(new ApiError(500, 'raw backend detail'))
+    render(<IdentitiesPage />)
+    const dialog = openDelete()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete ACCESS_ONE' }))
+    expect(await within(dialog).findByRole('alert')).toHaveProperty('textContent', 'Identity delete failed (HTTP 500)')
+    expect(within(dialog).queryByText(/update/i)).toBeNull()
+    expect(api.mock.calls.map(call => call[0])).toEqual(['deleteCredential'])
   })
 
   it('clears the previous error as soon as a retry begins', async () => {
