@@ -14,6 +14,7 @@ the AKS Jobs see [deployment.md](deployment.md#in-cluster-deployed-ui-test-job).
 | Unit tests with coverage and thresholds | `npm run test:coverage` |
 | Deploy script and manifest tests | `npm run test:deploy` |
 | Release script tests | `npm run test:release` |
+| API generator tests | `npm run test:api` |
 | Build (generate API, `tsc -b`, `vite build`) | `npm run build` |
 | Mocked browser suite | `npm run test:e2e` |
 | Accessibility (axe) | `npm run test:e2e:a11y` |
@@ -76,8 +77,8 @@ them or widen the exclusions to make a change pass; add tests instead.
   keep their fixed scope, retry-free settings, artifact policy, and no axe rule exclusions.
   `live-profile.test.mjs` lists the live suite per profile (no test runs) and checks
   the cleanup spec's output, deadline, and ownership rules at source level.
-- **API generator**: `node --test scripts/api/generate-operations.test.mjs`
-  (not part of `npm test`; run it whenever you touch the generator).
+- **API generator**: `npm run test:api` runs `node --test scripts/api/*.test.mjs`
+  (not part of `npm test`; part of `scripts/release/validate-source.sh`, so `make check` and CI run it).
 
 ```bash
 node --test scripts/deploy/health-probes.test.mjs   # one script test file

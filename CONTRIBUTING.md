@@ -62,7 +62,7 @@ methods, parameters, bodies, success statuses, and runtime validators are
 generated from `contracts/admin-openapi.json`.
 
 Follow Red-Green-Refactor for boundary changes. Run generator tests with
-`node --test scripts/api/generate-operations.test.mjs`. Every React Query
+`npm run test:api` (also part of `make check` and CI). Every React Query
 function must forward its `signal`; caller cancellation remains distinct from
 the sanitized 30-second timeout error. Successful JSON is validated before it
 enters feature state; malformed or undocumented success responses fail with a

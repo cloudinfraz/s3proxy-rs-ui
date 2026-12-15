@@ -32,10 +32,12 @@ values derived from a proven server maximum.
 
 ### Not proven (estimates)
 
-- Byte size of `AdminPolicySummary.name` and `.description`: no `maxLength` and no server limit in the
-  contract. Fixed fields cost roughly 300 bytes per item.
+- Byte size of `AdminPolicySummary.description`: no `maxLength` in the response contract (stored
+  descriptions created before the 1000-character write limit may be longer). `name` is bounded by
+  the contract (`^[a-zA-Z0-9_.-]{1,128}$`, at most 128 bytes). Fixed fields cost roughly 300 bytes
+  per item.
 - Given the 2 MiB budget, the supported range for a normal `listAdminPolicies` page is therefore:
-  - requested 100-item page: about 20 KiB per item on average (name + description, JSON-escaped);
+  - requested 100-item page: about 20 KiB per item on average (mostly description, JSON-escaped);
   - maximum 200-item page: about 10 KiB per item.
   This range is verified at the exact boundary by `src/features/policies/ManagedPolicies.budget.test.tsx`
   and is a compatibility limit: a page above it is rejected, not truncated.

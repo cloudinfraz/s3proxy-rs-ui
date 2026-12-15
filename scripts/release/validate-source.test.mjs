@@ -15,6 +15,7 @@ const expectedCommands = [
   'npm run test:coverage',
   'npm run test:deploy',
   'npm run test:release',
+  'npm run test:api',
   'npm run build',
 ]
 

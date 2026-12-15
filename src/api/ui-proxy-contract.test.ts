@@ -23,7 +23,10 @@ it('proxies every admin UI API declared by the OpenAPI contract', () => {
     expect(matcher.test(path), `${path} is missing from the UI proxy`).toBe(true)
   }
 
-  for (const path of notYetProxied) expect(Reflect.has(paths, path), `${path} is no longer in the contract`).toBe(true)
+  for (const path of notYetProxied) {
+    expect(Reflect.has(paths, path), `${path} is no longer in the contract`).toBe(true)
+    expect(matcher.test(path), `${path} is proxied now: remove it from notYetProxied`).toBe(false)
+  }
 
   const nginx = readFileSync(new URL('../../nginx.conf', import.meta.url), 'utf8')
   expect(nginx).toContain(`location ~ ${pattern} {`)
