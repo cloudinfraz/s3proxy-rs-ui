@@ -16,6 +16,7 @@ Specs drive the work. Pull request size never does.
 4. No scattered state: no spec branches, no draft PRs for specs, no long-lived worktrees, no second tracking system. Orca items are coarse progress notes only, not a task tracker.
 5. Existing behavior is a requirement and destructive actions are the top risk tier: follow [Change Safety](change-safety.instructions.md).
 6. Owner gates come before implementation. Keep it small, review once, justify complexity.
+7. Quality, performance and user experience are never lowered to save cost on committed scope: follow [Core Principles](core-principles.instructions.md).
 
 ## 2. Where artifacts live
 
