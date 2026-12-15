@@ -325,6 +325,25 @@ describe('ManagedPolicies mutation lifecycle', () => {
     expect(secondPageCalls).toHaveLength(2)
   })
 
+  it('requests list pages with limit 100 and the server cursor only, and opens a detail with exactly one getAdminPolicy (MNC-F1, MNC-F8)', async () => {
+    vi.mocked(api).mockImplementation(async (operationId, input) => {
+      if (operationId === 'listAdminPolicies') return (input?.parameters?.query?.after_id ? { items: [{ ...summary, id: 'second-id', name: 'SecondPolicy' }], next_after_id: null, max_page_size: 100 } : { items: [summary], next_after_id: 'cursor-2', max_page_size: 100 }) as never
+      if (operationId === 'getAdminPolicy') return { ...detail, policy: { ...summary, id: 'second-id', name: 'SecondPolicy' } } as never
+      throw new Error('unexpected request')
+    })
+    renderView()
+    await screen.findByRole('button', { name: 'View ReadOnly' })
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View SecondPolicy' }))
+    expect(await screen.findByRole('dialog', { name: 'SecondPolicy' })).toBeTruthy()
+    await screen.findByText('second-id')
+    expect(api.mock.calls.map(([id, input]) => [id, input?.parameters])).toEqual([
+      ['listAdminPolicies', { query: { limit: 100, after_id: undefined } }],
+      ['listAdminPolicies', { query: { limit: 100, after_id: 'cursor-2' } }],
+      ['getAdminPolicy', { path: { policy_id: 'second-id' } }],
+    ])
+  })
+
   it('advances only with the server cursor, clears the cleanup selection, and returns to page one after a create', async () => {
     vi.mocked(api).mockImplementation(async (operationId, input) => {
       if (operationId === 'listAdminPolicies') return (input?.parameters?.query?.after_id ? { items: [], next_after_id: null, max_page_size: 100 } : { items: [{ ...summary, credential_attachment_count: 0 }], next_after_id: 'cursor-2', max_page_size: 100 }) as never
