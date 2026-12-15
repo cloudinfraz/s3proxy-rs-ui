@@ -6,7 +6,7 @@ import { DataTable, DestructiveDialog, DialogFlow, ErrorBanner, RefreshButton } 
 import { batchOperationLimit } from '../operations/batch'
 import { CleanupProgress, CleanupResult } from '../operations/cleanup-run'
 import { useCursorHistory } from '../lifecycle/use-cursor-history'
-import { limitReachedText, noCandidatesText, otherPagesHint, pageSummaryText, partialSelectionText, runLimitText, summarizePolicies } from './cleanup-summary'
+import { createdPolicyNoticeText, limitReachedText, noCandidatesText, otherPagesHint, pageSummaryText, partialSelectionText, runLimitText, summarizePolicies } from './cleanup-summary'
 import { policyKeys, type PolicySummary } from './policy-state'
 import ManagedPolicyDetail from './ManagedPolicyDetail'
 import PolicyDialog from './PolicyDialog'
@@ -25,6 +25,7 @@ export default function ManagedPolicies() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const detail = useQuery({ queryKey: policyKeys.managedDetail(selectedId ?? ''), enabled: selectedId !== null, queryFn: ({ signal }) => invokeOperation('getAdminPolicy', { parameters: { path: { policy_id: selectedId! } }, signal }) })
   const [operation, setOperation] = useState<PolicyOperation | null>(null)
+  const [createdName, setCreatedName] = useState<string | null>(null)
   const cleanup = usePolicyCleanup(policies.data?.items ?? [])
   const nextCursor = policies.data?.next_after_id
   const limitId = useId()
@@ -33,10 +34,13 @@ export default function ManagedPolicies() {
   const partial = partialSelectionText(cleanup.selected.length, cleanup.candidates.length, batchOperationLimit, 'policies')
   const described = `${limitId} ${noticeId}`
 
-  function select(policy: PolicySummary) { setSelectedId(policy.id); setOperation(null) }
+  const createdNotice = createdName === null ? null : createdPolicyNoticeText(createdName)
+
+  function select(policy: PolicySummary) { setSelectedId(policy.id); setOperation(null); setCreatedName(null) }
 
   return <section className="policy-section" aria-labelledby="managed-policy-title">
-    <div className="section-heading"><div><h2 id="managed-policy-title">Managed policies</h2><p>Names are immutable after creation. Permission changes affect attached identities and active role sessions.</p></div><div className="page-actions"><RefreshButton pending={policies.isFetching || detail.isFetching} refresh={() => { void policies.refetch(); if (selectedId) void detail.refetch() }} />{cleanup.candidates.length > 0 && <button type="button" aria-describedby={described} onClick={cleanup.selectUnattached}>Select unattached</button>}<button className="danger" disabled={cleanup.selected.length === 0 || cleanup.pending} onClick={cleanup.openDialog}><Trash2 size={16} />Delete selected ({cleanup.selected.length})</button><button ref={createButton} className="primary" onClick={() => setOperation('create')}><Plus size={16} />Create policy</button></div></div>
+    <div className="section-heading"><div><h2 id="managed-policy-title">Managed policies</h2><p>Names are immutable after creation. Permission changes affect attached identities and active role sessions.</p></div><div className="page-actions"><RefreshButton pending={policies.isFetching || detail.isFetching} refresh={() => { void policies.refetch(); if (selectedId) void detail.refetch() }} />{cleanup.candidates.length > 0 && <button type="button" aria-describedby={described} onClick={cleanup.selectUnattached}>Select unattached</button>}<button className="danger" disabled={cleanup.selected.length === 0 || cleanup.pending} onClick={() => { setCreatedName(null); cleanup.openDialog() }}><Trash2 size={16} />Delete selected ({cleanup.selected.length})</button><button ref={createButton} className="primary" onClick={() => { setCreatedName(null); setOperation('create') }}><Plus size={16} />Create policy</button></div></div>
+    <div className="policy-create-notice" aria-live="polite" aria-atomic="true">{createdNotice && <p className="policy-notice">{createdNotice}</p>}</div>
     {policies.isError && <ErrorBanner error={policies.error} retry={() => { void policies.refetch() }} />}
     <CleanupResult regionRef={cleanup.regionRef} result={cleanup.result} guidance={cleanup.guidance} failures={cleanup.failures} />
     {summary && <div className="cleanup-summary">
@@ -55,11 +59,11 @@ export default function ManagedPolicies() {
       { label: 'Protection', value: row => row.deletable ? 'Operator managed' : 'Built in' },
       { label: 'Actions', value: row => <button className="icon-button" aria-label={`View ${row.name}`} title="View policy" onClick={() => select(row)}><Eye size={16} /></button> },
     ]} />
-    <div className="policy-pagination"><button className="icon-button" aria-label="Previous policy page" title="Previous policy page" disabled={!cursors.canPrevious || policies.isFetching} onClick={() => { cleanup.clearSelection(); cursors.previous() }}><ChevronLeft size={16} /></button><span>Page {cursors.page}</span><button className="icon-button" aria-label="Next policy page" title="Next policy page" disabled={!cursors.canAdvance(nextCursor) || policies.isFetching} onClick={() => { if (cursors.advance(nextCursor)) cleanup.clearSelection() }}><ChevronRight size={16} /></button></div>
+    <div className="policy-pagination"><button className="icon-button" aria-label="Previous policy page" title="Previous policy page" disabled={!cursors.canPrevious || policies.isFetching} onClick={() => { cleanup.clearSelection(); setCreatedName(null); cursors.previous() }}><ChevronLeft size={16} /></button><span>Page {cursors.page}</span><button className="icon-button" aria-label="Next policy page" title="Next policy page" disabled={!cursors.canAdvance(nextCursor) || policies.isFetching} onClick={() => { if (cursors.advance(nextCursor)) { cleanup.clearSelection(); setCreatedName(null) } }}><ChevronRight size={16} /></button></div>
     {cleanup.open && <DestructiveDialog title="Delete unattached policies" description="Each policy is rechecked against authoritative attachment counts and deleted through the existing reviewed operation. Completed deletions are not rolled back if a later item fails." confirmLabel={`Delete ${cleanup.review?.length ?? 0} policies`} pending={cleanup.pending} keepFocusWhilePending onClose={cleanup.closeDialog} onConfirm={() => { void cleanup.run() }}><ul className="cleanup-impact">{(cleanup.review ?? []).map(policy => <li key={policy.id}><strong>{policy.name}</strong>: 0 identity attachments, 0 role attachments</li>)}</ul><CleanupProgress text={cleanup.progressLabel} /></DestructiveDialog>}
     {(selectedId || operation) && <DialogFlow fallbackFocus={createButton}>
-    {selectedId && !operation && <ManagedPolicyDetail detail={detail} close={() => setSelectedId(null)} edit={() => setOperation('edit')} remove={() => setOperation('delete')} />}
-    {operation && <PolicyDialog operation={operation} initial={operation === 'create' ? undefined : detail.data} close={() => setOperation(null)} changed={changed => { setOperation(null); if (operation === 'create') cursors.reset(); if (changed) setSelectedId(changed.policy.id); else setSelectedId(null) }} />}
+    {selectedId && !operation && <ManagedPolicyDetail notice={createdNotice} detail={detail} close={() => setSelectedId(null)} edit={() => setOperation('edit')} remove={() => setOperation('delete')} />}
+    {operation && <PolicyDialog operation={operation} initial={operation === 'create' ? undefined : detail.data} close={() => setOperation(null)} changed={changed => { setOperation(null); setCreatedName(operation === 'create' && changed ? changed.policy.name : null); if (operation === 'create') cursors.reset(); if (changed) setSelectedId(changed.policy.id); else setSelectedId(null) }} />}
     </DialogFlow>}
   </section>
 }
