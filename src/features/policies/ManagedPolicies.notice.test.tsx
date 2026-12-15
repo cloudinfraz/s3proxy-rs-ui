@@ -21,7 +21,7 @@ const api = invokeOperation as unknown as Mock<(operationId: string, input?: { p
 
 const row = { id: 'policy-id', name: 'ReadOnly', description: 'read access', revision: 1, built_in: false, deletable: true, credential_attachment_count: 1, role_attachment_count: 0, updated_at: '2026-01-01T00:00:00Z' }
 const created = { policy: { ...row, id: 'new-id', name: 'NewPolicy' }, document: { Version: '2012-10-17', Statement: [] }, impact_token: 'i' }
-const NOTICE = /created\. The list is ordered by id, so the new policy may be on a later page\. Its detail is open\./
+const NOTICE = /created\. The list is ordered by id, so the new policy may be on a later page\. Its detail opened automatically\./
 
 function setup(createResult: 'ok' | 'fail' = 'ok') {
   vi.mocked(api).mockImplementation(async (operationId, input) => {
