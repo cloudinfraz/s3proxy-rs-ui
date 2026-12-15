@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { components } from '../../src/api/schema'
 import { accessibilityTags } from '../config/playwright.accessibility.config'
-import { mockControlApi } from '../mocked/control-fixtures'
+import { mockControlApi, mockPolicyLookup } from '../mocked/control-fixtures'
 
 async function expectNoBlockingViolations(page: Page) {
   const results = await new AxeBuilder({ page }).withTags([...accessibilityTags]).analyze()
@@ -167,6 +167,39 @@ test('managed policy exact finder is accessible in every state', async ({ page }
   await finder.fill('fixture-policy')
   await finder.press('Enter')
   await expect(page.getByRole('dialog', { name: 'fixture-policy' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  verifyRequests()
+})
+
+test('identity-attach policy finder and option paging text are accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const fixtureId = '00000000-0000-4000-8000-000000000001'
+  const policy = { id: fixtureId, name: 'fixture-policy', description: null, revision: 0, built_in: false, deletable: true, credential_attachment_count: 0, role_attachment_count: 0, updated_at: '2026-09-05T00:00:00Z' } satisfies components['schemas']['AdminPolicySummary']
+  await mockPolicyLookup(page, [policy])
+  await page.route(`**/admin/ui/identities/${fixtureId}/policies?*`, route => route.fulfill({ json: {
+    credential_id: fixtureId, credential_revision: 1, items: [], next_after_id: null, impact_token: 'a'.repeat(64), default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['AdminIdentityPolicyPage'] }))
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  await page.getByRole('tab', { name: 'Identity attachments' }).click()
+  const region = page.getByRole('region', { name: 'Identity attachments' })
+  await region.getByRole('combobox').first().selectOption(fixtureId)
+  await expect(region.getByText('Policies 1–1, ordered by id (not by name).')).toBeVisible()
+  await expectNoBlockingViolations(page)
+
+  const finder = region.getByLabel('Find policy by exact name')
+  await finder.focus()
+  await expectFocusVisibleAndTargetSize(finder)
+  await finder.fill('missing-policy')
+  await finder.press('Enter')
+  await expect(region.getByText('No policy is named "missing-policy". The match is exact.')).toBeVisible()
+  await expectNoBlockingViolations(page)
+
+  await finder.fill('fixture-policy')
+  await finder.press('Enter')
+  const review = region.getByRole('button', { name: 'Review attachment' })
+  await expect(review).toBeFocused()
+  await expectFocusVisibleAndTargetSize(review)
   await expectNoBlockingViolations(page)
   verifyRequests()
 })
