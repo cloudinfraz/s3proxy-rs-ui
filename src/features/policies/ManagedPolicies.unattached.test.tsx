@@ -294,6 +294,31 @@ describe('US4-2, US4-5: server total (T012)', () => {
     expect(within(total).getByText('more than 5000')).toBeTruthy()
   })
 
+  // Review round 1 (FR-061): a later failed or invalid count must not keep the cached total on screen.
+  const laterFailures: Array<[string, () => unknown]> = [
+    ['HTTP 500', () => { throw new ApiError(500, 'server error') }],
+    ['an invalid response', () => cleanupSummary({ unattached_deletable_count: 10001 })],
+  ]
+  it.each(laterFailures)('drops the previous total when a refresh of the count ends with %s, keeping the page-scoped view usable', async (_, failure) => {
+    let answer: () => unknown = () => cleanupSummary({ unattached_deletable_count: 137 })
+    install({ summary: () => answer() })
+    renderView()
+    await showUnattached()
+    await screen.findByText(`137 unattached policies, as of ${localTime('2026-12-15T14:02:00Z')}`)
+    answer = failure
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(counts()).toHaveLength(2))
+    await waitFor(() => expect(screen.queryByText(TOTAL)).toBeNull())
+    expect(document.body.textContent).not.toMatch(/137/)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('98 unattached of 100 policies on this page')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected (20)' }))
+    expect(await screen.findByRole('alertdialog', { name: 'Delete unattached policies' })).toBeTruthy()
+    expect(mutations()).toEqual([])
+  })
+
   const fallbacks: Array<[string, () => unknown]> = [
     ['400', () => { throw new ApiError(400, 'unknown parameter') }],
     ['404', () => { throw new ApiError(404, 'not found') }],

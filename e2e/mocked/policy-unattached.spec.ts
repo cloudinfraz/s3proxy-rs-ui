@@ -147,6 +147,29 @@ for (const [label, answer] of [
   })
 }
 
+// Review round 1 (FR-061): a later failed or invalid count drops the earlier total instead of keeping it.
+for (const [label, failure] of [
+  ['HTTP 500', { status: 500, json: { error: 'server error' } }],
+  ['an invalid response', { json: { unattached_deletable_count: 10001, truncated: false, count_limit: 10000, evaluated_at: evaluatedAt } }],
+] as const) {
+  test(`US4-2: a refresh whose count ends with ${label} removes the earlier total and keeps cleanup usable`, async ({ page }) => {
+    let failing = false
+    const state = await mockUnattached(page, { count: () => failing ? failure : { json: { unattached_deletable_count: 137, truncated: false, count_limit: 10000, evaluated_at: evaluatedAt } } })
+    await openUnattached(page)
+    await expect(page.getByText(`137 unattached policies, as of ${await localTime(page)}`)).toBeVisible()
+    failing = true
+    await page.getByRole('button', { name: 'Refresh' }).click()
+    await expect(page.getByText(/unattached policies, as of/)).toHaveCount(0, { timeout: 15_000 })
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByText('99 unattached of 100 policies on this page')).toBeVisible()
+    await page.getByRole('button', { name: 'Select unattached' }).click()
+    await page.getByRole('button', { name: 'Delete selected (20)' }).click()
+    await expect(page.getByRole('alertdialog', { name: 'Delete unattached policies' })).toBeVisible()
+    expect(state.mutations).toEqual([])
+    state.verify()
+  })
+}
+
 test('US4-6: a 400 on the filtered list is that view\'s error, with no unfiltered fallback, and "All" still works', async ({ page }) => {
   const state = await mockUnattached(page, { filteredStatus: 400 })
   await page.goto('/admin/ui/')

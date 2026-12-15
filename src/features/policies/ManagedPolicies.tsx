@@ -33,7 +33,8 @@ export default function ManagedPolicies() {
   } })
   // Server total, read only in the filtered view. Any failure leaves the page-scoped summary alone (FR-061).
   const serverCount = useQuery({ queryKey: policyKeys.cleanupSummary, enabled: filtered && policyCleanupCapability.serverCount, queryFn: async ({ signal }) => serverCleanupCount(await invokeOperation('getAdminPolicyCleanupSummary', { signal })) })
-  const total = filtered && serverCount.data ? serverTotalText(serverCount.data) : null
+  // Decided from the current query state: after a later failed or invalid read the cached total is stale, so it is not shown.
+  const total = filtered && serverCount.isSuccess ? serverTotalText(serverCount.data) : null
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const detail = useQuery({ queryKey: policyKeys.managedDetail(selectedId ?? ''), enabled: selectedId !== null, queryFn: ({ signal }) => invokeOperation('getAdminPolicy', { parameters: { path: { policy_id: selectedId! } }, signal }) })
   const [operation, setOperation] = useState<PolicyOperation | null>(null)
