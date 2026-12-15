@@ -31,6 +31,7 @@ The development server is available at
 ## Making changes
 
 - Keep changes focused and preserve the existing TypeScript and React style.
+- Apply the [core principles](.github/instructions/core-principles.instructions.md): quality, performance, and user experience.
 - Add or update tests for changed behavior.
 - When changing existing behavior, follow the [change safety rules](.github/instructions/change-safety.instructions.md).
 - For features and planned changes, follow the [SDD workflow](.github/instructions/sdd-workflow.instructions.md).
