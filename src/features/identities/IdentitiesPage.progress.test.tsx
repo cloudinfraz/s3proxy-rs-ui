@@ -18,7 +18,7 @@ afterEach(() => { cleanup(); vi.resetAllMocks() })
 const verifyGuidance = 'Refresh the list and check whether the items that need verification still exist before retrying.'
 const statusOf = async (text: string) => (await screen.findByText(text)).closest('[role="status"]') as HTMLElement
 const gateStep = () => { let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve }); return { gate, release } }
-const deleteCalls = () => backend.calls.filter(call => call.operation === 'deleteCredential').length
+const deleteCalls = () => backend.calls.filter(call => call.operation === 'deleteReviewedAdminIdentity').length
 
 describe('identity run progress (T007, US3-1)', () => {
   it('announces "Deleting k of N" in a status inside the confirmation, from the first item, without moving focus', async () => {
@@ -29,7 +29,8 @@ describe('identity run progress (T007, US3-1)', () => {
     fireEvent.click(deleteSelected(3))
     const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
     expect(within(open).getByRole('status').textContent).toBe('')
-    const confirmButton = within(open).getByRole('button', { name: 'Delete 3 identities' })
+    const confirmButton = await within(open).findByRole('button', { name: 'Delete 3 identities' })
+    await waitFor(() => expect((confirmButton as HTMLButtonElement).disabled).toBe(false))
     confirmButton.focus()
     let step = gateStep()
     backend.gate = step.gate
@@ -78,7 +79,7 @@ describe('identity outcomes, guidance and retry (T008)', () => {
     expect(screen.queryByText(verifyGuidance)).toBeNull()
   })
 
-  it('US3-4: a retry rechecks every retained identity before any delete', async () => {
+  it('US3-4: a retry reads a fresh review of every retained identity before any delete (US5)', async () => {
     backend.page(null, [identityRow(1), identityRow(2)], null)
     backend.deleteOutcome.set('KEY001', 'transport')
     backend.deleteOutcome.set('KEY002', '500')
@@ -92,7 +93,7 @@ describe('identity outcomes, guidance and retry (T008)', () => {
     const mark = backend.calls.length
     await confirmRun(2)
     await screen.findByText('2 deleted, 0 failed, 0 need verification.')
-    expect(backend.sequence(mark)).toEqual([`GET ${id(1)}`, 'DELETE KEY001', `GET ${id(2)}`, 'DELETE KEY002'])
+    expect(backend.sequence(mark)).toEqual([`GET ${id(1)}`, `GET ${id(2)}`, `DELETE ${id(1)}`, `DELETE ${id(2)}`])
   })
 
   it('US3-5: with more candidates left on the refetched page nothing is selected or deleted automatically', async () => {
@@ -164,17 +165,18 @@ describe('identity run lifecycle: leaving the page', () => {
   }
   const settleLong = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
 
-  it('leave during the first read: no delete and no later read after the read answers', async () => {
+  it('leave while the confirmation reads its reviews: no delete is ever sent and nothing is reported after the reads answer', async () => {
     const view = await start(3)
     const step = gateStep()
     backend.readGate = step.gate
     const error = vi.spyOn(console, 'error')
-    await confirmRun(3)
-    await waitFor(() => expect(backend.sequence()).toEqual([`GET ${id(1)}`]))
+    fireEvent.click(deleteSelected(3))
+    await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
+    await waitFor(() => expect(backend.sequence()).toEqual([`GET ${id(1)}`, `GET ${id(2)}`, `GET ${id(3)}`]))
     view.unmount()
     step.release()
     await settleLong()
-    expect(backend.sequence()).toEqual([`GET ${id(1)}`])
+    expect(backend.sequence()).toEqual([`GET ${id(1)}`, `GET ${id(2)}`, `GET ${id(3)}`])
     expect(error).not.toHaveBeenCalled()
   })
 
@@ -187,7 +189,7 @@ describe('identity run lifecycle: leaving the page', () => {
     view.unmount()
     step.release()
     await settleLong()
-    expect(backend.sequence()).toEqual([`GET ${id(1)}`, 'DELETE KEY001'])
+    expect(backend.sequence()).toEqual([`GET ${id(1)}`, `GET ${id(2)}`, `GET ${id(3)}`, `DELETE ${id(1)}`])
   })
 
   it('shows no result, progress or selection on the next visit and refetches nothing for the abandoned run', async () => {

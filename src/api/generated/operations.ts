@@ -667,9 +667,31 @@ export const operationMetadata = {
       }
     ]
   },
+  "deleteReviewedAdminIdentity": {
+    "method": "DELETE",
+    "path": "/admin/ui/identities/{credential_id}",
+    "responseBudget": "object",
+    "successes": [
+      {
+        "status": 204,
+        "kind": "empty"
+      }
+    ]
+  },
   "getIdentityProjection": {
     "method": "GET",
     "path": "/admin/ui/identities/{credential_id}",
+    "responseBudget": "object",
+    "successes": [
+      {
+        "status": 200,
+        "kind": "json"
+      }
+    ]
+  },
+  "getAdminIdentityDeletionReview": {
+    "method": "GET",
+    "path": "/admin/ui/identities/{credential_id}/deletion-review",
     "responseBudget": "object",
     "successes": [
       {

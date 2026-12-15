@@ -1,6 +1,7 @@
 // Synthetic fixtures for the identity cleanup page tests: an in-memory backend behind `invokeOperation`
 // and rendered-page helpers. Imported by tests that mock '../../api/operations' themselves. Never real data.
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { expect } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useNavigate } from 'react-router'
 import { ApiError } from '../../api/client'
@@ -8,6 +9,7 @@ import type { Schema } from '../../api/control'
 import IdentitiesPage from './IdentitiesPage'
 
 export type Identity = Schema['IdentityProjection']
+export type Review = Schema['AdminIdentityDeletionReview']
 export type Call = { operation: string; path?: Record<string, string>; query?: Record<string, unknown> }
 
 export const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -17,6 +19,12 @@ export const identityRow = (n: number, overrides: Partial<Identity> = {}): Ident
   enabled: true, virtual_bucket_count: 0, policy_attachment_count: 0, ...overrides,
 })
 export const active = (n: number) => identityRow(n, { virtual_bucket_count: 3, policy_attachment_count: 1 })
+
+export const reviewOf = (identity: Identity, overrides: Partial<Review> = {}): Review => ({
+  credential_id: identity.credential_id!, virtual_bucket_count: identity.virtual_bucket_count, policy_attachment_count: identity.policy_attachment_count,
+  scoped_bucket_policy_count: 0, blocking_role_count: 0, active_sts_session_count: 0, truncated: false, count_limit: 10000, deletable: true,
+  evaluated_at: '2026-12-14T10:00:00Z', impact_token: 'f'.repeat(64), ...overrides,
+})
 
 /** Synthetic backend: pages keyed by `after_id`, a detail store, scripted delete outcomes, a call log. */
 export class FakeBackend {
@@ -33,15 +41,35 @@ export class FakeBackend {
   listFails = false
   inFlight = 0
   maxInFlight = 0
+  /** Reviewed delete (US5): per-identity review overrides, revisions that make an earlier token stale, and the bodies sent. */
+  reviewOverrides = new Map<string, Partial<Review>>()
+  revisions = new Map<string, number>()
+  reviewedBodies: unknown[] = []
+
+  /** The token the backend currently accepts for an identity: lowercase hex, 64 chars, changes with each revision. */
+  tokenOf(credentialId: string) { return credentialId.replaceAll('-', '') + String(this.revisions.get(credentialId) ?? 0).padStart(32, '0') }
+
+  /** An identity changed after its review: any token issued before is now stale. */
+  changeAfterReview(credentialId: string) { this.revisions.set(credentialId, (this.revisions.get(credentialId) ?? 0) + 1) }
+
+  reviewCalls() { return this.calls.filter(call => call.operation === 'getAdminIdentityDeletionReview').map(call => call.path?.credential_id) }
+
+  reviewedDeletes() { return this.reviewedLog }
+
+  legacyDeletes() { return this.calls.filter(call => call.operation === 'deleteCredential').map(call => call.path?.access_key) }
+
+  private reviewedLog: string[] = []
 
   page(after: string | null, items: Identity[], next: string | null) {
     this.pages.set(after, { items, next })
     for (const item of items) this.detail.set(item.credential_id!, item)
   }
 
-  sequence(from = 0) { return this.calls.slice(from).filter(call => ['getIdentityProjection', 'deleteCredential'].includes(call.operation)).map(call => call.operation === 'deleteCredential' ? `DELETE ${call.path?.access_key}` : `GET ${call.path?.credential_id}`) }
+  /** Review reads and reviewed deletes in the order they were sent. */
+  sequence(from = 0) { return this.calls.slice(from).filter(call => ['getAdminIdentityDeletionReview', 'deleteReviewedAdminIdentity'].includes(call.operation)).map(call => call.operation === 'deleteReviewedAdminIdentity' ? `DELETE ${call.path?.credential_id}` : `GET ${call.path?.credential_id}`) }
 
-  deletes() { return this.calls.filter(call => call.operation === 'deleteCredential').map(call => call.path?.access_key) }
+  /** Access keys of every reviewed delete sent, in order (cleanup no longer uses deleteCredential). */
+  deletes() { return this.reviewedLog }
 
   readonly handler = async (operation: string, input?: { parameters?: { path?: Record<string, string>; query?: Record<string, unknown> } }) => {
     this.calls.push({ operation, path: input?.parameters?.path, query: input?.parameters?.query })
@@ -62,6 +90,38 @@ export class FakeBackend {
       const found = this.detail.get(requested)
       if (!found) throw new ApiError(404, 'not found')
       return found
+    }
+    if (operation === 'getAdminIdentityDeletionReview') {
+      if (this.readGate) await this.readGate
+      const requested = input?.parameters?.path?.credential_id ?? ''
+      const failure = this.readFailure.get(requested)
+      if (failure === '500') throw new ApiError(500, 'read boom')
+      if (failure === 'transport') throw new ApiError(0, 'network', null, 'transport')
+      const found = this.detail.get(requested)
+      if (!found) throw new ApiError(404, 'not found')
+      return reviewOf(found, { impact_token: this.tokenOf(requested), ...this.reviewOverrides.get(requested) })
+    }
+    if (operation === 'deleteReviewedAdminIdentity') {
+      const requested = input?.parameters?.path?.credential_id ?? ''
+      const body = (input as { body?: { expected_impact_token?: string } } | undefined)?.body
+      this.reviewedBodies.push(body)
+      this.reviewedLog.push(this.detail.get(requested)?.s3_access_key ?? requested)
+      this.inFlight += 1
+      this.maxInFlight = Math.max(this.maxInFlight, this.inFlight)
+      try {
+        if (this.gate) await this.gate
+        if (!/^[0-9a-f]{64}$/.test(body?.expected_impact_token ?? '')) throw new ApiError(400, 'bad token')
+        const found = this.detail.get(requested)
+        if (!found) throw new ApiError(404, 'not found')
+        if (body?.expected_impact_token !== this.tokenOf(requested) || this.reviewOverrides.get(requested)?.deletable === false) throw new ApiError(409, 'stale')
+        const outcome = this.deleteOutcome.get(found.s3_access_key) ?? 'ok'
+        if (outcome === '404') throw new ApiError(404, 'gone')
+        if (outcome === '500') throw new ApiError(500, 'boom')
+        if (outcome === 'transport') throw new ApiError(0, 'network', null, 'transport')
+        for (const [, page] of this.pages) page.items = page.items.filter(item => item.credential_id !== requested)
+        this.detail.delete(requested)
+        return undefined
+      } finally { this.inFlight -= 1 }
     }
     if (operation === 'listBackendOptions') return { items: [], next_after_id: null, default_page_size: 100, max_page_size: 200 }
     if (operation === 'getCapabilities') return {}
@@ -113,9 +173,17 @@ export async function loaded(firstKey = 'KEY001') {
   await screen.findByText(firstKey)
 }
 
+/** Clicks the confirm button once every deletion review has settled (it is disabled until then). */
+export async function clickConfirm(open: HTMLElement, name: string) {
+  await waitFor(() => expect((within(open).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(within(open).getByRole('button', { name }))
+}
+
 export async function confirmRun(count: number) {
   fireEvent.click(deleteSelected(count))
   const open = await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
+  // The confirm button stays disabled until every deletion review has settled.
+  await waitFor(() => expect((within(open).getByRole('button', { name: `Delete ${count} identities` }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(within(open).getByRole('button', { name: `Delete ${count} identities` }))
 }
 

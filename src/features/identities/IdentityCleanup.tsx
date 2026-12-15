@@ -3,6 +3,7 @@ import { DestructiveDialog } from '../../components/control'
 import { CleanupProgress, CleanupResult } from '../operations/cleanup-run'
 import { identityLimitReachedText, identityNoCandidatesText, identityOtherPagesHint, identityPageSummaryText, identityPartialSelectionText, readinessIncludedText, runLimitText } from '../policies/cleanup-summary'
 import type { Identity } from './identity-view'
+import { blockedReason, identityReviewDescription, isCapped, type IdentityDeletionReview, type ReviewState } from './identity-review'
 
 /** Ids that tie the limit text and the polite notice to the selection controls. */
 export const cleanupDescription = (id: string) => `${id}-limit ${id}-notice`
@@ -50,6 +51,25 @@ export function IdentityCleanupResult({ result, guidance, failures, regionRef }:
   return <CleanupResult className="identity-cleanup-result" regionRef={regionRef} result={result} guidance={guidance} failures={failures} />
 }
 
-export function IdentityCleanupDialog({ selected, pending, progress, close, confirm }: { selected: readonly Identity[]; pending: boolean; progress: string; close: () => void; confirm: () => void }) {
-  return <DestructiveDialog title="Delete obsolete identities" description="Deletes each selected identity through the existing audited operation. Completed deletions are not rolled back if a later item fails." confirmLabel={`Delete ${selected.length} identities`} pending={pending} keepFocusWhilePending onClose={close} onConfirm={confirm}><ul className="cleanup-impact">{selected.map(identity => <li key={identity.s3_access_key}><code>{identity.s3_access_key}</code>: {identity.virtual_bucket_count} mappings, {identity.policy_attachment_count} policy attachments</li>)}</ul><CleanupProgress text={progress} /></DestructiveDialog>
+function Count({ review, count, label }: { review: IdentityDeletionReview; count: number; label: string }) {
+  if (!isCapped(review, count)) return <>{count} {label}</>
+  return <><span aria-hidden="true">{count}+ {label}</span><span className="visually-hidden">at least {count} {label}</span></>
+}
+
+function ReviewLine({ identity, state }: { identity: Identity; state: ReviewState }) {
+  const reason = blockedReason(state)
+  return <li><code>{identity.s3_access_key}</code>: {state.kind === 'loading' ? 'reading review...' : state.kind === 'gone' ? 'already deleted' : state.kind === 'unavailable' ? 'review unavailable; will not be deleted' : <>
+    <Count review={state.review} count={state.review.virtual_bucket_count} label="mappings" />, <Count review={state.review} count={state.review.policy_attachment_count} label="policy attachments" />, <Count review={state.review} count={state.review.scoped_bucket_policy_count} label="scoped bucket policies" />, <Count review={state.review} count={state.review.active_sts_session_count} label="active STS sessions" />, <Count review={state.review} count={state.review.blocking_role_count} label="blocking IAM roles" />
+    {reason === 'iam-role' && '; used by an IAM role; will not be deleted'}{reason === 'too-many' && '; too many dependents for a reviewed delete; will not be deleted'}
+  </>}</li>
+}
+
+/** Confirmation from the per-identity deletion reviews read when it opened. `deletable` counts only identities a reviewed delete will be sent for. */
+export function IdentityCleanupDialog({ selected, reviews, settled, deletable, pending, progress, close, confirm }: { selected: readonly Identity[]; reviews: ReadonlyMap<string, ReviewState>; settled: boolean; deletable: number; pending: boolean; progress: string; close: () => void; confirm: () => void }) {
+  const states = selected.map(identity => reviews.get(identity.credential_id ?? '') ?? { kind: 'loading' } as const)
+  const loaded = states.flatMap(state => state.kind === 'ready' ? [state.review] : [])
+  const gone = states.filter(state => state.kind === 'gone').length
+  // When every settled review blocks deletion, deleting stays unavailable; the only action reports the failures without sending any request.
+  const reportOnly = settled && deletable + gone === 0
+  return <DestructiveDialog title="Delete obsolete identities" description={identityReviewDescription(loaded)} confirmLabel={reportOnly ? 'Report without deleting' : `Delete ${deletable} identities`} pending={pending} keepFocusWhilePending confirmDisabled={!settled} onClose={close} onConfirm={confirm}><ul className="cleanup-impact">{selected.map((identity, index) => <ReviewLine key={identity.s3_access_key} identity={identity} state={states[index]} />)}</ul><CleanupProgress text={progress} /></DestructiveDialog>
 }
