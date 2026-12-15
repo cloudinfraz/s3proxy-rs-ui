@@ -513,6 +513,17 @@ export const operationMetadata = {
       }
     ]
   },
+  "listAuditEventPage": {
+    "method": "GET",
+    "path": "/admin/ui/audit-events",
+    "responseBudget": "document",
+    "successes": [
+      {
+        "status": 200,
+        "kind": "json"
+      }
+    ]
+  },
   "listBackendOptions": {
     "method": "GET",
     "path": "/admin/ui/backend-options",
@@ -784,6 +795,17 @@ export const operationMetadata = {
     "successes": [
       {
         "status": 201,
+        "kind": "json"
+      }
+    ]
+  },
+  "getAdminPolicyCleanupSummary": {
+    "method": "GET",
+    "path": "/admin/ui/policies/cleanup-summary",
+    "responseBudget": "object",
+    "successes": [
+      {
+        "status": 200,
         "kind": "json"
       }
     ]

@@ -501,6 +501,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/ui/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Returns audit events newest first, ordered by created_at DESC then id DESC (id is the tie-breaker), at most `limit` per page. `next_cursor` is an opaque cursor bound to the filters present in the request (currently the time window; `limit` is not part of the binding): reusing it with different filters returns 400. Pages are not a cross-page snapshot: events written during a traversal that sort before the cursor may appear on later pages, newer events are not returned by an ongoing traversal, and no totals are provided. Supported filters in this version: time window only (`created_after` inclusive, `created_before` exclusive, RFC 3339 with offset and at most six fractional digits); any other parameter returns 400. `changes` larger than 4096 serialized bytes is returned as null with `changes_truncated` true. Values stored under known secret key names (access_key, access_key_id, secret, secret_key, secret_access_key, session_token, password, account_key, azure_key, sas_token, authorization, token; case-insensitive, at any depth) are replaced by "[REDACTED]". A page never exceeds 512 KiB; if it would, it is shortened and `next_cursor` is set. */
+        get: operations["listAuditEventPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/ui/backend-options": {
         parameters: {
             query?: never;
@@ -700,6 +717,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Returns identities in ascending `id` order (PostgreSQL uuid order, equal to lexicographic order of the canonical lowercase form). `after_id` is an exclusive seek key and need not identify an existing identity. Deleting rows does not shift later rows, and a traversal never returns the same id twice. Each page is evaluated independently (no cross-page snapshot): identities created with an id below the cursor, or whose `access_mode` changes behind the cursor, are not returned by the current traversal. `next_after_id` is the last returned id when more matching identities existed when the page was evaluated, and null otherwise. The optional `access_mode` filter is applied before `limit`. */
         get: operations["listIdentityProjectionPage"];
         put?: never;
         post?: never;
@@ -750,9 +768,27 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Returns managed policies in ascending `id` order (PostgreSQL uuid order, equal to lexicographic order of the canonical lowercase form). `after_id` is an exclusive seek key and need not identify an existing policy. Deleting rows does not shift later rows, and a traversal never returns the same id twice. Each page is evaluated independently (no cross-page snapshot): policies created with an id below the cursor, or whose attachment state changes behind the cursor, are not returned by the current traversal. `next_after_id` is the last returned id when more matching policies existed when the page was evaluated, and null otherwise. With `attachment_state=unattached_deletable` only policies that are not built-in and have no identity and no role attachment are returned; the filter is applied before `limit`. An unknown, empty or repeated value is rejected with 400. */
         get: operations["listAdminPolicies"];
         put?: never;
         post: operations["createAdminPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ui/policies/cleanup-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Counts the policies that `listAdminPolicies` returns with `attachment_state=unattached_deletable` (same predicate as `attachment_state=unattached_deletable`: not built-in, no identity and no role attachment), in one read-only statement. The count is exact up to and capped at `count_limit` (10000); `truncated` is true when more than 10000 candidates exist. It equals a full filtered traversal only when no writes happen in between. `evaluated_at` is the database time of the counting statement. Any query parameter is rejected with 400. Answers 503 when PostgreSQL is not configured or the count exceeds its 2 s statement deadline. */
+        get: operations["getAdminPolicyCleanupSummary"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1293,6 +1329,21 @@ export interface components {
             /** Format: int64 */
             policy_count: number;
         };
+        /**
+         * @description listAdminPolicies filter. unattached_deletable: not built-in and attached to no identity and no IAM role.
+         * @enum {string}
+         */
+        AdminPolicyAttachmentState: "unattached_deletable";
+        /** @description Bounded count of policy cleanup candidates. unattached_deletable_count is exact up to and capped at `count_limit` (10000); `truncated` is true when more than 10000 candidates exist, and the count then means at least 10000. */
+        AdminPolicyCleanupSummary: {
+            /** @constant */
+            count_limit: 10000;
+            /** Format: date-time */
+            evaluated_at: string;
+            truncated: boolean;
+            /** Format: int64 */
+            unattached_deletable_count: number;
+        };
         AdminPolicyCreateRequest: {
             description?: string | null;
             document: components["schemas"]["JsonValue"];
@@ -1362,6 +1413,7 @@ export interface components {
             built_in: boolean;
             credential_attachment_count: number;
             deletable: boolean;
+            /** @description Stored descriptions created before the 1000-character write limit are returned unchanged and may be longer. */
             description: string | null;
             /** Format: uuid */
             id: string;
@@ -1428,6 +1480,24 @@ export interface components {
             id: string;
         };
         AuditEventList: components["schemas"]["AuditEvent"][];
+        AuditEventPage: {
+            items: components["schemas"]["AuditEventRecord"][];
+            /** @description Opaque cursor for the next page, or null on the last page. */
+            next_cursor: string | null;
+        };
+        AuditEventRecord: {
+            action: string;
+            changed_by: string | null;
+            changes: components["schemas"]["JsonValue"];
+            changes_truncated: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            entity_id: string;
+            entity_type: string;
+            /** Format: uuid */
+            id: string;
+        };
         AuthorizationHealth: {
             audit_dispatcher_ready: boolean;
             audit_required: boolean;
@@ -1767,6 +1837,7 @@ export interface components {
         PolicyResponse: {
             /** Format: date-time */
             created_at: string;
+            /** @description Stored descriptions created before the 1000-character write limit are returned unchanged and may be longer. */
             description: string | null;
             document: components["schemas"]["JsonValue"];
             /** Format: uuid */
@@ -3360,6 +3431,35 @@ export interface operations {
             default: components["responses"]["ControlError"];
         };
     };
+    listAuditEventPage: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+                created_after?: string;
+                created_before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Audit event page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventPage"];
+                };
+            };
+            400: components["responses"]["ControlError"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ControlError"];
+            default: components["responses"]["ControlError"];
+        };
+    };
     listBackendOptions: {
         parameters: {
             query?: {
@@ -3998,6 +4098,7 @@ export interface operations {
             query?: {
                 after_id?: string;
                 limit?: number;
+                attachment_state?: components["schemas"]["AdminPolicyAttachmentState"];
             };
             header?: never;
             path?: never;
@@ -4044,6 +4145,29 @@ export interface operations {
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["ControlError"];
+            default: components["responses"]["ControlError"];
+        };
+    };
+    getAdminPolicyCleanupSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded policy cleanup count */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPolicyCleanupSummary"];
+                };
+            };
+            400: components["responses"]["ControlError"];
+            403: components["responses"]["Forbidden"];
             default: components["responses"]["ControlError"];
         };
     };
