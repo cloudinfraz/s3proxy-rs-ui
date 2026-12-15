@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { components } from '../../src/api/schema'
 import { accessibilityTags } from '../config/playwright.accessibility.config'
 import { mockControlApi } from '../mocked/control-fixtures'
@@ -8,6 +8,21 @@ async function expectNoBlockingViolations(page: Page) {
   const results = await new AxeBuilder({ page }).withTags([...accessibilityTags]).analyze()
   const violations = results.violations.filter(violation => violation.impact === 'serious' || violation.impact === 'critical')
   expect(violations, violations.map(violation => `${violation.id}: ${violation.help}`).join('\n')).toEqual([])
+}
+
+/** WCAG 2.2 SC 2.4.11 (focus not obscured) and SC 2.5.8 (target size minimum 24 by 24 CSS px), checked explicitly. */
+async function expectFocusVisibleAndTargetSize(control: Locator) {
+  await expect(control).toBeFocused()
+  const box = await control.boundingBox()
+  expect(box).not.toBeNull()
+  expect(box!.width).toBeGreaterThanOrEqual(24)
+  expect(box!.height).toBeGreaterThanOrEqual(24)
+  const unobscured = await control.evaluate(element => {
+    const rect = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    return rect.top >= 0 && rect.bottom <= window.innerHeight && hit !== null && (hit === element || element.contains(hit))
+  })
+  expect(unobscured).toBe(true)
 }
 
 test('login is accessible', async ({ page }) => {
@@ -117,5 +132,41 @@ test('identity cleanup summary, selection and confirmation are accessible', asyn
   await expect(page.getByRole('button', { name: 'Delete 1 identities' })).toBeEnabled()
   await expectNoBlockingViolations(page)
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  verifyRequests()
+})
+
+test('managed policy exact finder is accessible in every state', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const found = { id: '00000000-0000-4000-8000-000000000001', name: 'fixture-policy', document: { Version: '2012-10-17', Statement: [] }, description: null, created_at: '2026-09-05T00:00:00Z', updated_at: '2026-09-05T00:00:00Z' } satisfies components['schemas']['PolicyResponse']
+  const detail = { policy: { id: found.id, name: found.name, description: null, revision: 0, built_in: false, deletable: true, credential_attachment_count: 0, role_attachment_count: 0, updated_at: found.updated_at }, document: found.document, impact_token: 'a'.repeat(64) } satisfies components['schemas']['AdminPolicyDetail']
+  await page.route('**/admin/policies/*', route => route.request().method() !== 'GET' ? route.fallback()
+    : new URL(route.request().url()).pathname === '/admin/policies/fixture-policy' ? route.fulfill({ json: found })
+      : route.fulfill({ status: 404, json: { code: 'NotFound', message: 'not found' } }))
+  await page.route(`**/admin/ui/policies/${found.id}`, route => route.request().method() === 'GET' ? route.fulfill({ json: detail }) : route.fallback())
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  const finder = page.getByLabel('Find policy by exact name')
+  await expect(finder).toBeVisible()
+  await expectNoBlockingViolations(page)
+
+  await finder.focus()
+  await expectFocusVisibleAndTargetSize(finder)
+  await page.keyboard.press('Tab')
+  await expectFocusVisibleAndTargetSize(page.getByRole('button', { name: 'Find', exact: true }))
+
+  await finder.fill('not a name')
+  await finder.press('Enter')
+  await expect(finder).toHaveAttribute('aria-invalid', 'true')
+  await expectNoBlockingViolations(page)
+
+  await finder.fill('missing-policy')
+  await finder.press('Enter')
+  await expect(page.getByText('No policy is named "missing-policy". The match is exact.')).toBeVisible()
+  await expectNoBlockingViolations(page)
+
+  await finder.fill('fixture-policy')
+  await finder.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'fixture-policy' })).toBeVisible()
+  await expectNoBlockingViolations(page)
   verifyRequests()
 })
