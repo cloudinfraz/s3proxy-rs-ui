@@ -81,6 +81,11 @@ test('identity cleanup summary, selection and confirmation are accessible', asyn
   await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: {
     items: [base], next_after_id: '00000000-0000-4000-8000-000000000299', default_page_size: 100, max_page_size: 200,
   } satisfies components['schemas']['IdentityProjectionPage'] }))
+  // The confirmation reads one deletion review; a capped count exercises the "10000+" markup (US5-8).
+  await page.route('**/admin/ui/identities/*/deletion-review', route => route.fulfill({ json: {
+    credential_id: base.credential_id, virtual_bucket_count: 0, policy_attachment_count: 0, scoped_bucket_policy_count: 0, blocking_role_count: 0,
+    active_sts_session_count: 10000, truncated: true, count_limit: 10000, deletable: true, evaluated_at: '2026-12-14T10:00:00Z', impact_token: 'a'.repeat(64),
+  } satisfies components['schemas']['AdminIdentityDeletionReview'] }))
   await page.goto('/admin/ui/credentials')
   await expect(page.getByText('1 cleanup candidates of 1 identities on this page')).toBeVisible()
   await expect(page.getByText('Other pages may contain more cleanup candidates')).toBeVisible()
@@ -89,6 +94,8 @@ test('identity cleanup summary, selection and confirmation are accessible', asyn
   await expectNoBlockingViolations(page)
   await page.getByRole('button', { name: 'Delete selected (1)' }).click()
   await expect(page.getByRole('alertdialog', { name: 'Delete obsolete identities' })).toBeVisible()
+  await expect(page.getByText('at least 10000 active STS sessions')).toBeAttached()
+  await expect(page.getByRole('button', { name: 'Delete 1 identities' })).toBeEnabled()
   await expectNoBlockingViolations(page)
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   verifyRequests()

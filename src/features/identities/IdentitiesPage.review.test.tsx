@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invokeOperation } from '../../api/operations'
-import { backend, deleteSelected, dialog, identityRow, loaded, renderPage, resetBackend, selectListed } from './IdentitiesPage.cleanup.fixtures'
+import { backend, clickConfirm, deleteSelected, dialog, id, identityRow, loaded, renderPage, resetBackend, selectListed } from './IdentitiesPage.cleanup.fixtures'
 
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 
@@ -33,29 +33,29 @@ describe('the confirmation acts on exactly the snapshot it showed', () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
   }
 
-  it('keeps showing the reviewed counts when a pending refresh brings new attachment counts, and rechecks against them', async () => {
-    await refreshWhileOpening(() => { backend.page(null, [identityRow(1, { policy_attachment_count: 1 })], null) })
-    expect(impact()).toEqual(['KEY001: 0 mappings, 0 policy attachments'])
-    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Delete 1 identities' }))
+  it('keeps showing the reviewed counts when a pending refresh brings new attachment counts, and the backend refuses the stale token (US5)', async () => {
+    await refreshWhileOpening(() => { backend.page(null, [identityRow(1, { policy_attachment_count: 1 })], null); backend.changeAfterReview(id(1)) })
+    expect(impact()).toEqual(['KEY001: 0 mappings, 0 policy attachments, 0 scoped bucket policies, 0 active STS sessions, 0 blocking IAM roles'])
+    await clickConfirm(dialog()!, 'Delete 1 identities')
     await screen.findByText('0 deleted, 1 failed, 0 need verification.')
     expect(screen.getByText('KEY001: changed since review, not deleted')).toBeTruthy()
-    expect(backend.deletes()).toEqual([])
+    expect(backend.deletes()).toEqual(['KEY001'])
   })
 
   it('never turns into a silent "Delete 0 identities" when the refresh removes the only candidate', async () => {
-    await refreshWhileOpening(() => { backend.page(null, [identityRow(1, { virtual_bucket_count: 2 })], null) })
-    expect(impact()).toEqual(['KEY001: 0 mappings, 0 policy attachments'])
+    await refreshWhileOpening(() => { backend.page(null, [identityRow(1, { virtual_bucket_count: 2 })], null); backend.changeAfterReview(id(1)) })
+    expect(impact()).toEqual(['KEY001: 0 mappings, 0 policy attachments, 0 scoped bucket policies, 0 active STS sessions, 0 blocking IAM roles'])
     expect(within(dialog()!).getByRole('button', { name: 'Delete 1 identities' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Delete 0 identities', hidden: true })).toBeNull()
-    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Delete 1 identities' }))
+    await clickConfirm(dialog()!, 'Delete 1 identities')
     await screen.findByText('0 deleted, 1 failed, 0 need verification.')
     expect(screen.getByText('KEY001: changed since review, not deleted')).toBeTruthy()
-    expect(backend.deletes()).toEqual([])
+    expect(backend.deletes()).toEqual(['KEY001'])
   })
 
   it('deletes the reviewed identity when the refresh changed nothing that matters', async () => {
     await refreshWhileOpening(() => undefined)
-    fireEvent.click(within(dialog()!).getByRole('button', { name: 'Delete 1 identities' }))
+    await clickConfirm(dialog()!, 'Delete 1 identities')
     await screen.findByText('1 deleted, 0 failed, 0 need verification.')
     expect(backend.deletes()).toEqual(['KEY001'])
   })

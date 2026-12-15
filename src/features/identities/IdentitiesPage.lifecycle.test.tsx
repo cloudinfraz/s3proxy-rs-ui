@@ -32,6 +32,14 @@ vi.mock('../../api/client', () => ({
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 const api = invokeOperation as unknown as Mock<(operationId: string, input?: OperationMockInput) => Promise<unknown>>
 type OperationMockInput = { parameters?: { path?: Record<string, string>; query?: Record<string, unknown> }; body?: unknown; signal?: AbortSignal }
+
+// Bulk cleanup reads one deletion review per identity when the confirmation opens; the confirm button waits for it (US5).
+const reviewAnswer = (credentialId: string) => ({ credential_id: credentialId, virtual_bucket_count: 0, policy_attachment_count: 0, scoped_bucket_policy_count: 0, blocking_role_count: 0, active_sts_session_count: 0, truncated: false, count_limit: 10000, deletable: true, evaluated_at: '2026-12-14T10:00:00Z', impact_token: 'a'.repeat(64) })
+const answerReviews = (reviewed: (operation: string) => Promise<unknown>) => vi.mocked(api).mockImplementation(async (operation, input) => operation === 'getAdminIdentityDeletionReview' ? reviewAnswer(input?.parameters?.path?.credential_id ?? '') : reviewed(operation))
+async function clickConfirm(open: HTMLElement, name: string) {
+  await waitFor(() => expect(within(open).getByRole('button', { name })).toHaveProperty('disabled', false))
+  fireEvent.click(within(open).getByRole('button', { name }))
+}
 vi.mock('../../api/query-keys', async importOriginal => ({ ...(await importOriginal<typeof import('../../api/query-keys')>()), invalidateControl: vi.fn() }))
 vi.mock('../../components/EphemeralCredentials', () => ({ EphemeralCredentials: ({ material, dismiss, acknowledgeLabel = 'I have stored this securely', pending }: { material: { accessKey: string; secretKey: string }; dismiss: () => void; acknowledgeLabel?: string; pending?: boolean }) => <div><p>created credentials {material.accessKey} {material.secretKey}</p><button disabled={pending} onClick={dismiss}>{acknowledgeLabel}</button></div> }))
 vi.mock('./DirectMappingDetails', () => ({ default: () => <p>direct mapping detail</p> }))
@@ -182,7 +190,7 @@ describe('IdentitiesPage one-time credential lifetime', () => {
     const pageData = { ...query({ data: { items: [identity], next_after_id: 'cursor-2', default_page_size: 100, max_page_size: 200 } }) }
     mockQueries(pageData)
     const late = deferred<unknown>()
-    vi.mocked(api).mockReturnValueOnce(late.promise)
+    answerReviews(() => late.promise)
     const view = render(<IdentitiesPage />)
     startRotation()
     interrupt(view)
@@ -203,7 +211,7 @@ describe('IdentitiesPage one-time credential lifetime', () => {
   ])('drops a late creation response after %s', async (_name, interrupt) => {
     mockQueries(query({ data: [] }))
     const late = deferred<unknown>()
-    vi.mocked(api).mockReturnValueOnce(late.promise)
+    answerReviews(() => late.promise)
     const view = render(<IdentitiesPage />)
     submitCreate()
     interrupt(view)
@@ -280,7 +288,7 @@ describe('IdentitiesPage one-time credential lifetime', () => {
   it('drops a late creation response after page navigation', async () => {
     mockQueries(query({ data: { items: [identity], next_after_id: 'cursor-2', default_page_size: 100, max_page_size: 200 } }))
     const late = deferred<unknown>()
-    vi.mocked(api).mockReturnValueOnce(late.promise)
+    answerReviews(() => late.promise)
     render(<IdentitiesPage />)
     submitCreate()
     fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
@@ -353,7 +361,7 @@ describe('IdentitiesPage mutation lifecycle', () => {
   it('still invalidates control data when a delete that reached the server completes after the dialog was left', async () => {
     mockQueries(query({ data: [identity] }))
     const late = deferred<unknown>()
-    vi.mocked(api).mockReturnValueOnce(late.promise)
+    answerReviews(() => late.promise)
     render(<IdentitiesPage />)
     fireEvent.click(within(openDelete()).getByRole('button', { name: 'Delete ACCESS_ONE' }))
     fireEvent.change(screen.getByLabelText('View'), { target: { value: 'direct' } })
@@ -382,12 +390,12 @@ describe('IdentitiesPage mutation lifecycle', () => {
     const obsolete = { ...identity, credential_id: '22222222-2222-4222-8222-222222222222', s3_access_key: 'OBSOLETE', access_mode: 'virtual' as const, virtual_bucket_count: 0, policy_attachment_count: 0 }
     mockQueries(query({ data: [obsolete] }))
     const late = deferred<unknown>()
-    vi.mocked(api).mockReturnValueOnce(late.promise)
+    answerReviews(() => late.promise)
     const error = vi.spyOn(console, 'error')
     const view = render(<IdentitiesPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
-    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Delete obsolete identities' })).getByRole('button', { name: 'Delete 1 identities' }))
+    await clickConfirm(screen.getByRole('alertdialog', { name: 'Delete obsolete identities' }), 'Delete 1 identities')
     view.unmount()
     late.resolve(undefined)
     await flush()
@@ -399,11 +407,11 @@ describe('IdentitiesPage mutation lifecycle', () => {
     const obsolete = { ...identity, credential_id: '22222222-2222-4222-8222-222222222222', s3_access_key: 'OBSOLETE', access_mode: 'virtual' as const, virtual_bucket_count: 0, policy_attachment_count: 0 }
     mockQueries(query({ data: [obsolete] }))
     const late = deferred<unknown>()
-    vi.mocked(api).mockReturnValueOnce(late.promise)
+    answerReviews(() => late.promise)
     render(<IdentitiesPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
-    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Delete obsolete identities' })).getByRole('button', { name: 'Delete 1 identities' }))
+    await clickConfirm(screen.getByRole('alertdialog', { name: 'Delete obsolete identities' }), 'Delete 1 identities')
     fireEvent.change(screen.getByLabelText('View'), { target: { value: 'direct' } })
     late.resolve(undefined)
     await flush()
@@ -529,15 +537,19 @@ describe('IdentitiesPage semantic navigation boundary', () => {
     mockQueries(query({ data: [obsolete] }))
     const view = render(<IdentitiesPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
+    answerReviews(async () => undefined)
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
-    const confirmButton = within(screen.getByRole('alertdialog', { name: 'Delete obsolete identities' })).getByRole('button', { name: 'Delete 1 identities' })
+    const open = screen.getByRole('alertdialog', { name: 'Delete obsolete identities' })
+    // Completed review, enabled non-zero confirm button: the scope change must still close the dialog and send nothing.
+    await waitFor(() => expect(within(open).getByRole('button', { name: 'Delete 1 identities' })).toHaveProperty('disabled', false))
+    const confirmButton = within(open).getByRole('button', { name: 'Delete 1 identities' })
 
     navigateSearch(view, 'mode=direct')
     expect(screen.queryByRole('alertdialog', { name: 'Delete obsolete identities' })).toBeNull()
     expect(screen.queryByText('Delete 0 identities')).toBeNull()
     fireEvent.click(confirmButton)
     await flush()
-    expect(api).not.toHaveBeenCalled()
+    expect(api.mock.calls.map(call => call[0])).not.toContain('deleteReviewedAdminIdentity')
     expect(screen.queryByText(/deleted,/)).toBeNull()
   })
 

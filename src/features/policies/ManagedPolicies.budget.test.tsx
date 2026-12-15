@@ -64,4 +64,19 @@ describe('managed policy page budget', () => {
     expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy()
     expect(screen.queryByText('policy-0')).toBeNull()
   })
+
+  it('shows the invalid-response error when a policy name violates the contract name rule', async () => {
+    const body = {
+      items: [{
+        id: uuid(0), name: 'bad name', description: '', revision: 1, built_in: false, deletable: true,
+        credential_attachment_count: 0, role_attachment_count: 0, updated_at: '2026-01-01T00:00:00Z',
+      }],
+      next_after_id: null, default_page_size: 100, max_page_size: 200,
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respond(JSON.stringify(body))))
+    render_()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The control service returned an invalid response.')
+    expect(screen.queryByText('bad name')).toBeNull()
+  })
 })

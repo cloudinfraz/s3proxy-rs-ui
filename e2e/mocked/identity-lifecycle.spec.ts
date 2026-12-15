@@ -2,6 +2,12 @@ import { expect, test } from '@playwright/test'
 import { collections, mockControlApi, navigateTo } from './control-fixtures'
 import type { components } from '../../src/api/schema'
 
+/** Synthetic deletion review (counts only). */
+const reviewFor = (credentialId: string, overrides: Partial<components['schemas']['AdminIdentityDeletionReview']> = {}): components['schemas']['AdminIdentityDeletionReview'] => ({
+  credential_id: credentialId, virtual_bucket_count: 0, policy_attachment_count: 0, scoped_bucket_policy_count: 0, blocking_role_count: 0,
+  active_sts_session_count: 0, truncated: false, count_limit: 10000, deletable: true, evaluated_at: '2026-12-14T10:00:00Z', impact_token: 'd'.repeat(64), ...overrides,
+})
+
 test('S3 identities use bounded cursor pagination', async ({ page }) => {
   const verify = await mockControlApi(page)
   const cursor = collections['/admin/ui/identities'].items[0].credential_id
@@ -48,13 +54,16 @@ test('readiness cleanup deletes selected obsolete identities with existing opera
   await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: {
     items: [obsolete], next_after_id: null, default_page_size: 100, max_page_size: 200,
   } satisfies components['schemas']['IdentityProjectionPage'] }))
+  const token = 'c'.repeat(64)
   const reads: string[] = []
-  await page.route(`**/admin/ui/identities/${obsolete.credential_id}`, route => {
-    reads.push(route.request().method()) // recheck before delete (T006)
-    return route.fulfill({ json: obsolete })
+  await page.route(`**/admin/ui/identities/${obsolete.credential_id}/deletion-review`, route => {
+    reads.push(route.request().method()) // one review per selected identity, read when the confirmation opens (US5)
+    return route.fulfill({ json: reviewFor(obsolete.credential_id, { impact_token: token }) })
   })
-  await page.route('**/admin/credentials/obsolete-access', route => {
+  const bodies: unknown[] = []
+  await page.route(`**/admin/ui/identities/${obsolete.credential_id}`, route => {
     deletions.push(route.request().method())
+    bodies.push(route.request().postDataJSON())
     return route.fulfill({ status: 204 })
   })
 
@@ -63,16 +72,17 @@ test('readiness cleanup deletes selected obsolete identities with existing opera
   await expect(page.getByRole('checkbox', { name: 'Select obsolete-access for cleanup' })).toBeChecked()
   await page.getByRole('button', { name: 'Delete selected (1)' }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
-  await expect(dialog).toContainText('0 mappings, 0 policy attachments')
+  await expect(dialog).toContainText('0 mappings, 0 policy attachments, 0 scoped bucket policies, 0 active STS sessions, 0 blocking IAM roles')
   await dialog.getByRole('button', { name: 'Delete 1 identities' }).click()
 
   await expect(page.getByRole('status')).toContainText('1 deleted, 0 failed, 0 need verification')
   expect(reads).toEqual(['GET'])
   expect(deletions).toEqual(['DELETE'])
+  expect(bodies).toEqual([{ expected_impact_token: token }])
   verify()
 })
 
-test('identity cleanup rechecks then deletes only the selected access keys, and skips one that changed', async ({ page }) => {
+test('identity cleanup reviews then deletes only the selected access keys, and reports one the backend refuses as changed since review', async ({ page }) => {
   const verify = await mockControlApi(page)
   const base = collections['/admin/ui/identities'].items[0]
   const row = (n: number, mappings: number) => ({
@@ -80,20 +90,22 @@ test('identity cleanup rechecks then deletes only the selected access keys, and 
     s3_access_key: `cleanup-${n}`, access_mode: 'virtual' as const, virtual_bucket_count: mappings, policy_attachment_count: 0,
   })
   const items = [row(1, 0), row(2, 0), row(3, 2), row(4, 0)]
-  const changed = new Set<string>() // identities that gained a mapping after the confirmation was shown
+  const changed = new Set<string>() // identities whose token the backend refuses (changed after the confirmation was shown)
   const log: string[] = []
   await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: {
     items, next_after_id: null, default_page_size: 100, max_page_size: 200,
   } satisfies components['schemas']['IdentityProjectionPage'] }))
-  await page.route('**/admin/ui/identities/*', route => {
-    const found = items.find(item => new URL(route.request().url()).pathname.endsWith(item.credential_id))
-    log.push(`${route.request().method()} ${found?.s3_access_key}`)
-    if (!found) return route.fulfill({ status: 404 })
-    return route.fulfill({ json: changed.has(found.s3_access_key) ? { ...found, virtual_bucket_count: 1 } : found })
+  const keyOf = (url: string, tail: string) => items.find(item => new URL(url).pathname === `/admin/ui/identities/${item.credential_id}${tail}`)?.s3_access_key
+  await page.route('**/admin/ui/identities/*/deletion-review', route => {
+    const key = keyOf(route.request().url(), '/deletion-review')
+    log.push(`GET ${key}`)
+    const found = items.find(item => item.s3_access_key === key)
+    return found ? route.fulfill({ json: reviewFor(found.credential_id, { virtual_bucket_count: found.virtual_bucket_count }) }) : route.fulfill({ status: 404 })
   })
-  await page.route('**/admin/credentials/*', route => {
-    log.push(`${route.request().method()} ${new URL(route.request().url()).pathname.split('/').pop()}`)
-    return route.fulfill({ status: 204 })
+  await page.route('**/admin/ui/identities/*', route => {
+    const key = keyOf(route.request().url(), '')
+    log.push(`${route.request().method()} ${key}`)
+    return route.fulfill({ status: changed.has(key ?? '') ? 409 : 204 })
   })
 
   await page.goto('/admin/ui/credentials')
@@ -102,15 +114,17 @@ test('identity cleanup rechecks then deletes only the selected access keys, and 
   await page.getByRole('checkbox', { name: 'Select cleanup-1 for cleanup' }).check()
   await page.getByRole('button', { name: 'Delete selected (2)' }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
+  await expect(dialog.getByRole('button', { name: 'Delete 2 identities' })).toBeEnabled() // after both reviews settled
   changed.add('cleanup-4')
   await dialog.getByRole('button', { name: 'Delete 2 identities' }).click()
 
   await expect(page.getByRole('status')).toContainText('1 deleted, 1 failed, 0 need verification')
   await expect(page.getByRole('status')).toContainText('cleanup-4: changed since review, not deleted')
-  // The full ordered request log: nothing is read or sent for unselected identities.
-  expect(log).toEqual([
-    'GET cleanup-1', 'DELETE cleanup-1', 'GET cleanup-4',
-  ])
+  // The full request log: one review per selected identity (in any order), then one reviewed delete each, in list order.
+  // Nothing is read or sent for unselected identities, and there is no second read.
+  expect(log.filter(entry => entry.startsWith('GET ')).sort()).toEqual(['GET cleanup-1', 'GET cleanup-4'])
+  expect(log.filter(entry => entry.startsWith('DELETE '))).toEqual(['DELETE cleanup-1', 'DELETE cleanup-4'])
+  expect(log.slice(0, 2).every(entry => entry.startsWith('GET '))).toBe(true)
   verify()
 })
 
@@ -418,3 +432,35 @@ for (const boundary of ['history navigation', 'session end'] as const) {
     verify()
   })
 }
+
+test('MNC-I8: when every review is unavailable the dialog offers a report with no delete, keeps the selection and moves focus off the closed dialog to the results or the trigger', async ({ page }) => {
+  const verify = await mockControlApi(page)
+  const base = collections['/admin/ui/identities'].items[0]
+  const items = [1, 2].map(n => ({ ...base, credential_id: `00000000-0000-4000-8000-0000000003${String(n).padStart(2, '0')}`, s3_access_key: `unavailable-${n}`, access_mode: 'virtual' as const, virtual_bucket_count: 0, policy_attachment_count: 0 }))
+  const requests: string[] = []
+  await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: {
+    items, next_after_id: null, default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['IdentityProjectionPage'] }))
+  await page.route('**/admin/ui/identities/*/deletion-review', route => route.fulfill({ status: 503 }))
+  await page.route('**/admin/ui/identities/*', route => { requests.push(route.request().method()); return route.fulfill({ status: 204 }) })
+
+  await page.goto('/admin/ui/credentials')
+  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await page.getByRole('button', { name: 'Delete selected (2)' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
+  await expect(dialog).toContainText('unavailable-1: review unavailable; will not be deleted')
+  await expect(dialog.getByRole('button', { name: /^Delete \d+ identities$/ })).toHaveCount(0) // nothing can be deleted
+  await dialog.getByRole('button', { name: 'Report without deleting' }).click()
+
+  const result = page.getByRole('status').filter({ hasText: 'deleted' })
+  await expect(result).toContainText('0 deleted, 2 failed, 0 need verification')
+  await expect(result).toContainText('unavailable-1: review unavailable, not deleted')
+  await expect(result).toContainText('unavailable-2: review unavailable, not deleted')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'Select unavailable-1 for cleanup' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Select unavailable-2 for cleanup' })).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Delete selected (2)' })).toBeEnabled()
+  await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('role') === 'status' || (document.activeElement?.textContent ?? '').startsWith('Delete selected'))).toBe(true)
+  expect(requests).toEqual([])
+  verify()
+})

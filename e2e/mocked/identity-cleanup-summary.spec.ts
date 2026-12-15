@@ -10,6 +10,12 @@ const row = (n: number, mappings = 0): Identity => ({
   s3_access_key: `summary-${String(n).padStart(2, '0')}`, access_mode: 'virtual', virtual_bucket_count: mappings, policy_attachment_count: 0,
 })
 
+/** Synthetic deletion review (counts only). */
+const reviewFor = (credentialId: string): components['schemas']['AdminIdentityDeletionReview'] => ({
+  credential_id: credentialId, virtual_bucket_count: 0, policy_attachment_count: 0, scoped_bucket_policy_count: 0, blocking_role_count: 0,
+  active_sts_session_count: 0, truncated: false, count_limit: 10000, deletable: true, evaluated_at: '2026-12-14T10:00:00Z', impact_token: 'e'.repeat(64),
+})
+
 async function mockIdentities(page: Page, items: Identity[], next: string | null = null) {
   const verify = await mockControlApi(page)
   const mutations: string[] = []
@@ -96,13 +102,13 @@ test('FR-035: keyboard focus stays on the confirm control while progress is held
   const state = await mockIdentities(page, items)
   const gate = Promise.withResolvers<void>()
   const log: string[] = []
-  await page.route('**/admin/ui/identities/*', route => {
-    const found = items.find(item => new URL(route.request().url()).pathname.endsWith(item.credential_id))
+  await page.route('**/admin/ui/identities/*/deletion-review', route => {
+    const found = items.find(item => new URL(route.request().url()).pathname.includes(item.credential_id))
     log.push(`GET ${found?.s3_access_key}`)
-    return route.fulfill({ json: found })
+    return route.fulfill({ json: reviewFor(found!.credential_id) })
   })
-  await page.route('**/admin/credentials/*', async route => {
-    const key = new URL(route.request().url()).pathname.split('/').at(-1)
+  await page.route('**/admin/ui/identities/*', async route => {
+    const key = items.find(item => new URL(route.request().url()).pathname.endsWith(item.credential_id))?.s3_access_key
     log.push(`DELETE ${key}`)
     if (key === 'summary-01') await gate.promise
     return route.fulfill({ status: 204 })
@@ -114,6 +120,7 @@ test('FR-035: keyboard focus stays on the confirm control while progress is held
   await page.keyboard.press('Enter')
   const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
   const confirm = dialog.getByRole('button', { name: 'Delete 2 identities' })
+  await expect(confirm).toBeEnabled() // after both deletion reviews settled
   await confirm.focus()
   await page.keyboard.press('Enter')
   await expect(dialog.getByRole('status')).toHaveText('Deleting 1 of 2', { timeout: 1_000 })
@@ -122,38 +129,37 @@ test('FR-035: keyboard focus stays on the confirm control while progress is held
   await page.keyboard.press('Enter')
   await page.keyboard.press('Space')
   await expect(applying).toBeFocused()
-  await expect.poll(() => log).toEqual(['GET summary-01', 'DELETE summary-01'])
+  await expect.poll(() => log.slice().sort()).toEqual(['DELETE summary-01', 'GET summary-01', 'GET summary-02'])
   gate.resolve()
   const result = page.getByRole('status').filter({ hasText: 'deleted' })
   await expect(result).toContainText('2 deleted, 0 failed, 0 need verification.')
   await expect(dialog).toHaveCount(0)
   await expect(result).toBeFocused()
-  await expect.poll(() => log).toEqual(['GET summary-01', 'DELETE summary-01', 'GET summary-02', 'DELETE summary-02'])
+  await expect.poll(() => log.filter(entry => entry.startsWith('DELETE '))).toEqual(['DELETE summary-01', 'DELETE summary-02'])
   state.verify()
 })
 
-test('FR-069: leaving the page while the first recheck is in flight sends no delete and no later read (identity page)', async ({ page }) => {
+test('FR-069: leaving the page while the reviews are loading sends no delete (identity page)', async ({ page }) => {
   const items = [row(1), row(2), row(3)]
   const state = await mockIdentities(page, items)
   const gate = Promise.withResolvers<void>()
   const log: string[] = []
-  await page.route('**/admin/ui/identities/*', async route => {
-    const found = items.find(item => new URL(route.request().url()).pathname.endsWith(item.credential_id))
+  await page.route('**/admin/ui/identities/*/deletion-review', async route => {
+    const found = items.find(item => new URL(route.request().url()).pathname.includes(item.credential_id))
     log.push(`GET ${found?.s3_access_key}`)
-    if (found?.s3_access_key === 'summary-01') await gate.promise
-    return route.fulfill({ json: found })
+    await gate.promise
+    return route.fulfill({ json: reviewFor(found!.credential_id) })
   })
-  await page.route('**/admin/credentials/*', route => { log.push(`DELETE ${new URL(route.request().url()).pathname.split('/').at(-1)}`); return route.fulfill({ status: 204 }) })
+  await page.route('**/admin/ui/identities/*', route => { log.push(`DELETE ${new URL(route.request().url()).pathname.split('/').at(-1)}`); return route.fulfill({ status: 204 }) })
   await page.goto('/admin/ui/')
   await navigateTo(page, 'S3 identities')
   await page.getByRole('button', { name: 'Select listed candidates' }).click()
   await page.getByRole('button', { name: 'Delete selected (3)' }).click()
-  await page.getByRole('alertdialog', { name: 'Delete obsolete identities' }).getByRole('button', { name: 'Delete 3 identities' }).click()
-  await expect.poll(() => log).toEqual(['GET summary-01'])
+  await expect.poll(() => log.slice().sort()).toEqual(['GET summary-01', 'GET summary-02', 'GET summary-03'])
   await page.goBack()
   await expect(page).toHaveURL(/\/admin\/ui\/$/)
   gate.resolve()
   await page.waitForTimeout(350)
-  expect(log).toEqual(['GET summary-01'])
+  expect(log.slice().sort()).toEqual(['GET summary-01', 'GET summary-02', 'GET summary-03'])
   state.verify()
 })

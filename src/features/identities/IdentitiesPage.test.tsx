@@ -10,6 +10,12 @@ import type { Schema } from '../../api/control'
 import { invalidateControl } from '../../api/query-keys'
 import IdentitiesPage from './IdentitiesPage'
 
+// The bulk confirmation's button stays disabled until every deletion review has settled (US5).
+async function clickConfirm(open: HTMLElement, name: string) {
+  await waitFor(() => expect(within(open).getByRole('button', { name })).toHaveProperty('disabled', false))
+  fireEvent.click(within(open).getByRole('button', { name }))
+}
+
 const routerMocks = vi.hoisted(() => ({ navigate: vi.fn(), setSearchParams: vi.fn() }))
 const queryClientMocks = vi.hoisted(() => ({ invalidateQueries: vi.fn(), setQueryData: vi.fn() }))
 
@@ -126,12 +132,13 @@ describe('IdentitiesPage', () => {
     expect(screen.getByText('Page 1')).toBeTruthy()
   })
 
-  it('deletes selected obsolete virtual identities through existing single-delete operations', async () => {
+  it('deletes selected obsolete virtual identities through the reviewed delete', async () => {
     const obsolete = { ...identity, credential_id: '22222222-2222-4222-8222-222222222222', s3_access_key: 'OBSOLETE', access_mode: 'virtual' as const, virtual_bucket_count: 0, policy_attachment_count: 0 }
     const active = { ...obsolete, credential_id: '33333333-3333-4333-8333-333333333333', s3_access_key: 'ACTIVE', virtual_bucket_count: 1 }
     mockQueries(query({ data: [obsolete, active] }))
-    // Intentional change (T006): each identity is re-read before its delete, so the read must answer.
-    vi.mocked(api).mockImplementation(async operationId => operationId === 'getIdentityProjection' ? obsolete : undefined)
+    // Intentional change (US5): each identity's deletion review is read when the confirmation opens and its token is sent.
+    const token = 'b'.repeat(64)
+    vi.mocked(api).mockImplementation(async operationId => operationId === 'getAdminIdentityDeletionReview' ? { credential_id: obsolete.credential_id, virtual_bucket_count: 0, policy_attachment_count: 0, scoped_bucket_policy_count: 0, blocking_role_count: 0, active_sts_session_count: 0, truncated: false, count_limit: 10000, deletable: true, evaluated_at: '2026-12-14T10:00:00Z', impact_token: token } : undefined)
     render(<IdentitiesPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
@@ -139,10 +146,10 @@ describe('IdentitiesPage', () => {
     expect(screen.queryByRole('checkbox', { name: 'Select ACTIVE for cleanup' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
     const dialog = screen.getByRole('alertdialog', { name: 'Delete obsolete identities' })
-    expect(dialog.textContent).toContain('0 mappings, 0 policy attachments')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete 1 identities' }))
+    await clickConfirm(dialog, 'Delete 1 identities')
+    expect(dialog.textContent).toContain('0 mappings, 0 policy attachments, 0 scoped bucket policies, 0 active STS sessions, 0 blocking IAM roles')
 
-    await waitFor(() => expect(api).toHaveBeenCalledWith('deleteCredential', { parameters: { path: { access_key: 'OBSOLETE' } } }))
+    await waitFor(() => expect(api).toHaveBeenCalledWith('deleteReviewedAdminIdentity', { parameters: { path: { credential_id: obsolete.credential_id } }, body: { expected_impact_token: token } }))
     expect(await screen.findByRole('status')).toHaveProperty('textContent', '1 deleted, 0 failed, 0 need verification.')
   })
 

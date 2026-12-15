@@ -1,4 +1,4 @@
-ARG UI_RUNTIME_IMAGE="quay.io/nginx/nginx-unprivileged:stable-alpine@sha256:46616058d7d2fc49ef4c690a474cff668ad5a97e161e1e76b71d66a764c24330"
+ARG UI_RUNTIME_IMAGE="quay.io/nginx/nginx-unprivileged:stable-alpine@sha256:4d4a6da0f8f556d28219a23cf9560936a6c340575989adb5446e56847bf74829"
 
 FROM ${UI_RUNTIME_IMAGE}
 
