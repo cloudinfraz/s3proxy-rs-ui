@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { collectOperations, generateArtifacts, writeArtifacts } from './generate-operations.mjs'
 
@@ -29,7 +31,7 @@ const consumedOperationIds = [
 
 test('collects unique OpenAPI operations with exact method, path, and success metadata', () => {
   const operations = collectOperations(contract)
-  assert.equal(operations.length, 103)
+  assert.equal(operations.length, 105)
   assert.equal(new Set(operations.map(operation => operation.operationId)).size, operations.length)
   assert.equal(consumedOperationIds.length, 67)
   const identifiers = new Set(operations.map(operation => operation.operationId))
@@ -55,14 +57,34 @@ test('collects unique OpenAPI operations with exact method, path, and success me
       successes: [{ status: 204, kind: 'empty' }],
     },
   )
+  assert.deepEqual(
+    operations.find(operation => operation.operationId === 'getAdminPolicyCleanupSummary'),
+    {
+      operationId: 'getAdminPolicyCleanupSummary',
+      method: 'GET',
+      path: '/admin/ui/policies/cleanup-summary',
+      responseBudget: 'object',
+      successes: [{ status: 200, kind: 'json', schema: { $ref: '#/components/schemas/AdminPolicyCleanupSummary' } }],
+    },
+  )
+  assert.deepEqual(
+    operations.find(operation => operation.operationId === 'listAuditEventPage'),
+    {
+      operationId: 'listAuditEventPage',
+      method: 'GET',
+      path: '/admin/ui/audit-events',
+      responseBudget: 'document',
+      successes: [{ status: 200, kind: 'json', schema: { $ref: '#/components/schemas/AuditEventPage' } }],
+    },
+  )
 })
 
 test('assigns the document budget only to responses that can carry JSON documents', () => {
   const budgets = Object.fromEntries(collectOperations(contract).map(operation => [operation.operationId, operation.responseBudget]))
-  for (const id of ['getAdminPolicy', 'listPolicies', 'getRole', 'getBucketPolicy', 'getAdminDirectBucketPolicy', 'controlOpenApi']) {
+  for (const id of ['getAdminPolicy', 'listPolicies', 'getRole', 'getBucketPolicy', 'getAdminDirectBucketPolicy', 'controlOpenApi', 'listAuditEventPage']) {
     assert.equal(budgets[id], 'document', id)
   }
-  for (const id of ['getAdminOverview', 'listAdminPolicies', 'listIdentityProjectionPage', 'getSession', 'listCredentials']) {
+  for (const id of ['getAdminOverview', 'listAdminPolicies', 'listIdentityProjectionPage', 'getSession', 'listCredentials', 'getAdminPolicyCleanupSummary']) {
     assert.equal(budgets[id], 'object', id)
   }
   const synthetic = collectOperations({
@@ -128,4 +150,21 @@ test('emits deterministic typed operation and validator artifacts', async () => 
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('the committed validators load under native Node ESM and enforce string length limits', () => {
+  // Regression: Ajv standalone emits CommonJS require() for runtime helpers such as ucs2length.
+  const validatorsPath = fileURLToPath(new URL('../../src/api/generated/validators.js', import.meta.url))
+  const { validators } = generateArtifacts(contract)
+  assert.doesNotMatch(validators, /\brequire\(/)
+  const probe = `
+    const { responseValidators } = await import(${JSON.stringify(new URL(`file://${validatorsPath}`).href)})
+    const policy = { id: '00000000-0000-4000-8000-000000000001', name: 'p', description: '', revision: 1, built_in: false,
+      deletable: true, credential_attachment_count: 0, role_attachment_count: 0, updated_at: '2026-01-01T00:00:00Z' }
+    const page = items => ({ items, next_after_id: null, default_page_size: 100, max_page_size: 200 })
+    const validate = responseValidators.listAdminPolicies[200]
+    process.stdout.write(JSON.stringify([validate(page([policy])), validate(page([{ ...policy, name: 'a'.repeat(129) }]))]))
+  `
+  const output = execFileSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8' })
+  assert.deepEqual(JSON.parse(output), [true, false])
 })

@@ -1,4 +1,5 @@
 import Ajv2020 from 'ajv/dist/2020.js'
+import ucs2lengthModule from 'ajv/dist/runtime/ucs2length.js'
 import standaloneCode from 'ajv/dist/standalone/index.js'
 import addFormats from 'ajv-formats'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -65,6 +66,26 @@ export function collectOperations(document) {
   return operations
 }
 
+// Ajv standalone code still emits CommonJS `require("ajv/dist/runtime/<helper>")` for runtime
+// helpers (ucs2length for minLength/maxLength) even with `esm: true`, which breaks a native
+// Node ESM import. Inline each known helper from the installed Ajv so the generated module
+// stays self-contained (no runtime import of ajv). An unknown require is a generator error.
+const runtimeHelpers = { 'ajv/dist/runtime/ucs2length': ucs2lengthModule.default }
+
+function inlineRuntimeHelpers(source) {
+  const helpers = []
+  const rewritten = source.replaceAll(/require\("([^"]+)"\)\.default/g, (match, specifier) => {
+    const helper = runtimeHelpers[specifier]
+    if (!helper) return match
+    const binding = `ajvRuntime_${helper.name}`
+    if (!helpers.some(entry => entry.binding === binding)) helpers.push({ binding, helper })
+    return binding
+  })
+  if (/\brequire\(/.test(rewritten)) throw new Error('Generated validators contain an unsupported CommonJS require')
+  const definitions = helpers.map(({ binding, helper }) => `const ${binding} = ${helper.toString()};`)
+  return definitions.length > 0 ? `${definitions.join('\n')}\n${rewritten}` : rewritten
+}
+
 export function generateArtifacts(document) {
   const operations = collectOperations(document)
   const ajv = new Ajv2020({ allErrors: true, code: { esm: true, source: true }, strict: false, logger: false })
@@ -92,9 +113,11 @@ export function generateArtifacts(document) {
     if (statuses.length > 0) entries.push(`${JSON.stringify(operation.operationId)}: { ${statuses.join(', ')} }`)
   }
   const standalone = standaloneCode(ajv, compiled)
-  const source = standalone.includes('require("ajv-formats/dist/formats")')
-    ? `import formatsPackage from "ajv-formats/dist/formats.js";\nconst { fullFormats } = formatsPackage;\n${standalone.replaceAll('require("ajv-formats/dist/formats").fullFormats', 'fullFormats')}`
-    : standalone
+  const usesFormats = standalone.includes('require("ajv-formats/dist/formats")')
+  const body = inlineRuntimeHelpers(standalone.replaceAll('require("ajv-formats/dist/formats").fullFormats', 'fullFormats'))
+  const source = usesFormats
+    ? `import formatsPackage from "ajv-formats/dist/formats.js";\nconst { fullFormats } = formatsPackage;\n${body}`
+    : body
   const validators = `${source}\nexport const responseValidators = {\n  ${entries.join(',\n  ')}\n}\n`
   const metadata = Object.fromEntries(operations.map(operation => [operation.operationId, {
     method: operation.method,

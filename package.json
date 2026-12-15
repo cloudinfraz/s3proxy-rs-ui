@@ -27,6 +27,7 @@
     "test:coverage": "vitest run src --coverage",
     "test:deploy": "node --test scripts/deploy/*.test.mjs && scripts/deploy/render-ui-manifest.test.sh",
     "test:release": "node --test scripts/release/*.test.mjs",
+    "test:api": "node --test scripts/api/*.test.mjs",
     "test:e2e": "playwright test --config e2e/config/playwright.config.ts",
     "test:e2e:a11y": "playwright test --config e2e/config/playwright.accessibility.config.ts",
     "test:e2e:cross-browser": "playwright test --config e2e/config/playwright.cross-browser.config.ts",
