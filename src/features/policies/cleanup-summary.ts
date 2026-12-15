@@ -42,3 +42,6 @@ export function summarizePolicies(items: readonly PolicySummary[]) {
     builtIn: items.filter(policy => policy.built_in).length,
   }
 }
+
+/** Shown after a successful managed policy create: lists are ordered by id, so the new policy may not be on page one. */
+export const createdPolicyNoticeText = (name: string) => `Policy ${name} created. The list is ordered by id, so the new policy may be on a later page. Its detail is open.`

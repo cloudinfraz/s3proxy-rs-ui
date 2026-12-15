@@ -248,3 +248,7 @@
     flex: 1 1 150px;
   }
 }
+
+.policy-create-notice:empty {
+  display: none;
+}
