@@ -133,6 +133,38 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     expect((api.mock.calls.find(([id]) => id === 'attachReviewedAdminIdentityPolicy')![1]!.body as { policy: unknown }).policy).toEqual({ policy_id: fresh.id, expected_policy_revision: 9 })
   })
 
+  it('a manual pick back to the found id after picking another policy uses the option page revision', async () => {
+    const fresh = summary(5, { revision: 9 })
+    setup({ override: (operationId, input) => operationId === 'getAdminPolicy' && input?.parameters?.path?.policy_id === fresh.id ? Promise.resolve(policyDetail(fresh)) : undefined })
+    await chooseIdentity()
+    find(fresh.name)
+    await waitFor(() => expect(policySelect().value).toBe(fresh.id))
+    fireEvent.change(policySelect(), { target: { value: summary(6).id } })
+    fireEvent.change(policySelect(), { target: { value: fresh.id } })
+    const before = api.mock.calls.length
+    fireEvent.click(reviewButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: attach policy' })
+    expect(within(dialog).getByText('Policy revision').nextElementSibling?.textContent).toBe('1')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Attach policy' }))
+    await waitFor(() => expect(api.mock.calls.some(([id]) => id === 'attachReviewedAdminIdentityPolicy')).toBe(true))
+    expect(api.mock.calls.slice(before, before + 2).map(([id]) => id)).toEqual(['listAdminIdentityPolicies', 'attachReviewedAdminIdentityPolicy'])
+    expect((api.mock.calls.find(([id]) => id === 'attachReviewedAdminIdentityPolicy')![1]!.body as { policy: unknown }).policy).toEqual({ policy_id: fresh.id, expected_policy_revision: 1 })
+  })
+
+  it('a manual pick back to the extra found option (not on the option page) uses the found summary', async () => {
+    setup()
+    await chooseIdentity()
+    find(wantedName)
+    await waitFor(() => expect(policySelect().value).toBe(wanted.id))
+    fireEvent.change(policySelect(), { target: { value: summary(6).id } })
+    fireEvent.change(policySelect(), { target: { value: wanted.id } })
+    fireEvent.click(reviewButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: attach policy' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Attach policy' }))
+    await waitFor(() => expect(api.mock.calls.some(([id]) => id === 'attachReviewedAdminIdentityPolicy')).toBe(true))
+    expect((api.mock.calls.find(([id]) => id === 'attachReviewedAdminIdentityPolicy')![1]!.body as { policy: unknown }).policy).toEqual({ policy_id: wanted.id, expected_policy_revision: wanted.revision })
+  })
+
   it('a manual choice after a find still reviews with the option page revision', async () => {
     setup()
     await chooseIdentity()
