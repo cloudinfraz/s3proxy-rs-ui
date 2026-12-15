@@ -15,8 +15,9 @@ class NoLongerCandidateError extends Error {}
 /**
  * Bounded batch deletion of unattached policies; each item is rechecked against authoritative counts.
  * Runs on the page mutation lifecycle: leaving the page starts no further item and drops the late result.
+ * `onRunFinished` runs once after a finished run, before the refetch (the filtered view restarts at its first page).
  */
-export function usePolicyCleanup(items: readonly PolicySummary[]) {
+export function usePolicyCleanup(items: readonly PolicySummary[], { onRunFinished }: { onRunFinished?: () => void } = {}) {
   const client = useQueryClient()
   const mutation = useReviewedMutation<never>()
   const { pending } = mutation
@@ -80,6 +81,7 @@ export function usePolicyCleanup(items: readonly PolicySummary[]) {
           ...outcome.indeterminate.map(item => `${item.key.name}: deletion outcome needs verification`),
         ])
         focusResult()
+        onRunFinished?.()
         await invalidateControl(client)
       },
       toError: () => new Error('Policy cleanup failed'),

@@ -3,9 +3,10 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { responseValidators } from './generated/validators'
+import { policyCleanupCapability } from '../features/policies/policy-cleanup-capability'
 
 // Contract-only re-pin to the served document of backend build 203c993 (spec 088 US4 backend).
-// The UI must not mount the new operations here; that work belongs to later tasks.
+// US4 (#190, #191) mounts the filter and the count on Managed policies; the audit page is not mounted yet (#206).
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const raw = readFileSync(new URL('../../contracts/admin-openapi.json', import.meta.url))
 const contract = JSON.parse(raw.toString('utf8')) as Json
@@ -36,10 +37,45 @@ it('accepts stored policy descriptions longer than the 1000-character write limi
   expect(responseValidators.listAdminPolicies?.[200]?.(page)).toBe(true)
 })
 
-it('does not mount the new operations in production code', () => {
+// T010 (#189) acceptance: the exact declarations the US4 view and total rely on.
+it('declares attachment_state and AdminPolicyCleanupSummary exactly as US4 requires', () => {
+  const parameters = contract.paths['/admin/ui/policies'].get.parameters as Json[]
+  expect(parameters.find(parameter => parameter.name === 'attachment_state')?.schema).toEqual({ $ref: '#/components/schemas/AdminPolicyAttachmentState' })
+  expect(contract.components.schemas.AdminPolicyAttachmentState).toMatchObject({ type: 'string', enum: ['unattached_deletable'] })
+  const summary = contract.paths['/admin/ui/policies/cleanup-summary'].get
+  expect(summary.parameters ?? []).toEqual([])
+  expect(summary.responses['200'].content['application/json'].schema).toEqual({ $ref: '#/components/schemas/AdminPolicyCleanupSummary' })
+  expect(Object.keys(summary.responses)).toEqual(expect.arrayContaining(['200', '400', '403']))
+  const schema = contract.components.schemas.AdminPolicyCleanupSummary
+  expect(schema.additionalProperties).toBe(false)
+  expect([...schema.required].sort()).toEqual(['count_limit', 'evaluated_at', 'truncated', 'unattached_deletable_count'])
+  expect(schema.properties.unattached_deletable_count).toMatchObject({ type: 'integer', format: 'int64', minimum: 0, maximum: 10000 })
+  expect(schema.properties.truncated).toEqual({ type: 'boolean' })
+  expect(schema.properties.count_limit).toMatchObject({ const: 10000 })
+  expect(schema.properties.evaluated_at).toMatchObject({ type: 'string', format: 'date-time' })
+  const validate = responseValidators.getAdminPolicyCleanupSummary?.[200]
+  const valid = { unattached_deletable_count: 137, truncated: false, count_limit: 10000, evaluated_at: '2026-12-15T14:02:00Z' }
+  expect(validate?.(valid)).toBe(true)
+  expect(validate?.({ ...valid, unattached_deletable_count: 10001 })).toBe(false)
+  expect(validate?.({ ...valid, count_limit: 5000 })).toBe(false)
+  const { truncated: _, ...missing } = valid
+  expect(validate?.(missing)).toBe(false)
+  expect(validate?.({ ...valid, extra: 1 })).toBe(false)
+})
+
+// FR-060, FR-061, FR-063: the page offers the view and the total only while the pinned contract declares them.
+it('enables the policy cleanup view and total exactly when the pinned contract declares them', () => {
+  const parameters = contract.paths['/admin/ui/policies'].get.parameters as Json[]
+  expect(policyCleanupCapability.unattachedFilter).toBe(parameters.some(parameter => parameter.name === 'attachment_state'))
+  expect(policyCleanupCapability.serverCount).toBe(contract.paths['/admin/ui/policies/cleanup-summary']?.get?.operationId === 'getAdminPolicyCleanupSummary')
+})
+
+// US4 (#190, #191) mounts the policy cleanup filter and count on Managed policies only; the audit page stays unmounted (#206).
+it('uses the policy cleanup filter and count only on Managed policies and does not mount the audit page', () => {
   const root = join(process.cwd(), 'src')
   const files = (readdirSync(root, { recursive: true }) as string[])
     .filter(path => /\.(?:ts|tsx)$/.test(path) && !/\.(?:test|type-test)\.(?:ts|tsx)$/.test(path) && !/(?:^|\/)(?:generated\/|schema\.d\.ts$)/.test(path))
-  const users = files.filter(path => /getAdminPolicyCleanupSummary|listAuditEventPage|attachment_state|\/admin\/ui\/audit-events/.test(readFileSync(join(root, path), 'utf8')))
-  expect(users).toEqual([])
+  const read = (path: string) => readFileSync(join(root, path), 'utf8')
+  expect(files.filter(path => /listAuditEventPage|\/admin\/ui\/audit-events/.test(read(path)))).toEqual([])
+  expect(files.filter(path => /getAdminPolicyCleanupSummary|attachment_state/.test(read(path))).map(path => path.replaceAll('\\', '/'))).toEqual(['features/policies/ManagedPolicies.tsx'])
 })
