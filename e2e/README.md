@@ -53,6 +53,17 @@ deterministic fixtures, expose stable resource IDs, perform signed S3
 assertions, and own cleanup. Real Azure object round trips remain backend Tier C
 coverage.
 
+The `cleanup-smoke` profile (`UI_E2E_LIVE_PROFILE=cleanup-smoke`, specs tagged
+`UICLEANUP-LIVE` in `live/cleanup-live.spec.ts`) is a separate deployed smoke of
+policy and identity bulk cleanup, old create and single delete, on run-owned metadata
+fixtures, one scenario per desktop and mobile viewport. It never runs with the default
+profile, cannot be combined with `UI_E2E_BACKEND_COORDINATED`, and requires exactly
+two passes plus a fixed step manifest. Unknown profiles fail closed. Locally it
+additionally needs `UI_E2E_DISPOSABLE=1` and an injected `UI_E2E_ADMIN_KEY` (it does
+not bootstrap a key). Its scope, isolation precondition, and the cases that stay
+synthetic-only are listed in the
+[testing guide](../docs/testing.md#cleanup-smoke-profile).
+
 For an approved dev AKS cluster, build `Dockerfile.live`, publish it under an
 immutable ACR digest, and use `scripts/deploy/test-ui-aks-live-job.sh` (see the
 [testing guide](../docs/testing.md#credential-bearing-aks-live-job) and

@@ -94,6 +94,20 @@ assertions) is excluded unless `UI_E2E_BACKEND_COORDINATED=1` is set for the tes
 run, and this wrapper does not set it. `S3_ENDPOINT` is passed through for that
 scenario but the default run does not exercise it.
 
+`UI_E2E_LIVE_PROFILE` selects one of two allowlisted profiles: `default` (above,
+also when unset) or `cleanup-smoke`, which runs only the deployed cleanup smoke
+(`e2e/live/cleanup-live.spec.ts`, desktop and mobile) and requires exactly two passes
+plus its fixed step manifest. Unknown or empty values, and `cleanup-smoke` together
+with `UI_E2E_BACKEND_COORDINATED`, are rejected before any cluster command. The
+cleanup smoke creates and removes only its own metadata fixtures (managed policies
+and metadata-only virtual identities) and stops before any mutation unless the first
+policy and identity pages contain no cleanup candidate it does not own. Scope, the
+step manifest, what stays synthetic, and artifact handling are in
+[testing.md](testing.md#cleanup-smoke-profile). A cleanup-smoke run needs its own
+approval, an image built from a revision that contains the profile, and, after any
+failure, operator confirmation that every run-owned fixture is gone in addition to the
+key and Job checks below.
+
 Build the test image from the pinned Playwright base image and publish it to ACR
 using the repository's approved image workflow. Pass the resulting immutable
 digest as `LIVE_TEST_IMAGE`; mutable tags are rejected.
@@ -127,6 +141,13 @@ UI_BASE_URL='http://s3proxy-ui:8080' \
 S3_ENDPOINT='http://s3proxy-data:8080' \
 make aks-ui-live-test-job
 ```
+
+For the cleanup smoke, add `UI_E2E_LIVE_PROFILE=cleanup-smoke` to the same
+invocation. It writes only into a fresh private `OUTPUT_DIR/cleanup-smoke-<run id>`
+directory and never keeps the raw Job log: on success `cleanup-summary.txt`,
+`test-result.json`, and an `evidence.json` published only after key revocation and
+removal of the run's Jobs and Secrets are verified; on failure a `failure-record.txt`
+with the fixture intents and UUIDs needed for recovery.
 
 The approval phrase is an execution interlock, not standing authorization.
 Do not place it in a checked-in workflow, shell profile, or persistent secret.
