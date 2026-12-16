@@ -49,6 +49,8 @@ export default function ManagedPolicies() {
   const client = useQueryClient()
   const [restarted, setRestarted] = useState<{ key: string } | null>(null)
   const policies = useQuery({ queryKey: policyNameSearchDeclared && term !== '' ? policyKeys.searchList(term, filtered, cursor) : filtered ? policyKeys.unattachedList(cursor) : policyKeys.managedList(cursor), enabled: !termRejected, ...(searching === null ? {} : { retry: retrySearch }), queryFn: async ({ signal }) => {
+    // An invalid term is never searched and never replaced by the unfiltered list (also not by Refresh or Retry).
+    if (termRejected) throw new Error('Search term not sent')
     // The filtered view adds exactly one attachment_state and a search exactly one name_prefix; a rejection is that list's error, never an unfiltered fallback.
     const query = { limit: 100, after_id: cursor ?? undefined, ...(filtered ? { attachment_state: 'unattached_deletable' as const } : {}), ...(searching !== null ? { name_prefix: searching } : {}) }
     let page
@@ -81,13 +83,15 @@ export default function ManagedPolicies() {
   const [operation, setOperation] = useState<PolicyOperation | null>(null)
   const [createdName, setCreatedName] = useState<string | null>(null)
   // After a run the filtered view restarts at its first page; the refetch then updates the list and the total (FR-062).
-  const cleanup = usePolicyCleanup(policies.data?.items, { onRunFinished: filtered || searching !== null ? cursors.reset : undefined, scopeKey: view, pageKey: `${view}|${searching ?? ''}|${cursor ?? ''}` })
-  const nextCursor = policies.data?.next_after_id
+  // Only what is displayed feeds the summary and the bulk selection (an invalid term shows no list).
+  const shown = termRejected ? undefined : policies.data
+  const cleanup = usePolicyCleanup(shown?.items, { onRunFinished: filtered || searching !== null ? cursors.reset : undefined, scopeKey: view, pageKey: `${view}|${searching ?? ''}|${cursor ?? ''}` })
+  const nextCursor = shown?.next_after_id
   const limitId = useId()
   const noticeId = useId()
   const hintId = useId()
-  const summary = policies.data ? summarizePolicies(policies.data.items) : null
-  const displayedIds = new Set((policies.data?.items ?? []).map(row => row.id))
+  const summary = shown ? summarizePolicies(shown.items) : null
+  const displayedIds = new Set((shown?.items ?? []).map(row => row.id))
   const described = `${limitId} ${noticeId}`
 
   const createdNotice = createdName === null ? null : createdPolicyNoticeText(createdName, searching !== null ? 'name' : 'id')
@@ -108,12 +112,12 @@ export default function ManagedPolicies() {
   }
 
   return <section className="policy-section" aria-labelledby="managed-policy-title">
-    <div className="section-heading"><div><h2 id="managed-policy-title">Managed policies</h2><p>Names are immutable after creation. Permission changes affect attached identities and active role sessions.</p></div><div className="page-actions"><RefreshButton pending={policies.isFetching || detail.isFetching || (filtered && serverCount.isFetching)} refresh={() => { void policies.refetch(); if (selectedId) void detail.refetch(); if (filtered && policyCleanupCapability.serverCount) void serverCount.refetch() }} />{cleanup.candidates.length > 0 && <button type="button" aria-describedby={`${hintId} ${described}`} onClick={cleanup.selectUnattached}>Select unattached on this page</button>}<button className="danger" disabled={cleanup.selected.length === 0 || cleanup.pending} onClick={() => { setCreatedName(null); cleanup.openDialog() }}><Trash2 size={16} />Delete selected ({cleanup.selected.length})</button><button ref={createButton} className="primary" onClick={() => { setCreatedName(null); setOperation('create') }}><Plus size={16} />Create policy</button></div></div>
+    <div className="section-heading"><div><h2 id="managed-policy-title">Managed policies</h2><p>Names are immutable after creation. Permission changes affect attached identities and active role sessions.</p></div><div className="page-actions"><RefreshButton pending={policies.isFetching || detail.isFetching || (filtered && serverCount.isFetching)} refresh={() => { if (!termRejected) void policies.refetch(); if (selectedId) void detail.refetch(); if (filtered && policyCleanupCapability.serverCount) void serverCount.refetch() }} />{cleanup.candidates.length > 0 && <button type="button" aria-describedby={`${hintId} ${described}`} onClick={cleanup.selectUnattached}>Select unattached on this page</button>}<button className="danger" disabled={cleanup.selected.length === 0 || cleanup.pending} onClick={() => { setCreatedName(null); cleanup.openDialog() }}><Trash2 size={16} />Delete selected ({cleanup.selected.length})</button><button ref={createButton} className="primary" onClick={() => { setCreatedName(null); setOperation('create') }}><Plus size={16} />Create policy</button></div></div>
     <ExactFinder label="Find policy by exact name" pattern={policyNameInputPattern} maxLength={policyNameMaxLength} rule={policyNameRule} invalidText={policyNameInvalidText} notFoundText={policyNotFoundText} validate={isPolicyName} lookup={findPolicyByName} onFound={openFound} />
     {policyNameSearchDeclared && <PolicyNameSearch value={search.input} onChange={search.setInput} onSubmit={search.submit} onClear={search.clear} invalid={termRejected} status={[restartNotice, searchStatus].filter(Boolean).join(' ')} />}
     {policyCleanupCapability.unattachedFilter && <div className="scope-switch" role="group" aria-label="Managed policy view"><button type="button" className={view === 'all' ? 'active' : ''} aria-pressed={view === 'all'} disabled={cleanup.pending} onClick={() => changeView('all')}>All</button><button type="button" className={view === 'unattached' ? 'active' : ''} aria-pressed={view === 'unattached'} disabled={cleanup.pending} onClick={() => changeView('unattached')}>Unattached only</button></div>}
     <div className="policy-create-notice" aria-live="polite" aria-atomic="true">{createdNotice && <p className="policy-notice">{createdNotice}</p>}</div>
-    {policies.isError && <ErrorBanner error={policies.error} retry={() => { void policies.refetch() }} />}
+    {!termRejected && policies.isError && <ErrorBanner error={policies.error} retry={() => { void policies.refetch() }} />}
     <CleanupResult regionRef={cleanup.regionRef} result={cleanup.result} guidance={cleanup.guidance} failures={cleanup.failures} />
     {searching !== null && <div className="policy-search-scope"><p><strong>{policySearchScopeText(searching)}</strong></p><p>{policySearchOrderText}</p></div>}
     {summary && <div className="cleanup-summary">

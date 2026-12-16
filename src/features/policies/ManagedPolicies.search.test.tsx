@@ -293,6 +293,27 @@ describe('US5-6: empty and invalid terms', () => {
   })
 })
 
+describe('invalid term: nothing is requested, summarized or selectable', () => {
+  it('Refresh sends no list request, no hidden candidate can be added, and clearing returns to normal', async () => {
+    install()
+    render_()
+    await screen.findByText('Alpha_policy')
+    type('bad term')
+    enter()
+    await waitFor(() => expect(live().textContent).toMatch(/Not searched/))
+    fireEvent.click(screen.getByRole('button', { name: /Refresh/ }))
+    await wait(150)
+    expect(lists()).toStrictEqual([{ limit: 100 }])
+    expect(screen.queryByRole('button', { name: 'Select unattached on this page' })).toBeNull()
+    expect(screen.queryByText(/policies on this page/)).toBeNull()
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    await screen.findByLabelText('Select Alpha_policy for cleanup')
+    expect(screen.getByRole('button', { name: 'Select unattached on this page' })).toBeTruthy()
+    expect(screen.getByText(/policies on this page/)).toBeTruthy()
+  })
+})
+
 describe('US5-7 and no-result handling', () => {
   it('no match: a polite message names the term and no rows are shown', async () => {
     install()
