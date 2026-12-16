@@ -192,6 +192,19 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     expect(api.mock.calls.filter(([id]) => id === 'listAdminIdentityPolicies')).toHaveLength(1)
   })
 
+  it('a fresh review read that already lists the selected policy blocks the attach and opens no confirmation', async () => {
+    let fresh = false
+    setup({ override: (id, input) => id === 'listAdminIdentityPolicies' && fresh ? Promise.resolve({ credential_id: input!.parameters!.path!.credential_id, credential_revision: 9, impact_token: 'a'.repeat(64), items: [asAttachment(attachedOnPage1), asAttachment(wanted)], next_after_id: null, default_page_size: 100, max_page_size: 200 }) : undefined })
+    await chooseIdentity()
+    find(wantedName)
+    await waitFor(() => expect(status().textContent).toBe(FOUND))
+    fresh = true
+    fireEvent.click(reviewButton())
+    expect((await screen.findByRole('alert')).textContent).toContain('already attached')
+    expect(screen.queryByRole('dialog', { name: 'Confirm: attach policy' })).toBeNull()
+    expect(api.mock.calls.some(([id]) => id === 'attachReviewedAdminIdentityPolicy')).toBe(false)
+  })
+
   it('US1-3: a missing name is reported as not found and the picker value and page stay', async () => {
     setup()
     await chooseIdentity()

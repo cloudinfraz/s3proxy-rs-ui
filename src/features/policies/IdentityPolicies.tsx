@@ -49,6 +49,8 @@ export default function IdentityPolicies() {
     guard.current.cancel(); setPending(false); setReview(null); setError(null)
   }
 
+  const policyIdOf = (policy: PolicySummary | IdentityPolicyAttachment) => 'id' in policy ? policy.id : policy.policy_id
+
   async function prepare(operation: 'attach' | 'detach', attachment?: IdentityPolicyAttachment) {
     if (!credentialId || pending) return
     // A choice made by the exact find uses the found summary (fresher revision). A manual pick uses the option page
@@ -65,6 +67,8 @@ export default function IdentityPolicies() {
     try {
       const detail = await invokeOperation('listAdminIdentityPolicies', { parameters: { path: { credential_id: intent.credentialId }, query: { limit: 100 } } })
       if (!guard.current.current(request)) return
+      // The fresh read is the truth: a policy it already lists is not attached again, whatever page is displayed.
+      if (intent.operation === 'attach' && detail.items.some(item => item.policy_id === policyIdOf(intent.policy))) { setError(new Error('Policy is already attached to this identity')); setPending(false); return }
       identityPolicyRequest(detail, intent.policy); setReview({ operation: intent.operation, detail, policy: intent.policy })
     } catch (cause) { if (guard.current.current(request)) setError(cause instanceof Error ? cause : new Error('Attachment review failed')) }
     finally { if (guard.current.current(request)) setPending(false) }
