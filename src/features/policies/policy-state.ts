@@ -1,4 +1,5 @@
 import type { Schema } from '../../api/control'
+import { isUneditedLegacyDescription } from './policy-limits'
 
 export type PolicyDetail = Schema['AdminPolicyDetail']
 export type PolicySummary = Schema['AdminPolicySummary']
@@ -51,7 +52,10 @@ export function createPolicyRequest(name: string, description: string, source: s
 }
 
 export function updatePolicyRequest(detail: PolicyDetail, description: string, source: string): Schema['ReviewPolicyUpdateRequest'] {
-  return { expected_impact_token: detail.impact_token, change: { description: description || null, document: parsePolicyDocument(source) } }
+  const document = parsePolicyDocument(source)
+  // An untouched legacy description over the write limit would be rejected; omitting it preserves it unchanged.
+  if (isUneditedLegacyDescription(description, detail.policy.description)) return { expected_impact_token: detail.impact_token, change: { document } }
+  return { expected_impact_token: detail.impact_token, change: { description: description || null, document } }
 }
 
 export function deletePolicyRequest(detail: PolicyDetail): Schema['ReviewPolicyDeleteRequest'] {
