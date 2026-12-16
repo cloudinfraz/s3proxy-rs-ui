@@ -27,7 +27,7 @@ type Consumer = { name: string; node: () => React.ReactNode; select: string; rea
 const consumers: Consumer[] = [
   { name: 'identity attach (IdentityPolicies)', node: () => <IdentityPolicies />, select: 'Identity', ready: () => screen.findByRole('option', { name: 'KEY0001' }) },
   { name: 'policy diagnostics', node: () => <PolicyDiagnostics />, select: 'Identity', ready: () => screen.findAllByRole('option', { name: 'KEY0001' }) },
-  { name: 'role create owner', node: () => <RoleDialog operation="create" limits={limits} close={() => {}} changed={() => {}} />, select: 'Resource owner', ready: () => screen.findByRole('option', { name: 'KEY0001' }) },
+  { name: 'role create owner', node: () => <RoleDialog operation="create" limits={limits} close={() => {}} changed={() => {}} />, select: 'Resource owner', ready: () => screen.findAllByRole('option', { name: 'KEY0001' }) },
 ]
 
 describe.each(consumers)('identity picker: $name', ({ node, select, ready }) => {
@@ -47,7 +47,7 @@ describe.each(consumers)('identity picker: $name', ({ node, select, ready }) => 
     expect(identityPages()).toEqual([undefined])
     fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
     await waitFor(() => expect(identityPages()).toEqual([undefined, identityId(100)]))
-    await screen.findByRole('option', { name: 'KEY0101' })
+    await screen.findAllByRole('option', { name: 'KEY0101' })
     expect(picker().value).toBe(wanted.credential_id)
     expect(within(picker()).getByRole('option', { name: wantedKey })).toBeTruthy()
     expect(identityReads().length).toBeLessThanOrEqual(2)
@@ -123,7 +123,7 @@ describe.each(consumers)('identity picker: $name', ({ node, select, ready }) => 
 describe('role create owner: refusals', () => {
   it('a disabled identity is not chosen as the resource owner and the status says why', async () => {
     mount(<RoleDialog operation="create" limits={limits} close={() => {}} changed={() => {}} />)
-    await screen.findByRole('option', { name: 'KEY0001' })
+    await screen.findAllByRole('option', { name: 'KEY0001' })
     find(disabledKey)
     await waitFor(() => expect(status().textContent).toBe(`Identity "${disabledKey}" is disabled and cannot be chosen as the owner.`))
     expect((screen.getByLabelText('Resource owner') as HTMLSelectElement).value).toBe('')
@@ -134,7 +134,7 @@ describe('role trust principals', () => {
   const principal = (id: string) => `arn:aws:iam::123456789012:user/s3proxy/${id}`
   it('adds a found identity as a principal of its statement, kept while paging, one detail read', async () => {
     mount(<RoleDialog operation="create" limits={limits} close={() => {}} changed={() => {}} />)
-    await screen.findByRole('option', { name: 'KEY0001' })
+    await screen.findAllByRole('option', { name: 'KEY0001' })
     fireEvent.change(screen.getByLabelText('Account ID'), { target: { value: '123456789012' } })
     const principals = () => screen.getByLabelText('Statement 1 principals') as HTMLSelectElement
     const input = screen.getByLabelText('Find principal by exact access key (statement 1)')
@@ -143,14 +143,14 @@ describe('role trust principals', () => {
     await waitFor(() => expect(Array.from(principals().selectedOptions).map(option => option.value)).toEqual([principal(wanted.credential_id!)]))
     expect(input.closest('.exact-finder')!.querySelector('[aria-live]')!.textContent).toBe(`Identity "${wantedKey}" added as a principal of statement 1.`)
     fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
-    await screen.findByRole('option', { name: 'KEY0101' })
+    await screen.findAllByRole('option', { name: 'KEY0101' })
     expect(Array.from(principals().selectedOptions).map(option => option.value)).toEqual([principal(wanted.credential_id!)])
     expect(identityPages()).toEqual([undefined, identityId(100)])
   })
 
   it('asks for the account ID first and sends nothing', async () => {
     mount(<RoleDialog operation="create" limits={limits} close={() => {}} changed={() => {}} />)
-    await screen.findByRole('option', { name: 'KEY0001' })
+    await screen.findAllByRole('option', { name: 'KEY0001' })
     const input = screen.getByLabelText('Find principal by exact access key (statement 1)')
     fireEvent.change(input, { target: { value: wantedKey } })
     fireEvent.click(within(input.closest('.exact-finder') as HTMLElement).getByRole('button', { name: 'Find' }))

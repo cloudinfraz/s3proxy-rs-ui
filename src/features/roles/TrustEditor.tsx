@@ -1,5 +1,8 @@
 import { Plus, Trash2 } from 'lucide-react'
 import type { Schema } from '../../api/control'
+import { ExactFinder } from '../find/exact-finder'
+import { lookupKeyInvalidText } from '../find/lookup-key'
+import { identityFinderProps, noIdentityText } from '../identities/identity-lookup'
 import { conditionOperators, emptyStatement, type TrustStatement } from './role-state'
 
 export default function TrustEditor({ account, statements, identities, change }: {
@@ -10,11 +13,18 @@ export default function TrustEditor({ account, statements, identities, change }:
     change(statements.map((statement, position) => position === index ? { ...statement, ...patch } : statement))
   }
   const prefix = `arn:aws:iam::${account}:user/s3proxy/`
+  const accountReady = /^[0-9]{12}$/.test(account)
   const pageValues = new Set(identities.map(identity => `${prefix}${identity.credential_id}`))
   return <div className="role-trust-editor">{statements.map((statement, index) => <fieldset key={index} className="role-trust-statement">
     <legend>Statement {index + 1}</legend>
     <div className="role-inline-fields"><label>Effect<select value={statement.effect} onChange={event => update(index, { effect: event.target.value as 'Allow' | 'Deny' })}><option>Allow</option><option>Deny</option></select></label><button type="button" className="icon-button danger" title="Remove statement" aria-label={`Remove statement ${index + 1}`} disabled={statements.length === 1} onClick={() => change(statements.filter((_, position) => position !== index))}><Trash2 size={16} /></button></div>
     <label>Credential principals<select multiple required size={Math.min(4, Math.max(2, identities.length + statement.principals.filter(principal => !pageValues.has(principal)).length))} aria-label={`Statement ${index + 1} principals`} value={statement.principals} onChange={event => update(index, { principals: Array.from(event.target.selectedOptions, option => option.value) })}>{statement.principals.filter(principal => !pageValues.has(principal)).map(principal => <option key={principal} value={principal}>{principal.startsWith(prefix) ? principal.slice(prefix.length) : principal}</option>)}{identities.map(identity => <option key={identity.credential_id} value={`arn:aws:iam::${account}:user/s3proxy/${identity.credential_id}`}>{identity.s3_access_key}{!identity.enabled ? ' (disabled)' : ''}</option>)}</select></label>
+    <ExactFinder inForm {...identityFinderProps} label={`Find principal by exact access key (statement ${index + 1})`} validate={value => accountReady && identityFinderProps.validate(value)} invalidText={accountReady ? lookupKeyInvalidText : 'Enter the 12-digit account ID first. The principal is built from it.'} onFound={({ accessKey, identity }) => {
+      if (!identity) return noIdentityText
+      const principal = `${prefix}${identity.credential_id}`
+      if (!statement.principals.includes(principal)) update(index, { principals: [...statement.principals, principal] })
+      return `Identity "${accessKey}" added as a principal of statement ${index + 1}.`
+    }} />
     {statement.conditions.map((condition, conditionIndex) => {
       const set = (patch: Partial<typeof condition>) => update(index, { conditions: statement.conditions.map((current, position) => position === conditionIndex ? { ...current, ...patch } : current) })
       return <div key={conditionIndex} className="role-condition"><label>Condition key<select value={condition.key} onChange={event => set({ key: event.target.value, operator: conditionOperators[event.target.value][0], value: '' })}>{Object.keys(conditionOperators).map(key => <option key={key}>{key}</option>)}</select></label><label>Operator<select value={condition.operator} onChange={event => set({ operator: event.target.value })}>{conditionOperators[condition.key].map(operator => <option key={operator}>{operator}</option>)}</select></label>
