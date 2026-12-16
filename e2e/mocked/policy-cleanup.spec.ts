@@ -197,9 +197,7 @@ test('WCAG 2.2: new and selection controls meet target size (2.5.8) and are not 
   expect(violations.count).toBeGreaterThan(10)
   expect(violations.found, 'undersized targets without 24px spacing').toEqual([])
   for (const control of controls) {
-    // scrollIntoViewIfNeeded leaves a control that is only partly under the sticky bar where it is; centre it
-    // in the viewport instead (as a user scrolling to it would), then focus it and assert it is topmost.
-    await control.evaluate(element => element.scrollIntoView({ block: 'center' }))
+    // Focus scrolls natively (as for a keyboard user); no pre-scrolling, so a control left under the sticky bar fails.
     await control.focus()
     const unobscured = await control.evaluate(element => {
       const rect = element.getBoundingClientRect()
