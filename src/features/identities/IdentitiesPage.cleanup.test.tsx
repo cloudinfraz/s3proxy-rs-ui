@@ -455,3 +455,90 @@ describe('identity cleanup deletes through the reviewed delete (intentional chan
     expect(backend.reviewCalls()).toEqual([])
   })
 })
+
+// T009 (009 US4): pins on the OLD page-scoped identity selection where T011 changes it, plus what must not change.
+// Every test here passes on the unchanged production code. Tests marked "changes in T011" are edited there
+// (spec intentional changes 1, 2, 4, 5, 6); each is listed in the PR body.
+describe('T009: page-scoped selection characterization (old code)', () => {
+  it('manual toggles out of page order: review reads, confirmation and reviewed deletes follow PAGE order (changes in T011: selection order)', async () => {
+    backend.page(null, [identityRow(1), identityRow(2), identityRow(3), active(4)], null)
+    renderPage()
+    await loaded()
+    fireEvent.click(checkbox('KEY003'))
+    fireEvent.click(checkbox('KEY001'))
+    fireEvent.click(checkbox('KEY002'))
+    const mark = backend.calls.length
+    await confirmRun(3)
+    await screen.findByText('3 deleted, 0 failed, 0 need verification.')
+    // ids sent = ids selected = ids confirmed; the unselected rows are never read or deleted.
+    expect(backend.sequence(mark)).toEqual([`GET ${id(1)}`, `GET ${id(2)}`, `GET ${id(3)}`, `DELETE ${id(1)}`, `DELETE ${id(2)}`, `DELETE ${id(3)}`])
+    expect(backend.deletes()).not.toContain('KEY004')
+  })
+
+  it('Select listed candidates replaces a manual selection with the first 20 and the count label equals what is sent (changes in T011: adds up to the capacity)', async () => {
+    seedTwentyFiveCandidates()
+    renderPage()
+    await loaded()
+    fireEvent.click(checkbox('KEY025'))
+    selectListed()
+    expect(checkedKeys()).toHaveLength(20)
+    expect(checkedKeys()).not.toContain('KEY025')
+    expect(deleteSelected(20)).toBeTruthy()
+  })
+
+  it('page change drops the selection, also an off-page one is not remembered when coming back (changes in T011: the selection survives)', async () => {
+    seedTwentyFiveCandidates()
+    renderPage()
+    await loaded()
+    fireEvent.click(checkbox('KEY003'))
+    expect(deleteSelected(1)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    await screen.findByText('KEY101')
+    expect(deleteSelected(0).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous identity page' }))
+    await loaded()
+    expect(checkedKeys()).toEqual([])
+    expect(backend.reviewCalls()).toEqual([])
+    expect(backend.deletes()).toEqual([])
+  })
+
+  it('refresh drops a vanished identity silently: no announcement names it (changes in T011: announced)', async () => {
+    backend.page(null, [identityRow(1), identityRow(2), identityRow(3)], null)
+    renderPage()
+    await loaded()
+    selectListed()
+    backend.pages.get(null)!.items = backend.pages.get(null)!.items.filter(item => item.s3_access_key !== 'KEY002')
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(deleteSelected(2)).toBeTruthy())
+    expect(document.body.textContent).not.toMatch(/KEY002/)
+    expect(checkedKeys()).toEqual(['KEY001', 'KEY003'])
+  })
+
+  it('no review is read before the confirmation opens, and unselected candidates are never read (unchanged)', async () => {
+    seedTwentyFiveCandidates()
+    renderPage()
+    await loaded()
+    selectListed()
+    await settle()
+    expect(backend.reviewCalls()).toEqual([])
+    fireEvent.click(deleteSelected(20))
+    await screen.findByRole('alertdialog', { name: 'Delete obsolete identities' })
+    await waitFor(() => expect(backend.reviewCalls()).toHaveLength(20))
+    expect(backend.reviewCalls()).not.toContain(id(21))
+    expect(backend.deletes()).toEqual([])
+  })
+
+  it('no auto-continue: after a run with candidates left nothing is selected or sent, and a failed identity stays selected (unchanged)', async () => {
+    backend.page(null, [identityRow(1), identityRow(2), identityRow(3)], null)
+    renderPage()
+    await loaded()
+    fireEvent.click(checkbox('KEY001'))
+    fireEvent.click(checkbox('KEY002'))
+    backend.deleteOutcome.set('KEY002', '500')
+    await confirmRun(2)
+    await screen.findByText('1 deleted, 1 failed, 0 need verification.')
+    await waitFor(() => expect(screen.queryByText('KEY001')).toBeNull())
+    expect(checkedKeys()).toEqual(['KEY002'])
+    expect(backend.deletes()).toEqual(['KEY001', 'KEY002'])
+  })
+})

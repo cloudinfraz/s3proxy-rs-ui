@@ -638,3 +638,129 @@ describe('policy run lifecycle (T009, US3-6)', () => {
     expect(error).not.toHaveBeenCalled()
   })
 })
+
+// T009 (009 US4): pins on the OLD page-scoped selection where T010 changes it, plus what must not change.
+// Every test here passes on the unchanged production code. The assertions marked "changes in T010" are the
+// ones T010 edits (spec intentional changes 1-6); each is listed in the PR body.
+describe('T009: page-scoped selection characterization (old code)', () => {
+  const pages = () => ({
+    '': page([policy({ id: 'p1-a', name: 'PageOneA' }), policy({ id: 'p1-b', name: 'PageOneB' })], 'cursor-2'),
+    'cursor-2': page([policy({ id: 'p2-a', name: 'PageTwoA' }), policy({ id: 'p2-b', name: 'PageTwoB' }), policy({ id: 'p2-c', name: 'PageTwoC' })]),
+  })
+
+  it('manual toggles out of page order: the confirmation and the run follow PAGE order, not toggle order (changes in T010: selection order)', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(checkbox('Candidate009'))
+    fireEvent.click(checkbox('Candidate002'))
+    fireEvent.click(checkbox('Candidate005'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected (3)' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete unattached policies' })
+    const listed = within(dialog).getAllByRole('listitem').map(item => item.textContent!.split(':')[0])
+    expect(listed).toEqual(['Candidate002', 'Candidate005', 'Candidate009'])
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete 3 policies' }))
+    expect(await screen.findByText('3 deleted, 0 failed, 0 need verification.')).toBeTruthy()
+    // ids sent = ids confirmed = ids selected; nothing for the 31 unselected candidates or the attached rows.
+    expect(mutations().map(call => call.id)).toEqual(['cand-002', 'cand-002', 'cand-005', 'cand-005', 'cand-009', 'cand-009'])
+    expect([...world.deleted]).toEqual(['cand-002', 'cand-005', 'cand-009'])
+  })
+
+  it('Select unattached replaces the selection with the first 20 candidates of this page and the count label equals what is sent (changes in T010: adds up to the capacity)', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(checkbox('Candidate030'))
+    fireEvent.click(checkbox('Candidate031'))
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    expect(checked()).toHaveLength(20)
+    expect(checked()).not.toContain('Candidate030')
+    expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
+    await confirm(20)
+    expect(await screen.findByText('20 deleted, 0 failed, 0 need verification.')).toBeTruthy()
+    expect(mutations().filter(call => call.op === 'deleteReviewedAdminPolicy')).toHaveLength(20)
+    expect(mutations().map(call => call.id)).not.toContain('cand-030')
+    expect(mutations().map(call => call.id)).not.toContain('cand-031')
+  })
+
+  it('page change drops the selection on both Next and Previous and the count returns to 0 (changes in T010: the selection survives)', async () => {
+    install(pages())
+    renderView()
+    await loaded('PageOneA')
+    fireEvent.click(checkbox('PageOneB'))
+    expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeTruthy()
+    await go('Next policy page')
+    await loaded('PageTwoA')
+    expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toBeTruthy()
+    fireEvent.click(checkbox('PageTwoC'))
+    await go('Previous policy page')
+    await loaded('PageOneA')
+    expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toBeTruthy()
+    expect(checked()).toEqual([])
+    expect(mutations()).toEqual([])
+  })
+
+  it('refresh drops a vanished policy silently: no announcement names it (changes in T010: announced)', async () => {
+    install(pages())
+    renderView()
+    await loaded('PageOneA')
+    await go('Next policy page')
+    await loaded('PageTwoA')
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    world.deleted.add('p2-b')
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(screen.queryByText('PageTwoB')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Delete selected (2)' })).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/PageTwoB/)
+    expect(document.querySelector('.cleanup-notice')?.textContent ?? '').not.toMatch(/PageTwoB|removed|left the selection/i)
+  })
+
+  it('create from page 2 returns to page 1 and the page 2 selection is gone; nothing is deleted (changes in T010: kept)', async () => {
+    install(pages())
+    api.mockImplementation(async (op, input) => {
+      if (op === 'validateAdminPolicyDraft') return { valid: true, violations: [], json_bytes: 40, statements: 0, compiled_bytes: 10 } as never
+      if (op === 'createAdminPolicy' || op === 'getAdminPolicy') return { policy: policy({ id: 'new-1', name: 'BrandNew' }), document: { Version: '2012-10-17', Statement: [] }, impact_token: 't' } as never
+      calls.push({ op, id: input?.parameters?.path?.policy_id, after: input?.parameters?.query?.after_id })
+      return { ...world.pages[input?.parameters?.query?.after_id ?? ''] } as never
+    })
+    renderView()
+    await loaded('PageOneA')
+    await go('Next policy page')
+    await loaded('PageTwoA')
+    fireEvent.click(checkbox('PageTwoB'))
+    fireEvent.click(screen.getByRole('button', { name: /Create policy/ }))
+    fireEvent.change(await screen.findByLabelText('Policy name'), { target: { value: 'BrandNew' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(screen.getByText('Page 1')).toBeTruthy())
+    await loaded('PageOneA')
+    expect(screen.getByRole('button', { name: 'Delete selected (0)', hidden: true })).toBeTruthy()
+    expect(screen.queryAllByRole('checkbox', { hidden: true }).filter(box => (box as HTMLInputElement).checked)).toEqual([])
+    expect(calls.filter(call => call.op === 'deleteReviewedAdminPolicy')).toEqual([])
+  })
+
+  it('the cap of 20 counts the whole selection and a refused 21st stays unchecked with the limit message (unchanged)', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    fireEvent.click(checkbox('Candidate034'))
+    expect((checkbox('Candidate034') as HTMLInputElement).checked).toBe(false)
+    expect(screen.getByText('Limit of 20 per run reached; the policy was not selected.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
+  })
+
+  it('no auto-continue: after a run with more candidates left, nothing is selected or sent and the retained failed policy stays selected (unchanged)', async () => {
+    install({ '': page(candidatePage()) })
+    world.deleteError.set('cand-002', new ApiError(409, 'conflict'))
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(checkbox('Candidate001'))
+    fireEvent.click(checkbox('Candidate002'))
+    await confirm(2)
+    expect(await screen.findByText('1 deleted, 1 failed, 0 need verification.')).toBeTruthy()
+    await waitFor(() => expect(screen.queryByText('Candidate001')).toBeNull())
+    expect(checked()).toEqual(['Candidate002'])
+    expect(mutations().map(call => call.id)).toEqual(['cand-001', 'cand-001', 'cand-002', 'cand-002'])
+  })
+})
