@@ -1,19 +1,11 @@
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { responseValidators } from './generated/validators'
 
-// Contract-only re-pin to the served document of backend spec 090 (PR #542, merge 98d90eb).
+// Spec 090 (PR #542) cleanup contract; the current pin is asserted in find-prefix-contract.test.ts.
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const raw = readFileSync(new URL('../../contracts/admin-openapi.json', import.meta.url))
 const contract = JSON.parse(raw.toString('utf8')) as Json
-const pin = JSON.parse(readFileSync(new URL('../../contracts/backend-contract.json', import.meta.url), 'utf8')) as Json
-
-it('pins the served OpenAPI document of backend spec 090 (98d90eb)', () => {
-  expect(pin.backend_revision).toBe('98d90eb53e08b140247c7ef7af0cca261c449d8a')
-  expect(pin.openapi_sha256).toBe('2a0f8c36268288392da5d742c32abc6df57abf66e8687c8ddaa8922992b0e959')
-  expect(createHash('sha256').update(raw).digest('hex')).toBe(pin.openapi_sha256)
-})
 
 it('declares mapping_state on listIdentityProjectionPage as the IdentityMappingState enum', () => {
   const operation = Object.values(contract.paths as Json).map(path => path.get).find(get => get?.operationId === 'listIdentityProjectionPage')
