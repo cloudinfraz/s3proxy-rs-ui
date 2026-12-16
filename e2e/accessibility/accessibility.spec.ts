@@ -223,6 +223,8 @@ test('complete-list filters on Azure backends and Admin keys are accessible', as
     await clear.focus()
     await expectFocusVisibleAndTargetSize(clear)
   }
+  verifyRequests()
+})
 
 test('009 PR 2 finders (S3 identities, backend picker, direct bucket policies) are accessible', async ({ page }) => {
   const verifyRequests = await mockControlApi(page)
