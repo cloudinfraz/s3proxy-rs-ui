@@ -24,5 +24,5 @@ export function backendOptionPage(afterId: string | undefined) {
 
 /** `getBackendProjection` body for an option (carries the secret-free metadata and the impact token). */
 export function backendProjection(option: Schema['StorageBackendOption'] = wantedBackend): Schema['StorageBackendProjection'] {
-  return { ...option, credential_default_count: 0, has_secret_ref: false, impact_token: 'a'.repeat(64), managed_identity_client_id: null, region_label: null, user_delegation_sas_enabled: false, virtual_bucket_count: 0 }
+  return { ...option, credential_default_count: 0, has_secret_ref: false, impact_token: 'a'.repeat(32), managed_identity_client_id: null, region_label: null, user_delegation_sas_enabled: false, virtual_bucket_count: 0 }
 }
