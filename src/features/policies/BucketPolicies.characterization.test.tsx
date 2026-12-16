@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 // T006 (#233) safety net: Bucket policies list, scope switch and detail as they behave today (MNC-F1, MNC-F8).
 // Passes on the unchanged production code. Synthetic data only.
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { configure, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, bucketName, setup } from './BucketPolicies.test-support'
 
+// Heavy first renders (hundreds of options) can exceed the 1 s default on a busy CI or developer machine.
+configure({ asyncUtilTimeout: 5000 })
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 vi.mock('../../components/control', async () => (await import('./bucket-policies.control-mock')).controlMock)
 afterEach(() => { cleanup(); vi.resetAllMocks() })

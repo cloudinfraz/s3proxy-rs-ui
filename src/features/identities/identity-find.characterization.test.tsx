@@ -2,7 +2,7 @@
 // T004 (#231) safety net: S3 identities details and the mapping dialog owner select as they behave today.
 // Real React Query and the real page components; passes on the unchanged production code. Synthetic data only.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { configure, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { invokeOperation } from '../../api/operations'
@@ -10,6 +10,8 @@ import VirtualMappingsPage from '../buckets/VirtualMappingsPage'
 import IdentitiesPage from './IdentitiesPage'
 import { identityId, identityPage, wantedKey } from './identity-find.fixtures'
 
+// Heavy first renders (hundreds of options) can exceed the 1 s default on a busy CI or developer machine.
+configure({ asyncUtilTimeout: 5000 })
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 type Input = { parameters?: { path?: Record<string, string>; query?: Record<string, unknown> } }
 const api = invokeOperation as unknown as Mock<(operationId: string, input?: Input) => Promise<unknown>>

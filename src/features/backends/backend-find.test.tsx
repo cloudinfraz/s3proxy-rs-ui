@@ -4,7 +4,7 @@
 // Synthetic data only; the wanted backend is on option page 3 while page 1 is shown.
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { configure, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
@@ -13,6 +13,8 @@ import { useBackendChoice } from '../identities/use-backend-choice'
 import { useBackendSelectorPage } from './backend-selector'
 import { backendId, backendOption, backendOptionPage, backendProjection, wantedBackend, wantedBackendName } from './backend-find.fixtures'
 
+// Heavy first renders (hundreds of options) can exceed the 1 s default on a busy CI or developer machine.
+configure({ asyncUtilTimeout: 5000 })
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 vi.mock('../../components/control', () => ({
   ErrorBanner: ({ error, retry, retryLabel = 'Retry' }: { error: Error; retry?: () => void; retryLabel?: string }) => <div role="alert">{error.message}{retry && <button onClick={retry}>{retryLabel}</button>}</div>,

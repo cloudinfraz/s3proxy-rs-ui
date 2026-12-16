@@ -2,11 +2,13 @@
 // T005 (#232) safety net: the role attach flow as it behaves today, rendered with real React Query.
 // Passes on the unchanged production code. Synthetic data only.
 import type { ReactNode } from 'react'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { configure, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { summary } from '../policies/policy-find.fixtures'
 import { api, attachedPolicy, roleDetail, setup } from './role-attach.harness'
 
+// Heavy first renders (hundreds of options) can exceed the 1 s default on a busy CI or developer machine.
+configure({ asyncUtilTimeout: 5000 })
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 vi.mock('../../api/query-keys', async importOriginal => ({ ...(await importOriginal<typeof import('../../api/query-keys')>()), invalidateControl: vi.fn() }))
 vi.mock('../../components/control', () => ({

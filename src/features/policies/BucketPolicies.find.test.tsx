@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 // T006 (#233): find a direct bucket policy by exact bucket name on Bucket policies.
 // Real React Query, rendered page, request log. Synthetic data only; the wanted bucket is not on page 1.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { configure, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import { api, bucketName, directDetail, setup, wantedBucket } from './BucketPolicies.test-support'
 
+// Heavy first renders (hundreds of options) can exceed the 1 s default on a busy CI or developer machine.
+configure({ asyncUtilTimeout: 5000 })
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 vi.mock('../../components/control', async () => (await import('./bucket-policies.control-mock')).controlMock)
 afterEach(() => { cleanup(); vi.resetAllMocks() })

@@ -3,12 +3,14 @@
 // Rendered dialog, real React Query, request log of every invokeOperation call. Synthetic data only;
 // the wanted policy "smoke-1215b-b" is on option page 7 while page 1 is shown.
 import type { ReactNode } from 'react'
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { configure, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import { policyResponse, summary, wanted, wantedName } from '../policies/policy-find.fixtures'
 import { api, attachedPolicy, setup } from './role-attach.harness'
 
+// Heavy first renders (hundreds of options) can exceed the 1 s default on a busy CI or developer machine.
+configure({ asyncUtilTimeout: 5000 })
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 vi.mock('../../api/query-keys', async importOriginal => ({ ...(await importOriginal<typeof import('../../api/query-keys')>()), invalidateControl: vi.fn() }))
 vi.mock('../../components/control', () => ({

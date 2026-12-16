@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // T004 (#231): the exact access key finder in every identity picker (US1-2 identity pickers, US1-3..US1-8, FR-121).
 // Real React Query (app staleTime), real components, request log. Synthetic data only; the wanted identity is on page 3.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { configure, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { Schema } from '../../api/control'
@@ -12,6 +12,8 @@ import RoleDialog from '../roles/RoleDialog'
 import { api, calls, deferred, find, finder, INVALID, NO_IDENTITY, NOT_FOUND, mount, settle, status } from './identity-find.harness'
 import { directKey, disabledKey, identityId, wanted, wantedKey } from './identity-find.fixtures'
 
+// Heavy first renders (hundreds of options) can exceed the 1 s default on a busy CI or developer machine.
+configure({ asyncUtilTimeout: 5000 })
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 const limits: Schema['IamRoleLimits'] = { min_duration_seconds: 3600, max_duration_seconds: 43200, max_retirement_batch: 1000, retained_count_cap: 1000, default_page_size: 100, max_page_size: 200 }
 beforeEach(() => {

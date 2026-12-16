@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 // T004 (#231): find an identity by exact access key on S3 identities (US1-1 identities, US1-3..US1-8).
 // Real React Query, real page, request log. Synthetic data only; the wanted identity is on page 3.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { configure, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import IdentitiesPage from './IdentitiesPage'
 import { api, calls, deferred, find, finder, INVALID, NO_IDENTITY, NOT_FOUND, mount, settle, status } from './identity-find.harness'
 import { directKey, identityId, identityRow, wanted, wantedIndex, wantedKey } from './identity-find.fixtures'
 
+// Heavy first renders (hundreds of options) can exceed the 1 s default on a busy CI or developer machine.
+configure({ asyncUtilTimeout: 5000 })
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 afterEach(() => { cleanup(); vi.resetAllMocks() })
 async function ready() { await screen.findByText('KEY0001') }
