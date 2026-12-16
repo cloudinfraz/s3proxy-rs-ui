@@ -1,0 +1,44 @@
+.selected-list {
+  margin: 12px 0;
+}
+
+.selected-list h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.selected-list .selected-count {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.selected-list ul {
+  margin: 0 0 8px;
+  padding: 0;
+  max-height: 280px;
+  overflow: auto;
+  list-style: none;
+}
+
+.selected-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.selected-list .selected-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.selected-list .selected-off-page {
+  font-size: 12px;
+  color: #4b5a52;
+}
+
+.selected-list li button {
+  min-width: 44px;
+}

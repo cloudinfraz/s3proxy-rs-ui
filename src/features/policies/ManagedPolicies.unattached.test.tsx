@@ -166,7 +166,7 @@ describe('US4-1, US4-6: the "Unattached only" view (T011)', () => {
     expect(filteredKeys.some(key => key[3] === 'list')).toBe(false)
   })
 
-  it('clears the selection on a view change and on a page change in the filtered view', async () => {
+  it('US4-9: a view change clears the selection, also off-page items; a page change in the filtered view keeps it (009; was: cleared on page change)', async () => {
     install()
     renderView()
     await screen.findByText('Unattached007')
@@ -178,8 +178,15 @@ describe('US4-1, US4-6: the "Unattached only" view (T011)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
     await go('Next policy page')
     await screen.findByText('Free101')
-    expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
     expect(checked()).toEqual([])
+    const selected = within(screen.getByRole('region', { name: 'Selected' }))
+    expect(selected.getAllByText('not on this page')).toHaveLength(20)
+    // Back to All: nothing of the filtered view's selection, off-page or not, is kept or sent.
+    fireEvent.click(viewButton('All'))
+    await screen.findByText('Unattached007')
+    expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toBeTruthy()
+    expect(screen.queryByText('not on this page')).toBeNull()
     expect(mutations()).toEqual([])
   })
 

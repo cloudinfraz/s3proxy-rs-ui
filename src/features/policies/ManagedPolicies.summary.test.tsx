@@ -40,13 +40,15 @@ describe('Managed policies page summary', () => {
     expect(screen.getByText('attached to identities: 2, attached to roles: 1, built in: 1')).toBeTruthy()
   })
 
-  it('US1-2: selecting with more candidates than the limit says how many of how many are selected', async () => {
+  it('US1-2 (009 FR-141/FR-142; was "20 of 34 ... on this page selected"): selecting with more candidates than the limit says how many are selected and how many were added and remain', async () => {
     serve(candidatePage())
     renderView()
     expect(await screen.findByText('34 unattached of 44 policies on this page')).toBeTruthy()
     expect(screen.queryByText(/of 34 unattached policies on this page selected/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
-    expect(screen.getByText('20 of 34 unattached policies on this page selected; select the rest after this run')).toBeTruthy()
+    expect(screen.queryByText(/unattached policies on this page selected; select the rest/)).toBeNull()
+    expect(screen.getByText('20 added. 20 of 20 per run selected; 14 more on this page can be selected after this run.')).toBeTruthy()
+    expect(screen.getByText('20 selected, limit 20 per run')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
   })
 
