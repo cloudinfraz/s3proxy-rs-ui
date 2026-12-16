@@ -351,7 +351,7 @@ describe('identity cleanup deletes through the reviewed delete (intentional chan
     expect(within(result).getAllByRole('listitem').map(item => item.textContent)).toEqual([changedLine('KEY002')])
     expect(backend.deletes()).toEqual(['KEY001', 'KEY002', 'KEY003'])
     await waitFor(() => expect(screen.queryByText('KEY001')).toBeNull())
-    expect(screen.getByText('KEY002')).toBeTruthy() // untouched
+    expect(screen.getAllByText('KEY002').length).toBeGreaterThan(0) // untouched (also listed in Selected)
     expect(checkedKeys()).toEqual(['KEY002']) // retained like any failed item
   })
 
@@ -463,7 +463,6 @@ describe('T011: cross-page selection', () => {
   const selectedKeys = () => region().queryAllByRole('listitem').map(item => item.querySelector('.selected-name')!.textContent)
   const notice = () => document.querySelector('.cleanup-notice')?.textContent ?? ''
   const next = () => fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
-  const previous = () => fireEvent.click(screen.getByRole('button', { name: 'Previous identity page' }))
   function twoPages() {
     backend.page(null, [identityRow(1), identityRow(2), identityRow(3), active(4)], id(100))
     backend.page(id(100), [identityRow(101), identityRow(102), active(103)], id(200))

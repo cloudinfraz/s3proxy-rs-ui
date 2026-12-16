@@ -8,7 +8,7 @@ import { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
 import { replacementIdentityDraft } from './payloads'
 import DirectMappingDetails from './DirectMappingDetails'
 import { batchOperationLimit } from '../operations/batch'
-import { cleanupDescription, IdentityCleanupDialog, IdentityCleanupPanel, IdentityCleanupResult, IdentityCleanupSummary } from './IdentityCleanup'
+import { cleanupDescription, IdentityCleanupDialog, IdentityCleanupPanel, IdentityCleanupResult, IdentityCleanupSelection, IdentityCleanupSummary } from './IdentityCleanup'
 import { IdentityConfirmDialog, IdentityCreateDialog, IdentityDetailsDialog, IdentityEditDialog } from './IdentityDialogs'
 import { IdentityPagination, IdentityTable } from './IdentityTable'
 import { useBackendChoice } from './use-backend-choice'
@@ -30,7 +30,7 @@ export default function IdentitiesPage() {
   const { identities, cursors, page, backendSelector, capabilities, readiness, readinessFromPage } = data
   const backend = useBackendChoice(backendSelector)
   const mutation = useReviewedMutation<never>()
-  const cleanup = useIdentityCleanup({ mutation, data, readinessIdentityId })
+  const cleanup = useIdentityCleanup({ mutation, data, readinessIdentityId, scopeKey: JSON.stringify([directMappingsOnly, readinessIdentityId]), pageKey: `${directMappingsOnly}|${cursors.cursor ?? ''}` })
   const workflow = useIdentityWorkflow({ mutation, backend, directMappingsOnly, readinessIdentityId, resetCleanup: cleanup.reset })
   const { action, detailsKey, creating, pending, error, indeterminate, dismiss } = workflow
   const draft = action?.kind === 'replace' ? replacementIdentityDraft(action.identity) : undefined
@@ -43,17 +43,17 @@ export default function IdentitiesPage() {
   const rows = identities.data
   const pageKeys = new Set((rows ?? []).map(identity => identity.credential_id))
   const pageCandidates = cleanup.candidates.filter(identity => pageKeys.has(identity.credential_id))
-  const pageSelected = cleanup.selected.filter(identity => pageKeys.has(identity.credential_id))
 
   return <Page title={directMappingsOnly ? 'Direct mappings' : 'S3 identities'} subtitle={directMappingsOnly ? 'S3 identities and Azure account routes' : 'Signing identities and their control-plane dependencies'} action={<div className="page-actions"><RefreshButton pending={identities.isFetching} refresh={refresh} /><button className="primary" onClick={workflow.openCreate}><Plus size={17} /> {directMappingsOnly ? 'Add direct mapping' : 'Create identity'}</button></div>}>
     <label className="identity-view-filter">View<select value={directMappingsOnly ? 'direct' : 'all'} onChange={event => { dismiss(); cleanup.reset(); cursors.reset(); setSearchParams(event.target.value === 'direct' ? { mode: 'direct' } : {}) }}><option value="all">All identities</option><option value="direct">Direct mappings</option></select></label>
-    {!directMappingsOnly && rows && <IdentityCleanupSummary id={cleanupId} rows={rows.length} candidatesOnPage={pageCandidates.length} selectedOnPage={pageSelected.length} readinessOffPage={Boolean(readiness.data && !readinessFromPage && cleanup.candidates.some(identity => identity.credential_id === readiness.data?.credential_id))} hasNextPage={Boolean(page.data?.next_after_id)} limit={batchOperationLimit} limitReached={cleanup.limitReached} />}
+    {!directMappingsOnly && rows && <IdentityCleanupSummary id={cleanupId} rows={rows.length} candidatesOnPage={pageCandidates.length} readinessOffPage={Boolean(readiness.data && !readinessFromPage && cleanup.candidates.some(identity => identity.credential_id === readiness.data?.credential_id))} hasNextPage={Boolean(page.data?.next_after_id)} limit={batchOperationLimit} limitReached={cleanup.limitReached} announcement={cleanup.announcement} />}
+    {!directMappingsOnly && rows && (cleanup.candidates.length > 0 || cleanup.selected.length > 0) && <IdentityCleanupSelection selected={cleanup.selected} rows={rows} remove={cleanup.remove} clear={cleanup.clearSelection} disabled={pending} />}
     {!directMappingsOnly && <IdentityCleanupPanel describedBy={described} candidates={cleanup.candidates} selectedCount={cleanup.selected.length} pending={pending} readinessCandidate={readiness.data && !readinessFromPage ? readiness.data.s3_access_key : undefined} selectListed={cleanup.selectListed} openDialog={cleanup.openDialog} />}
     {readiness.isError && <ErrorBanner error={new Error('The identity referenced by configuration readiness is no longer available.')} retry={() => { void readiness.refetch() }} />}
     <IdentityCleanupResult regionRef={cleanup.regionRef} result={cleanup.result} guidance={cleanup.guidance} failures={cleanup.failures} />
     {identities.isError && <ErrorBanner error={identities.error} retry={refresh} />}
-    {(!identities.isError || identities.data) && <IdentityTable rows={identities.data ?? []} loading={identities.isPending} directMappingsOnly={directMappingsOnly} selectable={directMappingsOnly ? new Set() : selectable} isSelected={key => cleanup.selection.has(key)} toggle={cleanup.toggle} describedBy={described} view={workflow.openDetails} act={workflow.openAction} />}
-    <IdentityPagination page={cursors.page} canPrevious={cursors.canPrevious} canNext={cursors.canAdvance(page.data?.next_after_id)} fetching={identities.isFetching} previous={() => { dismiss(); cleanup.reset(); cursors.previous() }} next={() => { const next = page.data?.next_after_id; if (cursors.canAdvance(next)) { dismiss(); cleanup.reset(); cursors.advance(next) } }} />
+    {(!identities.isError || identities.data) && <IdentityTable rows={identities.data ?? []} loading={identities.isPending} directMappingsOnly={directMappingsOnly} selectable={directMappingsOnly ? new Set() : selectable} isSelected={cleanup.isSelected} toggle={cleanup.toggle} describedBy={described} view={workflow.openDetails} act={workflow.openAction} />}
+    <IdentityPagination page={cursors.page} canPrevious={cursors.canPrevious} canNext={cursors.canAdvance(page.data?.next_after_id)} fetching={identities.isFetching} previous={() => { dismiss(); cleanup.closeDialog(); cursors.previous() }} next={() => { const next = page.data?.next_after_id; if (cursors.canAdvance(next)) { dismiss(); cleanup.closeDialog(); cursors.advance(next) } }} />
     {cleanup.open && <IdentityCleanupDialog selected={cleanup.review ?? []} reviews={cleanup.reviews} settled={cleanup.reviewsSettled} deletable={cleanup.deletableCount} pending={pending} progress={cleanup.progressLabel} close={cleanup.closeDialog} confirm={() => { void cleanup.run() }} />}
     {(creating || draft) && <IdentityCreateDialog draft={draft} directMappingsOnly={directMappingsOnly} virtualMapping={workflow.isVirtualMapping()} pending={pending} indeterminate={indeterminate} error={error} choice={backend} selector={backendSelector} submit={workflow.create} close={dismiss} />}
     {action?.kind === 'edit' && <IdentityEditDialog identity={action.identity} directMappingsOnly={directMappingsOnly} pending={pending} error={error} choice={backend} selector={backendSelector} submit={workflow.confirm} close={dismiss} />}

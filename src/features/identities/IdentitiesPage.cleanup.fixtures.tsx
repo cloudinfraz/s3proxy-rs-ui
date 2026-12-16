@@ -170,7 +170,8 @@ export const dialog = () => screen.queryByRole('alertdialog', { name: 'Delete ob
 export const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
 
 export async function loaded(firstKey = 'KEY001') {
-  await screen.findByText(firstKey)
+  // A selected identity is also listed in the Selected list (009 T011), so its key can appear twice.
+  await screen.findAllByText(firstKey)
 }
 
 /** Clicks the confirm button once every deletion review has settled (it is disabled until then). */

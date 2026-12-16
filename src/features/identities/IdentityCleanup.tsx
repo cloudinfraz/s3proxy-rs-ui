@@ -1,26 +1,28 @@
 import type { Ref } from 'react'
 import { DestructiveDialog } from '../../components/control'
+import { batchOperationLimit } from '../operations/batch'
 import { CleanupProgress, CleanupResult } from '../operations/cleanup-run'
-import { identityLimitReachedText, identityNoCandidatesText, identityOtherPagesHint, identityPageSummaryText, identityPartialSelectionText, readinessIncludedText, runLimitText } from '../policies/cleanup-summary'
-import type { Identity } from './identity-view'
+import { SelectedList } from '../operations/selected-list'
+import { identityLimitReachedText, identityNoCandidatesText, identityOtherPagesHint, identityPageSummaryText, readinessIncludedText, runLimitText } from '../policies/cleanup-summary'
+import { identityKey, type Identity } from './identity-view'
 import { blockedReason, identityReviewDescription, isCapped, type IdentityDeletionReview, type ReviewState } from './identity-review'
 
 /** Ids that tie the limit text and the polite notice to the selection controls. */
 export const cleanupDescription = (id: string) => `${id}-limit ${id}-notice`
 
 /** Page-scoped summary (All view only). Numbers come from the rows currently displayed; never from other pages. */
-export function IdentityCleanupSummary({ id, rows, candidatesOnPage, selectedOnPage, readinessOffPage, hasNextPage, limit, limitReached }: {
+export function IdentityCleanupSummary({ id, rows, candidatesOnPage, readinessOffPage, hasNextPage, limit, limitReached, announcement }: {
   id: string
   rows: number
   candidatesOnPage: number
-  selectedOnPage: number
   /** The readiness identity is a candidate although it is not one of the displayed rows. */
   readinessOffPage: boolean
   hasNextPage: boolean
   limit: number
   limitReached: boolean
+  /** Polite status of the last selection change (added, or left the selection). */
+  announcement: string | null
 }) {
-  const partial = identityPartialSelectionText(selectedOnPage, candidatesOnPage, limit)
   return <>
     <div className="cleanup-summary">
       <p><strong>{identityPageSummaryText(candidatesOnPage, rows)}</strong></p>
@@ -29,7 +31,7 @@ export function IdentityCleanupSummary({ id, rows, candidatesOnPage, selectedOnP
       {candidatesOnPage === 0 && <p>{identityNoCandidatesText}</p>}
       {hasNextPage && <p>{identityOtherPagesHint}</p>}
     </div>
-    <div id={`${id}-notice`} className="cleanup-notice" aria-live="polite" aria-atomic="true">{limitReached ? <p>{identityLimitReachedText(limit)}</p> : partial && <p>{partial}</p>}</div>
+    <div id={`${id}-notice`} className="cleanup-notice" aria-live="polite" aria-atomic="true">{limitReached ? <p>{identityLimitReachedText(limit)}</p> : announcement && <p>{announcement}</p>}</div>
   </>
 }
 
@@ -43,8 +45,15 @@ export function IdentityCleanupPanel({ candidates, selectedCount, pending, readi
   selectListed: () => void
   openDialog: () => void
 }) {
-  if (candidates.length === 0) return null
-  return <section className="identity-cleanup" aria-label="Obsolete identity cleanup"><div><strong>Cleanup candidates</strong><p>Virtual identities with no mappings, plus the identity selected from configuration readiness. Deletion also removes any mappings and policy attachments shown below; other dependencies may block deletion.</p>{readinessCandidate && <p>Readiness candidate: <code>{readinessCandidate}</code></p>}</div><div className="page-actions"><button type="button" aria-describedby={describedBy} onClick={selectListed}>Select listed candidates</button><button type="button" className="danger" disabled={selectedCount === 0 || pending} onClick={openDialog}>Delete selected ({selectedCount})</button></div></section>
+  // An off-page selection must stay deletable and removable even when this page has no candidates.
+  if (candidates.length === 0 && selectedCount === 0) return null
+  return <section className="identity-cleanup" aria-label="Obsolete identity cleanup"><div><strong>Cleanup candidates</strong><p>Virtual identities with no mappings, plus the identity selected from configuration readiness. Deletion also removes any mappings and policy attachments shown below; other dependencies may block deletion.</p>{readinessCandidate && <p>Readiness candidate: <code>{readinessCandidate}</code></p>}</div><div className="page-actions">{candidates.length > 0 && <button type="button" aria-describedby={describedBy} onClick={selectListed}>Select listed candidates</button>}<button type="button" className="danger" disabled={selectedCount === 0 || pending} onClick={openDialog}>Delete selected ({selectedCount})</button></div></section>
+}
+
+/** Selection list of the cleanup (FR-141): selection order, off-page marker, remove and clear. */
+export function IdentityCleanupSelection({ selected, rows, remove, clear, disabled }: { selected: readonly Identity[]; rows: readonly Identity[]; remove: (identity: Identity) => void; clear: () => void; disabled: boolean }) {
+  const onPage = new Set(rows.map(identityKey))
+  return <SelectedList noun="identity" items={selected.map(identity => ({ id: identityKey(identity), label: identity.s3_access_key, onPage: onPage.has(identityKey(identity)) }))} limit={batchOperationLimit} remove={id => { const identity = selected.find(item => identityKey(item) === id); if (identity) remove(identity) }} clear={clear} disabled={disabled} />
 }
 
 export function IdentityCleanupResult({ result, guidance, failures, regionRef }: { result: string | null; guidance: string | null; failures: readonly string[]; regionRef: Ref<HTMLDivElement> }) {
@@ -71,5 +80,5 @@ export function IdentityCleanupDialog({ selected, reviews, settled, deletable, p
   const gone = states.filter(state => state.kind === 'gone').length
   // When every settled review blocks deletion, deleting stays unavailable; the only action reports the failures without sending any request.
   const reportOnly = settled && deletable + gone === 0
-  return <DestructiveDialog title="Delete obsolete identities" description={identityReviewDescription(loaded)} confirmLabel={reportOnly ? 'Report without deleting' : `Delete ${deletable} identities`} pending={pending} keepFocusWhilePending confirmDisabled={!settled} onClose={close} onConfirm={confirm}><ul className="cleanup-impact">{selected.map((identity, index) => <ReviewLine key={identity.s3_access_key} identity={identity} state={states[index]} />)}</ul><CleanupProgress text={progress} /></DestructiveDialog>
+  return <DestructiveDialog title="Delete obsolete identities" description={identityReviewDescription(loaded)} confirmLabel={reportOnly ? 'Report without deleting' : `Delete ${deletable} identities`} pending={pending} keepFocusWhilePending confirmDisabled={!settled} onClose={close} onConfirm={confirm}><p>Each identity was reviewed when this confirmation opened; the delete is refused if it changed since.</p><ul className="cleanup-impact">{selected.map((identity, index) => <ReviewLine key={identity.s3_access_key} identity={identity} state={states[index]} />)}</ul><CleanupProgress text={progress} /></DestructiveDialog>
 }

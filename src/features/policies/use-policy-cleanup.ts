@@ -36,17 +36,19 @@ export function usePolicyCleanup(items: readonly PolicySummary[] | undefined, { 
   const [limitReached, setLimitReached] = useState(false)
   /** Polite status of the last selection change: what "Select unattached" added, or which policies left the selection. */
   const [announcement, setAnnouncement] = useState<string | null>(null)
-  const [seen, setSeen] = useState<{ items: readonly PolicySummary[]; pageKey: string; ids: ReadonlySet<string> } | null>(null)
+  const [seen, setSeen] = useState<{ signature: string; pageKey: string; ids: ReadonlySet<string> } | null>(null)
   const candidates = (items ?? []).filter(isUnattachedPolicy)
   // A new read of the displayed page: a selected policy that is on it but no longer a candidate, or that was on this same
   // page before the refresh and is gone, leaves the selection and is named (FR-144). Selected policies that are not on
   // the displayed page (including everything on the page the operator just left) are kept and never read.
-  if (items && items !== seen?.items) {
+  // Keyed by content (ids and candidate flags), not by array identity, so an equal re-read never re-runs it.
+  const candidateIds = new Set(candidates.map(policy => policy.id))
+  const signature = items ? `${pageKey}\n${items.map(policy => `${policy.id}:${candidateIds.has(policy.id) ? 1 : 0}`).join(',')}` : ''
+  if (items && signature !== seen?.signature) {
     const displayed = new Set(items.map(policy => policy.id))
-    const candidateIds = new Set(candidates.map(policy => policy.id))
     const before = seen?.pageKey === pageKey ? seen.ids : null
     const removed = selection.prune(id => displayed.has(id) ? !candidateIds.has(id) : before?.has(id) ?? false)
-    setSeen({ items, pageKey, ids: displayed })
+    setSeen({ signature, pageKey, ids: displayed })
     if (removed.length > 0) setAnnouncement(removedFromSelectionText(removed.map(policy => policy.name)))
   }
 
