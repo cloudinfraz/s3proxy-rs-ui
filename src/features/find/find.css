@@ -140,3 +140,13 @@
   font-size: 13px;
   color: #26332c;
 }
+
+.policy-search-scope {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0;
+}
+
+.policy-search-scope p {
+  margin: 0;
+}
