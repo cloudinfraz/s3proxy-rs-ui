@@ -22,6 +22,7 @@ export type SearchTermOptions<Result> = {
  * Debounce / Enter / empty-term state machine. A term is committed after `debounceMs` without typing or
  * on `submit()` (Enter); an empty term sends nothing and returns to idle. At most one `search` is in
  * flight: a newer term aborts the earlier one, and a late result or failure of a superseded term is dropped.
+ * Only the committed term's outcome is published: typing different input drops the old result at once.
  * Committing the term already done or pending is a no-op; a failed term is retried. It performs no
  * request of its own and imports nothing from the API layer.
  */
@@ -58,7 +59,9 @@ export function useSearchTerm<Result>({ search, debounceMs = SEARCH_DEBOUNCE_MS 
     const abort = new AbortController()
     controller.current = abort
     apply({ status: 'pending', term })
-    latest.current(term, abort.signal).then(result => {
+    let pending: Promise<Result>
+    try { pending = latest.current(term, abort.signal) } catch (cause) { pending = Promise.reject(cause) }
+    pending.then(result => {
       if (request !== generation.current) return
       controller.current = null
       apply({ status: 'done', term, result })
@@ -73,9 +76,13 @@ export function useSearchTerm<Result>({ search, debounceMs = SEARCH_DEBOUNCE_MS 
     inputRef.current = value
     setInputState(value)
     if (timer.current !== null) clearTimeout(timer.current)
+    // Only the committed term's outcome is ever published: different input drops the old result or error
+    // at once, so no stale option stays selectable and no stale error stays shown while the new term waits.
+    const shown = stateRef.current
+    if (shown.status !== 'idle' && shown.term !== value) { stop(); apply({ status: 'idle' }) }
     if (value === '') { timer.current = null; commit(''); return }
     timer.current = setTimeout(() => { timer.current = null; commit(value) }, debounceMs)
-  }, [commit, debounceMs])
+  }, [apply, commit, debounceMs, stop])
 
   /** Enter: commit the current input now. */
   const submit = useCallback(() => commit(inputRef.current), [commit])

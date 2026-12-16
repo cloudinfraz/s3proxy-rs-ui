@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import './find.css'
 
 export type SearchOption = { id: string; label: string }
@@ -42,7 +42,14 @@ export function SearchCombobox({ label, value, options, onChange, onCommit, onSe
   const optionId = (index: number) => `${base}-option-${index}`
   const activeOption = expanded && active >= 0 && active < options.length ? active : -1
 
-  useEffect(() => { if (!hasPopup) setOpen(false) }, [hasPopup])
+  const composing = useRef(false)
+  const list = useRef<HTMLUListElement>(null)
+  // Keyboard navigation must keep the active option visible in a long, scrolling popup.
+  useEffect(() => {
+    if (activeOption < 0) return
+    const element = list.current?.children[activeOption] as HTMLElement | undefined
+    element?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeOption])
 
   function choose(index: number) {
     setOpen(false)
@@ -55,6 +62,8 @@ export function SearchCombobox({ label, value, options, onChange, onCommit, onSe
     setActive(current => (current < 0 ? (delta === 1 ? 0 : options.length - 1) : (current + delta + options.length) % options.length))
   }
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // IME composition owns Enter, arrows and Escape (keyCode 229 covers Safari, which ends composition first).
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return
     switch (event.key) {
       case 'ArrowDown': event.preventDefault(); move(1); break
       case 'ArrowUp': event.preventDefault(); move(-1); break
@@ -67,6 +76,8 @@ export function SearchCombobox({ label, value, options, onChange, onCommit, onSe
         if (expanded) { event.preventDefault(); setOpen(false); setActive(-1) }
         else if (value) { event.preventDefault(); onClear() }
         break
+      // Native text editing: drop the virtual focus so a later Enter cannot choose a stale option.
+      case 'Home': case 'End': case 'ArrowLeft': case 'ArrowRight': setActive(-1); break
       default:
     }
   }
@@ -78,9 +89,9 @@ export function SearchCombobox({ label, value, options, onChange, onCommit, onSe
       aria-activedescendant={activeOption >= 0 ? optionId(activeOption) : undefined} aria-describedby={statusId}
       autoComplete="off" autoCapitalize="none" spellCheck={false}
       onChange={event => { setOpen(true); setActive(-1); onChange(event.target.value) }}
-      onKeyDown={onKeyDown} onBlur={() => { setOpen(false); setActive(-1) }} />
+      onKeyDown={onKeyDown} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onBlur={() => { setOpen(false); setActive(-1) }} />
     {expanded && <div className="search-combobox-popup">
-      <ul id={listId} role="listbox" aria-label={label}>
+      <ul ref={list} id={listId} role="listbox" aria-label={label}>
         {options.map((option, index) => <li key={option.id} id={optionId(index)} role="option" aria-selected={index === activeOption ? true : undefined}
           className={index === activeOption ? 'active' : undefined} onMouseDown={event => event.preventDefault()} onClick={() => choose(index)}>{option.label}</li>)}
       </ul>
