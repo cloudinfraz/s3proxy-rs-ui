@@ -14,7 +14,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('TrustEditor', () => {
   it('updates principals, effect, and condition values without mutating its input', () => {
-    const statements = [{ effect: 'Allow' as const, principals: [], conditions: [] }]
+    const statements = [{ id: 's1', effect: 'Allow' as const, principals: [], conditions: [] }]
     const change = vi.fn()
     const { rerender } = render(<TrustEditor account="123456789012" statements={statements} identities={identities} change={change} />)
     const principal = screen.getByRole('option', { name: 'OWNER_KEY' }) as HTMLOptionElement
@@ -32,20 +32,20 @@ describe('TrustEditor', () => {
   })
 
   it('adds and removes statements while preserving the one-statement minimum', () => {
-    const first = { effect: 'Allow' as const, principals: [], conditions: [] }
+    const first = { id: 's1', effect: 'Allow' as const, principals: [], conditions: [] }
     const change = vi.fn()
     const { rerender } = render(<TrustEditor account="123456789012" statements={[first]} identities={identities} change={change} />)
     expect((screen.getByRole('button', { name: 'Remove statement 1' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Add statement' }))
-    expect(change).toHaveBeenCalledWith([first, { effect: 'Allow', principals: [], conditions: [] }])
-    rerender(<TrustEditor account="123456789012" statements={[first, first]} identities={identities} change={change} />)
+    expect(change).toHaveBeenCalledWith([first, { id: expect.any(String), effect: 'Allow', principals: [], conditions: [] }])
+    rerender(<TrustEditor account="123456789012" statements={[first, { ...first, id: 's2' }]} identities={identities} change={change} />)
     fireEvent.click(screen.getByRole('button', { name: 'Remove statement 2' }))
     expect(change).toHaveBeenLastCalledWith([first])
   })
 
   it('edits effects and condition types, then removes the selected condition', () => {
     const statements = [{
-      effect: 'Allow' as const,
+      id: 's1', effect: 'Allow' as const,
       principals: [],
       conditions: [{ operator: 'StringLike', key: 'sts:ExternalId', value: 'secret' }],
     }]
@@ -70,7 +70,7 @@ describe('TrustEditor', () => {
 
   it('changes an operator and identifies disabled principal options', () => {
     const statements = [{
-      effect: 'Allow' as const,
+      id: 's1', effect: 'Allow' as const,
       principals: [],
       conditions: [{ operator: 'StringEquals', key: 'sts:SourceIdentity', value: '' }],
     }]
@@ -88,7 +88,7 @@ describe('TrustEditor across identity pages', () => {
   const onPage = 'arn:aws:iam::123456789012:user/s3proxy/11111111-1111-4111-8111-111111111111'
 
   it('keeps an already selected principal that is not on the current identity page', () => {
-    const statements = [{ effect: 'Allow' as const, principals: [offPage], conditions: [] }]
+    const statements = [{ id: 's1', effect: 'Allow' as const, principals: [offPage], conditions: [] }]
     const change = vi.fn()
     render(<TrustEditor account="123456789012" statements={statements} identities={identities} change={change} />)
     const select = screen.getByLabelText('Statement 1 principals') as HTMLSelectElement

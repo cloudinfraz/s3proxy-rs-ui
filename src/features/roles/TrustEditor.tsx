@@ -15,14 +15,19 @@ export default function TrustEditor({ account, statements, identities, change }:
   const prefix = `arn:aws:iam::${account}:user/s3proxy/`
   const accountReady = /^[0-9]{12}$/.test(account)
   const pageValues = new Set(identities.map(identity => `${prefix}${identity.credential_id}`))
-  return <div className="role-trust-editor">{statements.map((statement, index) => <fieldset key={index} className="role-trust-statement">
+  return <div className="role-trust-editor">{statements.map((statement, index) => <fieldset key={statement.id} className="role-trust-statement">
     <legend>Statement {index + 1}</legend>
     <div className="role-inline-fields"><label>Effect<select value={statement.effect} onChange={event => update(index, { effect: event.target.value as 'Allow' | 'Deny' })}><option>Allow</option><option>Deny</option></select></label><button type="button" className="icon-button danger" title="Remove statement" aria-label={`Remove statement ${index + 1}`} disabled={statements.length === 1} onClick={() => change(statements.filter((_, position) => position !== index))}><Trash2 size={16} /></button></div>
     <label>Credential principals<select multiple required size={Math.min(4, Math.max(2, identities.length + statement.principals.filter(principal => !pageValues.has(principal)).length))} aria-label={`Statement ${index + 1} principals`} value={statement.principals} onChange={event => update(index, { principals: Array.from(event.target.selectedOptions, option => option.value) })}>{statement.principals.filter(principal => !pageValues.has(principal)).map(principal => <option key={principal} value={principal}>{principal.startsWith(prefix) ? principal.slice(prefix.length) : principal}</option>)}{identities.map(identity => <option key={identity.credential_id} value={`arn:aws:iam::${account}:user/s3proxy/${identity.credential_id}`}>{identity.s3_access_key}{!identity.enabled ? ' (disabled)' : ''}</option>)}</select></label>
-    <ExactFinder inForm {...identityFinderProps} label={`Find principal by exact access key (statement ${index + 1})`} validate={value => accountReady && identityFinderProps.validate(value)} invalidText={accountReady ? lookupKeyInvalidText : 'Enter the 12-digit account ID first. The principal is built from it.'} onFound={({ accessKey, identity }) => {
+    <ExactFinder key={`${statement.id}:${account}`} inForm {...identityFinderProps} label={`Find principal by exact access key (statement ${index + 1})`} validate={value => accountReady && identityFinderProps.validate(value)} invalidText={accountReady ? lookupKeyInvalidText : 'Enter the 12-digit account ID first. The principal is built from it.'} onFound={({ accessKey, identity }) => {
       if (!identity) return noIdentityText
+      // Owned by the statement's stable id: a result is written only to the statement that started the lookup, never to
+      // whatever sits at its old position after statements were added or removed. (A removed statement unmounts its finder,
+      // which aborts the lookup; the account is part of the key, so an account change does the same.)
       const principal = `${prefix}${identity.credential_id}`
-      if (!statement.principals.includes(principal)) update(index, { principals: [...statement.principals, principal] })
+      const owner = statements.find(current => current.id === statement.id)
+      if (!owner) return `Identity "${accessKey}" was not added: the statement was removed.`
+      if (!owner.principals.includes(principal)) change(statements.map(current => current.id === statement.id ? { ...current, principals: [...current.principals, principal] } : current))
       return `Identity "${accessKey}" added as a principal of statement ${index + 1}.`
     }} />
     {statement.conditions.map((condition, conditionIndex) => {

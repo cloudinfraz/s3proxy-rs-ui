@@ -5,7 +5,8 @@ export type RoleLimits = Schema['IamRoleLimits']
 export type RolePolicy = Schema['AdminIamRolePolicy']
 export type RoleOperation = 'create' | 'trust' | 'settings' | 'enabled' | 'attach' | 'detach' | 'retire' | 'delete'
 export type TrustCondition = { operator: string; key: string; value: string }
-export type TrustStatement = { effect: 'Allow' | 'Deny'; principals: string[]; conditions: TrustCondition[] }
+/** `id` is the statement's stable identity inside one draft (not part of the trust document); async work is bound to it. */
+export type TrustStatement = { id: string; effect: 'Allow' | 'Deny'; principals: string[]; conditions: TrustCondition[] }
 export type RoleDraft = {
   account: string; path: string; name: string; owner: string; duration: string
   enabled: boolean; batch: string; policy: string; acknowledge: boolean
@@ -21,8 +22,10 @@ export const conditionOperators: Record<string, readonly string[]> = {
   'aws:SecureTransport': ['Bool'],
 }
 
+let statementSequence = 0
 export function emptyStatement(): TrustStatement {
-  return { effect: 'Allow', principals: [], conditions: [] }
+  statementSequence += 1
+  return { id: `trust-statement-${statementSequence}`, effect: 'Allow', principals: [], conditions: [] }
 }
 
 export function roleDraft(limits: RoleLimits, detail?: RoleDetail): RoleDraft {
