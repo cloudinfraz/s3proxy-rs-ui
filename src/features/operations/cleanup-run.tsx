@@ -9,6 +9,14 @@ export function CleanupProgress({ text }: { text: string }) {
 }
 
 /**
+ * Bounded server total of a filtered cleanup view (policies, identities). The visible text may read "10000+"; the accessible
+ * text then reads "more than 10000". The caller decides whether a total is shown at all (only after a successful, valid count).
+ */
+export function CleanupTotal({ total }: { total: { visible: string; accessible: string; rest: string } }) {
+  return <p className="cleanup-total"><strong>{total.visible === total.accessible ? total.visible : <><span aria-hidden="true">{total.visible}</span><span className="visually-hidden">{total.accessible}</span></>}{total.rest}</strong></p>
+}
+
+/**
  * The always-present result region of a cleanup page: a polite status that is also the focus target after a run
  * (FR-039). It stays in the page in every state, so announcements and the focus target survive a failed refresh.
  */

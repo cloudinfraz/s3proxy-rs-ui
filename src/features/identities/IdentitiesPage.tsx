@@ -12,6 +12,8 @@ import { replacementIdentityDraft } from './payloads'
 import DirectMappingDetails from './DirectMappingDetails'
 import { batchOperationLimit } from '../operations/batch'
 import { cleanupDescription, cleanupHintId, IdentityCleanupDialog, IdentityCleanupPanel, IdentityCleanupResult, IdentityCleanupSelection, IdentityCleanupSummary } from './IdentityCleanup'
+import { identityCleanupCapability } from './identity-cleanup-capability'
+import { identityViewMode } from './identity-view'
 import IdentityFinder from './IdentityFinder'
 import { IdentityConfirmDialog, IdentityCreateDialog, IdentityDetailsDialog, IdentityEditDialog } from './IdentityDialogs'
 import { IdentityPagination, IdentityTable } from './IdentityTable'
@@ -28,14 +30,15 @@ import './identities.css'
  */
 export default function IdentitiesPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const directMappingsOnly = searchParams.get('mode') === 'direct'
+  const viewMode = identityViewMode(searchParams.get('mode'))
+  const directMappingsOnly = viewMode === 'direct'
   const readinessIdentityId = searchParams.get('finding') === 'identity_no_enabled_mapping' ? searchParams.get('credential_id') : null
-  const data = useIdentityData(directMappingsOnly, readinessIdentityId)
-  const { identities, cursors, page, backendSelector, capabilities, readiness, readinessFromPage } = data
+  const data = useIdentityData(viewMode, readinessIdentityId)
+  const { identities, cursors, page, backendSelector, capabilities, readiness, readinessFromPage, unmappedOnly, serverCount, total } = data
   const backend = useBackendChoice(backendSelector)
   const mutation = useReviewedMutation<never>()
-  const cleanup = useIdentityCleanup({ mutation, data, readinessIdentityId, scopeKey: JSON.stringify([directMappingsOnly, readinessIdentityId]), pageKey: `${directMappingsOnly}|${cursors.cursor ?? ''}` })
-  const workflow = useIdentityWorkflow({ mutation, backend, directMappingsOnly, readinessIdentityId, resetCleanup: cleanup.reset })
+  const cleanup = useIdentityCleanup({ mutation, data, readinessIdentityId, scopeKey: JSON.stringify([viewMode, readinessIdentityId]), pageKey: `${viewMode}|${cursors.cursor ?? ''}` })
+  const workflow = useIdentityWorkflow({ mutation, backend, directMappingsOnly, unmappedOnly, readinessIdentityId, resetCleanup: cleanup.reset })
   const { action, detailsKey, creating, pending, error, indeterminate, dismiss } = workflow
   const draft = action?.kind === 'replace' ? replacementIdentityDraft(action.identity) : undefined
   // An identity opened by exact access key is shown from the projection that lookup just read, never from the list
@@ -47,7 +50,7 @@ export default function IdentitiesPage() {
   const foundOpen = foundId !== null && detailsKey === foundId
   const foundDetails = useQuery({ ...controlQueries.identity(foundId ?? ''), enabled: foundOpen })
   const detailsIdentity = foundOpen ? foundDetails.data ?? detailsIdentityOnPage : detailsIdentityOnPage
-  const refresh = () => { void identities.refetch(); if (foundOpen) void foundDetails.refetch() }
+  const refresh = () => { void identities.refetch(); if (foundOpen) void foundDetails.refetch(); if (unmappedOnly && identityCleanupCapability.serverCount) void serverCount.refetch() }
   const selectable = new Set(cleanup.candidates.map(identity => identity.s3_access_key))
   // One rule for the summary, the hint and the after-action message: the readiness identity counts only when it is an eligible candidate off this page.
   const readinessEligible = Boolean(readiness.data && !readinessFromPage && cleanup.candidates.some(identity => identity.credential_id === readiness.data?.credential_id))
@@ -58,10 +61,10 @@ export default function IdentitiesPage() {
   const pageKeys = new Set((rows ?? []).map(identity => identity.credential_id))
   const pageCandidates = cleanup.candidates.filter(identity => pageKeys.has(identity.credential_id))
 
-  return <Page title={directMappingsOnly ? 'Direct mappings' : 'S3 identities'} subtitle={directMappingsOnly ? 'S3 identities and Azure account routes' : 'Signing identities and their control-plane dependencies'} action={<div className="page-actions"><RefreshButton pending={identities.isFetching} refresh={refresh} /><button className="primary" onClick={workflow.openCreate}><Plus size={17} /> {directMappingsOnly ? 'Add direct mapping' : 'Create identity'}</button></div>}>
-    <label className="identity-view-filter">View<select value={directMappingsOnly ? 'direct' : 'all'} onChange={event => { dismiss(); cleanup.reset(); cursors.reset(); setSearchParams(event.target.value === 'direct' ? { mode: 'direct' } : {}) }}><option value="all">All identities</option><option value="direct">Direct mappings</option></select></label>
+  return <Page title={directMappingsOnly ? 'Direct mappings' : 'S3 identities'} subtitle={directMappingsOnly ? 'S3 identities and Azure account routes' : 'Signing identities and their control-plane dependencies'} action={<div className="page-actions"><RefreshButton pending={identities.isFetching || (unmappedOnly && serverCount.isFetching)} refresh={refresh} /><button className="primary" onClick={workflow.openCreate}><Plus size={17} /> {directMappingsOnly ? 'Add direct mapping' : 'Create identity'}</button></div>}>
+    <label className="identity-view-filter">View<select value={viewMode} onChange={event => { dismiss(); cleanup.reset(); cursors.reset(); setSearchParams(event.target.value === 'all' ? {} : { mode: event.target.value }) }}><option value="all">All identities</option><option value="direct">Direct mappings</option>{identityCleanupCapability.unmappedFilter && <option value="unmapped">Unmapped virtual only</option>}</select></label>
     {!directMappingsOnly && <IdentityFinder choose={identity => { client.setQueryData(controlKeys.detail('identities', identity.credential_id!), identity); setFoundId(identity.credential_id); workflow.openDetails(identity) }} foundText={accessKey => `Identity "${accessKey}" opened.`} />}
-    {!directMappingsOnly && rows && <IdentityCleanupSummary id={cleanupId} rows={rows.length} candidatesOnPage={pageCandidates.length} readinessOffPage={readinessEligible} hasNextPage={Boolean(page.data?.next_after_id)} limit={batchOperationLimit} limitReached={cleanup.limitReached} announcement={cleanup.announcement} />}
+    {!directMappingsOnly && rows && <IdentityCleanupSummary id={cleanupId} rows={rows.length} candidatesOnPage={pageCandidates.length} readinessOffPage={readinessEligible} total={total} hasNextPage={Boolean(page.data?.next_after_id)} limit={batchOperationLimit} limitReached={cleanup.limitReached} announcement={cleanup.announcement} />}
     {!directMappingsOnly && rows && (cleanup.candidates.length > 0 || cleanup.selected.length > 0) && <IdentityCleanupSelection selected={cleanup.selected} rows={rows} remove={cleanup.remove} clear={cleanup.clearSelection} disabled={pending} />}
     {!directMappingsOnly && <IdentityCleanupPanel readinessEligible={readinessEligible} hintId={cleanupHintId(cleanupId)} describedBy={described} candidates={cleanup.candidates} selectedCount={cleanup.selected.length} pending={pending} readinessCandidate={readiness.data && !readinessFromPage ? readiness.data.s3_access_key : undefined} selectListed={cleanup.selectListed} openDialog={cleanup.openDialog} />}
     {readiness.isError && <ErrorBanner error={new Error('The identity referenced by configuration readiness is no longer available.')} retry={() => { void readiness.refetch() }} />}

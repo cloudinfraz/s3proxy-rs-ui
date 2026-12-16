@@ -58,25 +58,31 @@ export const createdPolicyNoticeText = (name: string) => `Policy ${name} created
  */
 export type ServerCleanupCount = { count: number; truncated: boolean; limit: number; evaluatedAt: Date }
 
-/** Rejects anything the page could misreport; the caller then falls back to the page-scoped summary. */
-export function serverCleanupCount(summary: Schema['AdminPolicyCleanupSummary']): ServerCleanupCount {
-  const { unattached_deletable_count: count, truncated, count_limit: limit, evaluated_at: evaluated } = summary
+/** Rejects anything the page could misreport; the caller then falls back to the page-scoped summary. One rule for every bounded count (policies, identities). */
+function boundedCleanupCount({ count, truncated, limit, evaluated }: { count: number; truncated: boolean; limit: number; evaluated: string }): ServerCleanupCount {
   const evaluatedAt = new Date(evaluated)
   if (!Number.isInteger(limit) || limit < 1 || !Number.isInteger(count) || count < 0 || count > limit || typeof truncated !== 'boolean' || typeof evaluated !== 'string' || Number.isNaN(evaluatedAt.getTime())) {
-    throw new Error('Invalid policy cleanup summary')
+    throw new Error('Invalid cleanup summary')
   }
   return { count, truncated, limit, evaluatedAt }
 }
+
+export const serverCleanupCount = (summary: Schema['AdminPolicyCleanupSummary']) =>
+  boundedCleanupCount({ count: summary.unattached_deletable_count, truncated: summary.truncated, limit: summary.count_limit, evaluated: summary.evaluated_at })
+
+/** Unmapped virtual identities (US6): the same bounded count rule; never the readiness count. */
+export const identityServerCleanupCount = (summary: Schema['AdminIdentityCleanupSummary']) =>
+  boundedCleanupCount({ count: summary.unmapped_virtual_count, truncated: summary.truncated, limit: summary.count_limit, evaluated: summary.evaluated_at })
 
 const twoDigits = (value: number) => String(value).padStart(2, '0')
 /** "as of" local time, 24-hour HH:MM. */
 export const asOfTime = (date: Date) => `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`
 
 /** Visible number, the accessible number, and the rest of the sentence. A truncated count is never shown as exact. */
-export function serverTotalText(total: ServerCleanupCount) {
+export function serverTotalText(total: ServerCleanupCount, noun = 'unattached policies') {
   return {
     visible: total.truncated ? `${total.limit}+` : String(total.count),
     accessible: total.truncated ? `more than ${total.limit}` : String(total.count),
-    rest: ` unattached policies, as of ${asOfTime(total.evaluatedAt)}`,
+    rest: ` ${noun}, as of ${asOfTime(total.evaluatedAt)}`,
   }
 }

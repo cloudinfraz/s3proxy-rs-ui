@@ -5,7 +5,7 @@ import { invokeOperation } from '../../api/operations'
 import { DataTable, DestructiveDialog, DialogFlow, ErrorBanner, RefreshButton } from '../../components/control'
 import { ExactFinder } from '../find/exact-finder'
 import { batchOperationLimit } from '../operations/batch'
-import { CleanupProgress, CleanupResult } from '../operations/cleanup-run'
+import { CleanupProgress, CleanupResult, CleanupTotal } from '../operations/cleanup-run'
 import { SelectedList } from '../operations/selected-list'
 import { useCursorHistory } from '../lifecycle/use-cursor-history'
 import { addPageHintText, createdPolicyNoticeText, limitReachedText, noCandidatesText, otherPagesHint, pageSummaryText, runLimitText, serverCleanupCount, serverTotalText, summarizePolicies } from './cleanup-summary'
@@ -78,7 +78,7 @@ export default function ManagedPolicies() {
     {policies.isError && <ErrorBanner error={policies.error} retry={() => { void policies.refetch() }} />}
     <CleanupResult regionRef={cleanup.regionRef} result={cleanup.result} guidance={cleanup.guidance} failures={cleanup.failures} />
     {summary && <div className="cleanup-summary">
-      {total && <p className="cleanup-total"><strong>{total.visible === total.accessible ? total.visible : <><span aria-hidden="true">{total.visible}</span><span className="visually-hidden">{total.accessible}</span></>}{total.rest}</strong></p>}
+      {total && <CleanupTotal total={total} />}
       <p><strong>{pageSummaryText(summary.candidates, summary.total, 'policies')}</strong></p>
       <p>{`attached to identities: ${summary.attachedToIdentities}, attached to roles: ${summary.attachedToRoles}, built in: ${summary.builtIn}`}</p>
       <p id={limitId}>{runLimitText(batchOperationLimit)}</p>
