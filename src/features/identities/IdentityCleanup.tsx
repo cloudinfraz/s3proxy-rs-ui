@@ -38,12 +38,14 @@ export function IdentityCleanupSummary({ id, rows, candidatesOnPage, readinessOf
   </>
 }
 
-export function IdentityCleanupPanel({ hintId, candidates, selectedCount, pending, readinessCandidate, describedBy, selectListed, openDialog }: {
+export function IdentityCleanupPanel({ readinessEligible, hintId, candidates, selectedCount, pending, readinessCandidate, describedBy, selectListed, openDialog }: {
   candidates: readonly Identity[]
   selectedCount: number
   pending: boolean
   /** Access key of the readiness identity when it is not on the current page. */
   readinessCandidate?: string
+  /** The readiness identity is an eligible candidate that is not on this page (same rule as the summary). */
+  readinessEligible: boolean
   /** Id of the visible hint tied to the add button. */
   hintId: string
   describedBy?: string
@@ -52,7 +54,7 @@ export function IdentityCleanupPanel({ hintId, candidates, selectedCount, pendin
 }) {
   // An off-page selection must stay deletable and removable even when this page has no candidates.
   if (candidates.length === 0 && selectedCount === 0) return null
-  return <section className="identity-cleanup" aria-label="Obsolete identity cleanup"><div><strong>Cleanup candidates</strong><p>Virtual identities with no mappings, plus the identity selected from configuration readiness. Deletion also removes any mappings and policy attachments shown below; other dependencies may block deletion.</p>{readinessCandidate && <p>Readiness candidate: <code>{readinessCandidate}</code></p>}{candidates.length > 0 && <p id={hintId} className="selection-hint">{addPageHintText('identities', batchOperationLimit, readinessCandidate ? readinessScopeExtra : '')}</p>}</div><div className="page-actions">{candidates.length > 0 && <button type="button" aria-describedby={`${hintId} ${describedBy ?? ''}`.trim()} onClick={selectListed}>Select listed candidates on this page</button>}<button type="button" className="danger" disabled={selectedCount === 0 || pending} onClick={openDialog}>Delete selected ({selectedCount})</button></div></section>
+  return <section className="identity-cleanup" aria-label="Obsolete identity cleanup"><div><strong>Cleanup candidates</strong><p>Virtual identities with no mappings, plus the identity selected from configuration readiness. Deletion also removes any mappings and policy attachments shown below; other dependencies may block deletion.</p>{readinessCandidate && <p>Readiness candidate: <code>{readinessCandidate}</code></p>}{candidates.length > 0 && <p id={hintId} className="selection-hint">{addPageHintText('cleanup candidates', batchOperationLimit, readinessEligible ? readinessScopeExtra : '')}</p>}</div><div className="page-actions">{candidates.length > 0 && <button type="button" aria-describedby={`${hintId} ${describedBy ?? ''}`.trim()} onClick={selectListed}>Select listed candidates on this page</button>}<button type="button" className="danger" disabled={selectedCount === 0 || pending} onClick={openDialog}>Delete selected ({selectedCount})</button></div></section>
 }
 
 /** Selection list of the cleanup (FR-141): selection order, off-page marker, remove and clear. */

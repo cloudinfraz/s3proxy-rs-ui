@@ -82,7 +82,7 @@ export default function ManagedPolicies() {
       <p><strong>{pageSummaryText(summary.candidates, summary.total, 'policies')}</strong></p>
       <p>{`attached to identities: ${summary.attachedToIdentities}, attached to roles: ${summary.attachedToRoles}, built in: ${summary.builtIn}`}</p>
       <p id={limitId}>{runLimitText(batchOperationLimit)}</p>
-      {cleanup.candidates.length > 0 && <p id={hintId}>{addPageHintText('policies', batchOperationLimit)}</p>}
+      {cleanup.candidates.length > 0 && <p id={hintId}>{addPageHintText('unattached policies', batchOperationLimit)}</p>}
       {summary.candidates === 0 && <p>{noCandidatesText('policies')}</p>}
       {nextCursor && <p>{otherPagesHint('policies')}</p>}
     </div>}

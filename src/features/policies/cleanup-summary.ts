@@ -27,7 +27,7 @@ export const readinessIncludedText = 'Also included: the identity selected from 
 /** Cross-page selection wording (009 FR-142, FR-144). */
 /** Hint tied to the "add this page" button, shown before the click (FR-142). `extra` names an exception to "this page". */
 export const addPageHintText = (noun: string, limit: number, extra = '') =>
-  `Adds the unattached ${noun} listed on this page${extra} to your selection. Your earlier selection, also from other pages, stays. Up to ${limit} per run.`
+  `Adds the ${noun} listed on this page${extra} to your selection. Your earlier selection, also from other pages, stays. Up to ${limit} per run.`
 /** After the action: always states the page scope, also when nothing remains on the page. */
 export const addedToSelectionText = (added: number, selected: number, limit: number, remainingOnPage: number, scope = 'this page') =>
   remainingOnPage > 0

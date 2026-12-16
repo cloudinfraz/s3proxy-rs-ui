@@ -672,8 +672,9 @@ describe('T011: cross-page selection', () => {
 })
 
 describe('FR-142: the add button says what it does before and after the click', () => {
+  const selectedKeys = () => within(screen.getByRole('region', { name: 'Selected' })).queryAllByRole('listitem').map(item => item.querySelector('.selected-name')!.textContent)
   const notice = () => document.querySelector('.cleanup-notice')?.textContent ?? ''
-  const hint = 'Adds the unattached identities listed on this page'
+  const hint = 'Adds the cleanup candidates listed on this page'
   it('is labelled "on this page" with a visible description tied to it by aria-describedby; no readiness exception without a readiness candidate', async () => {
     backend.page(null, [identityRow(1), identityRow(2)], null)
     renderPage()
@@ -690,10 +691,27 @@ describe('FR-142: the add button says what it does before and after the click', 
     renderPage(`/?finding=identity_no_enabled_mapping&credential_id=${id(900)}`)
     await screen.findByText('Readiness candidate:')
     const button = screen.getByRole('button', { name: 'Select listed candidates on this page' })
-    const text = screen.getByText(/^Adds the unattached identities listed on this page, plus the readiness candidate \(which may not be on this page\)/)
+    const text = screen.getByText(/^Adds the cleanup candidates listed on this page, plus the readiness candidate \(which may not be on this page\)/)
     expect(button.getAttribute('aria-describedby')!.split(' ')).toContain(text.id)
     selectListed()
     expect(notice()).toBe('2 added from this page and the readiness candidate. 2 of 20 per run selected; no more candidates on this page and the readiness candidate. Your earlier selection stays.')
+  })
+
+  it('counter-example: a Direct readiness identity off the page is not eligible, so neither the hint nor the message mentions it while a virtual candidate is on the page', async () => {
+    backend.page(null, [identityRow(1), active(2)], null)
+    backend.detail.set(id(900), identityRow(900, { access_mode: 'direct', virtual_bucket_count: 2 }))
+    renderPage(`/?finding=identity_no_enabled_mapping&credential_id=${id(900)}`)
+    await screen.findByText('1 cleanup candidates of 2 identities on this page')
+    await waitFor(() => expect(screen.getByText('Readiness candidate:')).toBeTruthy())
+    const button = screen.getByRole('button', { name: 'Select listed candidates on this page' })
+    const text = screen.getByText(/^Adds the cleanup candidates listed on this page/)
+    expect(text.textContent).toBe('Adds the cleanup candidates listed on this page to your selection. Your earlier selection, also from other pages, stays. Up to 20 per run.')
+    expect(text.textContent).not.toMatch(/readiness/)
+    expect(button.getAttribute('aria-describedby')!.split(' ')).toContain(text.id)
+    expect(document.body.textContent).not.toContain('Also included: the identity selected from configuration readiness')
+    selectListed()
+    expect(notice()).toBe('1 added from this page. 1 of 20 per run selected; no more candidates on this page. Your earlier selection stays.')
+    expect(selectedKeys()).toEqual(['KEY001'])
   })
 
   it('with nothing left on the page the message after the action still states the page scope', async () => {
