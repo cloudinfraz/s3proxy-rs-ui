@@ -52,6 +52,14 @@ describe('reviewed role actions', () => {
     expect(mutationRequest('delete', draft, detail)).toMatchObject({ method: 'DELETE', body: { expected_impact_token: detail.impact_token } })
     expect(mutationRequest('trust', draft, detail).body).toMatchObject({ acknowledge_condition_replacement: true })
   })
+  it('refuses to attach a policy the latest role detail already holds, but still detaches it', () => {
+    const policy = { id: 'policy-1', name: 'Reports', revision: 2 }
+    const held = { ...detail, policies: [policy] }
+    const withPolicy = { ...draft, policy: policy.id }
+    expect(() => mutationRequest('attach', withPolicy, held, policy)).toThrow('already attached')
+    expect(mutationRequest('attach', withPolicy, detail, policy)).toMatchObject({ method: 'POST', body: { change: { policy_id: policy.id, expected_policy_revision: 2 } } })
+    expect(mutationRequest('detach', withPolicy, held, policy)).toMatchObject({ method: 'DELETE', body: { change: { policy_id: policy.id, expected_policy_revision: 2 } } })
+  })
   it('requires disabled state and exact zero before deletion', () => {
     for (const changed of [
       { ...detail, role: { ...detail.role, enabled: true } },

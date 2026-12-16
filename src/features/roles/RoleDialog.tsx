@@ -57,7 +57,7 @@ export default function RoleDialog({ operation, initial, limits, close, changed 
       const options = await policies.refetch()
       if (options.isError) throw new Error('Policy selection is unavailable')
       // The refreshed option page wins (fresh revision); a chosen policy off the page keeps the revision it was chosen with.
-      return options.data?.items.find(item => item.id === draft.policy) ?? (found?.id === draft.policy ? found : chosen?.id === draft.policy ? chosen : undefined)
+      return options.data?.items.find(item => item.id === draft.policy) ?? (chosen?.id === draft.policy ? chosen : undefined)
     },
   })
   const { pending, error, review, retired } = workflow

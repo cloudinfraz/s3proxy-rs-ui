@@ -17,10 +17,10 @@ export function useBackendSelectorPage(enabled = true) {
 }
 
 /** Range, order (not declared by the contract) and pager of a backend picker. */
-export function BackendSelectorPagination({ selector, pending }: { selector: ReturnType<typeof useBackendSelectorPage>; pending: boolean }) {
+export function BackendSelectorPagination({ selector, pending, disabled = false }: { selector: ReturnType<typeof useBackendSelectorPage>; pending: boolean; /** The picker it belongs to is disabled: no range or "more" hint. */ disabled?: boolean }) {
   const { query } = selector
   return <>
-    <PickerPagingText plural="Backends" order={serverOrder} page={selector.page} pageSize={backendOptionPageSize} shown={query.data?.items.length ?? 0} hasNext={Boolean(query.data?.next_after_id)} loading={query.isFetching || !query.data || query.isError} />
+    <PickerPagingText plural="Backends" order={serverOrder} page={selector.page} pageSize={backendOptionPageSize} shown={query.data?.items.length ?? 0} hasNext={Boolean(query.data?.next_after_id)} loading={query.isFetching || !query.data || query.isError} disabled={disabled} />
     <PickerPager noun="backend" page={selector.page} previous={selector.previous} next={selector.next} canPrevious={selector.canPrevious} canNext={selector.canNext} pending={pending} />
   </>
 }

@@ -201,6 +201,19 @@ describe('VirtualMappingsPage', () => {
     expect((screen.getByLabelText('Identity') as HTMLSelectElement).options[0].textContent).toBe('Select virtual identity (this page)')
   })
 
+  it('states the backend range while the backend override is enabled and hides it while the override is disabled (009 T007, US2-4)', () => {
+    const backendRange = 'Backends 1–1, in server order (the contract does not state the order).'
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: /add bucket routing/i }))
+    expect(screen.getByText(backendRange)).toBeTruthy()
+    cleanup()
+    capabilitiesQuery = state({ ...capabilities, backend_routing_enabled: false })
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: /add bucket routing/i }))
+    expect((screen.getByLabelText('Backend override') as HTMLSelectElement).disabled).toBe(true)
+    expect(screen.queryByText(backendRange)).toBeNull()
+  })
+
   describe('identity paging while the cross-page owner detail is loading', () => {
     const other: Schema['IdentityProjection'] = { ...identity, credential_id: 'other-id', s3_access_key: 'other-owner' }
     let details: Record<string, QueryState<Schema['IdentityProjection']>>

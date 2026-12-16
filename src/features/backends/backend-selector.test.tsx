@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Schema } from '../../api/control'
 import { BackendSelectorPagination, useBackendSelectorPage } from './backend-selector'
@@ -12,17 +12,17 @@ vi.mock('../../api/operations', () => ({ invokeOperation: operationMocks.invokeO
 const option = (id: string): Schema['StorageBackendOption'] => ({ id, name: id, azure_account: 'acct', auth_mode: 'managed_identity', enabled: true, revision: 1 } as Schema['StorageBackendOption'])
 const page = (id: string, next: string | null) => ({ items: [option(id)], next_after_id: next, default_page_size: 100, max_page_size: 200 })
 
-function Selector() {
+function Selector({ disabled = false }: { disabled?: boolean }) {
   const selector = useBackendSelectorPage()
   return <>
     <output aria-label="items">{selector.query.data?.items.map(item => item.id).join(',')}</output>
-    <BackendSelectorPagination selector={selector} pending={selector.query.isFetching} />
+    <BackendSelectorPagination selector={selector} pending={selector.query.isFetching} disabled={disabled} />
   </>
 }
 
-function renderSelector() {
+function renderSelector(disabled = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><Selector /></QueryClientProvider>)
+  render(<QueryClientProvider client={client}><Selector disabled={disabled} /></QueryClientProvider>)
 }
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
@@ -62,6 +62,21 @@ describe('backend selector pagination', () => {
       await waitFor(() => expect(paging()).toBe(`Backends 1–100, ${serverOrder}. More on the next page.`))
       fireEvent.click(screen.getByRole('button', { name: 'Next backend options page' }))
       await waitFor(() => expect(paging()).toBe(`Backends 101–130, ${serverOrder}.`))
+    })
+
+    it('shows no range while the picker it belongs to is disabled (US2-4)', async () => {
+      operationMocks.invokeOperation.mockResolvedValue(many(5, 'cursor-2'))
+      renderSelector(true)
+      await waitFor(() => expect(screen.getByLabelText('items').textContent).toContain('b0'))
+      expect(paging()).toBe('')
+    })
+
+    it('shows no range or "more" after a failed refresh even when a cached page exists', async () => {
+      operationMocks.invokeOperation.mockResolvedValueOnce(many(5, 'cursor-2')).mockRejectedValue(new Error('boom'))
+      renderSelector()
+      await waitFor(() => expect(paging()).toContain('More on the next page.'))
+      act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
+      await waitFor(() => expect(paging()).toBe(''))
     })
 
     it('shows no range while loading or after a failure', async () => {

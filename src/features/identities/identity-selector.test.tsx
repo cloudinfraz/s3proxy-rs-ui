@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Schema } from '../../api/control'
@@ -164,6 +164,14 @@ describe('identity selector pagination', () => {
       renderSelector()
       await waitFor(() => expect(operationMocks.invokeOperation).toHaveBeenCalled())
       expect(paging()).toBe('')
+    })
+
+    it('shows no range or "more" after a failed refresh even when a cached page exists', async () => {
+      operationMocks.invokeOperation.mockResolvedValueOnce(pageOf(5, 'c1')).mockRejectedValue(new Error('boom'))
+      renderSelector()
+      await waitFor(() => expect(paging()).toContain('More on the next page.'))
+      act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
+      await waitFor(() => expect(paging()).toBe(''))
     })
 
     it('shows no range when the page failed', async () => {
