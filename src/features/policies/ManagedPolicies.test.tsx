@@ -344,7 +344,7 @@ describe('ManagedPolicies mutation lifecycle', () => {
     ])
   })
 
-  it('advances only with the server cursor, clears the cleanup selection, and returns to page one after a create', async () => {
+  it('advances only with the server cursor, keeps the cleanup selection across the page change (009 US4-1; was: cleared), and returns to page one after a create', async () => {
     vi.mocked(api).mockImplementation(async (operationId, input) => {
       if (operationId === 'listAdminPolicies') return (input?.parameters?.query?.after_id ? { items: [], next_after_id: null, max_page_size: 100 } : { items: [{ ...summary, credential_attachment_count: 0 }], next_after_id: 'cursor-2', max_page_size: 100 }) as never
       if (operationId === 'validateAdminPolicyDraft') return validation as never
@@ -360,7 +360,7 @@ describe('ManagedPolicies mutation lifecycle', () => {
     await screen.findByText('Page 2')
     expect(api).toHaveBeenCalledWith('listAdminPolicies', expect.objectContaining({ parameters: { query: { limit: 100, after_id: 'cursor-2' } } }))
     expect((screen.getByRole('button', { name: 'Next policy page' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: /Delete selected \(0\)/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Delete selected \(1\)/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Create policy/ }))
     fireEvent.change(screen.getByLabelText('Policy name'), { target: { value: 'NewPolicy' } })
     fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)

@@ -68,7 +68,8 @@ function renderView() {
 const mutations = () => calls.filter(call => call.op === 'getAdminPolicy' || call.op === 'deleteReviewedAdminPolicy')
 const checkbox = (name: string) => screen.getByRole('checkbox', { name: `Select ${name} for cleanup` })
 const checked = () => screen.queryAllByRole('checkbox').filter(box => (box as HTMLInputElement).checked).map(box => box.getAttribute('aria-label')!.replace(/^Select (.*) for cleanup$/, '$1'))
-async function loaded(name: string) { await screen.findByText(name) }
+// A selected policy is also listed in the Selected list, so its name can appear twice (009 T010).
+async function loaded(name: string) { await screen.findAllByText(name) }
 async function go(name: 'Next policy page' | 'Previous policy page') {
   await waitFor(() => expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name }))
@@ -700,7 +701,7 @@ describe('T010: cross-page selection', () => {
   })
 
   it('US4-3: a 21st selection on another page stays unchecked and the limit message is announced', async () => {
-    install({ '': page(candidatePage().slice(0, 20).concat([policy({ id: 'x', name: 'Extra' })]).filter(row => !row.name.startsWith('Attached')), 'cursor-2'), 'cursor-2': page([policy({ id: 'late', name: 'LatePolicy' })]) })
+    install({ '': page(names(20).map((name, index) => policy({ id: `c${index}`, name })), 'cursor-2'), 'cursor-2': page([policy({ id: 'late', name: 'LatePolicy' })]) })
     renderView()
     await loaded('Candidate001')
     fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
