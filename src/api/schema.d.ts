@@ -527,7 +527,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Ordered by `id` ascending; `after_id` is an exclusive seek key. */
+        /** @description Ordered by `id` ascending; `after_id` is an exclusive seek key. With `name_prefix`, only backends whose name starts with the value, compared case-insensitively for ASCII letters, are returned, ordered by the lower-case name (byte order) and then `id`; an exact match is first. Disabled backends are included. The value must match the parameter pattern; an empty, repeated or invalid value is rejected with 400. With it, `after_id` continues strictly after the row it identifies, in this order; that row must still exist, otherwise the request fails with 409 and the client restarts the search. The cursor is not bound to the prefix: restart the traversal when the prefix changes. No counts are returned. Without `name_prefix` the operation behaves exactly as before. A search page answers 503 when it exceeds its 2 s statement deadline; without a search index its work grows with the number of rows. */
         get: operations["listBackendOptions"];
         put?: never;
         post?: never;
@@ -596,6 +596,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description With `bucket_prefix`, only policies whose bucket name starts with the value, compared case-insensitively for ASCII letters, are returned; the prefix is applied with `scope_kind` before `limit`. Results keep the existing order and `after_key` value cursor of the operation: `scope_kind=direct` is in bucket name order (the database's default text collation, as before) and `scope_kind=virtual` is grouped by owning credential and then bucket, not in global bucket order. `after_key` names no row, so a deleted row never fails the request and there is no 409; it must belong to the requested `scope_kind`, otherwise the request fails with 400. The value must match the parameter pattern; an empty, repeated or invalid value is rejected with 400. The cursor is not bound to the prefix: restart the traversal when the prefix changes. No counts are returned. Without `bucket_prefix` the operation behaves exactly as before. A search page answers 503 when it exceeds its 2 s statement deadline; without a search index its work grows with the number of rows. */
         get: operations["listAdminBucketPolicies"];
         put?: never;
         post?: never;
@@ -921,6 +922,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description With `role_name_prefix`, only roles whose name starts with the value, compared case-insensitively for ASCII letters, are returned, ordered by the lower-case role name (byte order) and then `id`; an exact match is first. Role names are unique only per account and path, so equal names are ordered by `id`. A `+` in the value must be sent percent-encoded as `%2B`; a bare `+` is decoded as a space and rejected with 400. The value must match the parameter pattern; an empty, repeated or invalid value is rejected with 400. With it, `after_id` continues strictly after the row it identifies, in this order; that row must still exist, otherwise the request fails with 409 and the client restarts the search. The cursor is not bound to the prefix: restart the traversal when the prefix changes. No counts are returned. Without `role_name_prefix` the operation behaves exactly as before. A search page answers 503 when it exceeds its 2 s statement deadline; without a search index its work grows with the number of rows. */
         get: operations["listAdminRoles"];
         put?: never;
         post: operations["createAdminRole"];
@@ -1045,6 +1047,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description With `virtual_bucket_name_prefix`, only mappings whose virtual bucket name starts with the value, compared case-insensitively for ASCII letters, are returned, ordered by the virtual bucket name (stored lower-case, byte order) and then `id`; an exact match is first. The same name can exist under several credentials, so equal names are ordered by `id`. Disabled mappings are included. The value must match the parameter pattern; an empty, repeated or invalid value is rejected with 400. With it, `after_id` continues strictly after the row it identifies, in this order; that row must still exist, otherwise the request fails with 409 and the client restarts the search. The cursor is not bound to the prefix: restart the traversal when the prefix changes. No counts are returned. Without `virtual_bucket_name_prefix` the operation behaves exactly as before. A search page answers 503 when it exceeds its 2 s statement deadline; without a search index its work grows with the number of rows. */
         get: operations["listVirtualMappings"];
         put?: never;
         post: operations["createVirtualMapping"];
@@ -3508,6 +3511,8 @@ export interface operations {
             query?: {
                 after_id?: string;
                 limit?: number;
+                /** @description Case-insensitive (ASCII) backend name prefix. With it, results are ordered by lower-case name, then id; see the operation description for the cursor rule. */
+                name_prefix?: string;
             };
             header?: never;
             path?: never;
@@ -3526,6 +3531,7 @@ export interface operations {
             };
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };
@@ -3669,6 +3675,8 @@ export interface operations {
                 after_key?: string;
                 limit?: number;
                 scope_kind: "direct" | "virtual";
+                /** @description Case-insensitive (ASCII) bucket name prefix. With it, results keep the existing order and `after_key` cursor of the operation; see the operation description. */
+                bucket_prefix?: string;
             };
             header?: never;
             path?: never;
@@ -4475,6 +4483,8 @@ export interface operations {
             query?: {
                 after_id?: string;
                 limit?: number;
+                /** @description Case-insensitive (ASCII) role name prefix. With it, results are ordered by lower-case role name, then id; see the operation description for the cursor rule. Send `+` as `%2B`. */
+                role_name_prefix?: string;
             };
             header?: never;
             path?: never;
@@ -4493,6 +4503,7 @@ export interface operations {
             };
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };
@@ -4763,6 +4774,8 @@ export interface operations {
             query?: {
                 after_id?: string;
                 limit?: number;
+                /** @description Case-insensitive (ASCII) virtual bucket name prefix. With it, results are ordered by virtual bucket name, then id; see the operation description for the cursor rule. */
+                virtual_bucket_name_prefix?: string;
             };
             header?: never;
             path?: never;
@@ -4781,6 +4794,7 @@ export interface operations {
             };
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };
