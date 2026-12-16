@@ -348,3 +348,22 @@ describe('IdentitiesPage single identity delete', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toBe('Identity delete failed (HTTP 404)')
   })
 })
+
+describe('IdentitiesPage single identity delete: backend 409 (identity still referenced)', () => {
+  it('shows the fixed in-use message without echoing the response, and does not retry or mutate anything else', async () => {
+    mockQueries(query({ data: [identity] }))
+    vi.mocked(api).mockRejectedValue(new ApiError(409, 'identity ACCESS_ONE is used by role payments-admin (AKIASECRET)', 'identity_in_use'))
+    render(<IdentitiesPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete ACCESS_ONE' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete identity' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete ACCESS_ONE' }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toBe('This identity is still in use and cannot be deleted.')
+    expect(dialog.textContent).not.toMatch(/payments-admin|AKIASECRET|identity_in_use|HTTP 409/)
+    expect(screen.getByRole('alertdialog', { name: 'Delete identity' })).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: /retry|refresh|review/i })).toBeNull()
+    expect(api.mock.calls.map(([operationId]) => operationId)).toEqual(['deleteCredential'])
+    expect(invalidateControl).not.toHaveBeenCalled()
+  })
+})
