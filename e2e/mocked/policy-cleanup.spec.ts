@@ -108,7 +108,8 @@ test('more candidates than the per-run limit: partial-selection notice and an an
   await expect(page.getByText('34 unattached of 34 policies on this page')).toBeVisible()
   await page.getByRole('button', { name: 'Select unattached' }).click()
   await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
-  await expect(page.getByText('20 of 34 unattached policies on this page selected; select the rest after this run')).toBeVisible()
+  await expect(page.getByText('20 added. 20 of 20 per run selected; 14 more on this page can be selected after this run.')).toBeVisible()
+  await expect(page.getByText('20 selected, limit 20 per run')).toBeVisible()
   const twentyFirst = page.getByRole('checkbox', { name: 'Select CleanupPolicy21 for cleanup' })
   await twentyFirst.check({ force: true }).catch(() => {})
   await expect(twentyFirst).not.toBeChecked()
@@ -293,4 +294,61 @@ test('FR-038: leaving the page while the first recheck read is in flight sends n
   await page.waitForTimeout(350)
   expect(state.log).toEqual(['GET /admin/ui/policies', `GET ${path(1)}`])
   state.verify()
+})
+
+test('009 US4: selection survives paging; one confirmation; ids sent equal ids selected in selection order; no read of off-page policies before the run', async ({ page }) => {
+  const verify = await mockControlApi(page)
+  const first = [policySummaryFixture(1), policySummaryFixture(2), policySummaryFixture(3, { credential_attachment_count: 1 })]
+  const second = [policySummaryFixture(11), policySummaryFixture(12)]
+  const all = [...first, ...second]
+  const cursor = '00000000-0000-4000-8000-000000000777'
+  const log: string[] = []
+  const deleted = new Set<string>()
+  await page.route('**/admin/ui/policies**', route => {
+    const request = route.request()
+    if (!['fetch', 'xhr'].includes(request.resourceType())) return route.fallback()
+    const url = new URL(request.url())
+    log.push(`${request.method()} ${url.pathname}${url.search}`)
+    if (url.pathname === '/admin/ui/policies') {
+      const rows = url.searchParams.get('after_id') === cursor ? second : first
+      return route.fulfill({ json: { items: rows.filter(row => !deleted.has(row.id)), next_after_id: rows === first ? cursor : null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] })
+    }
+    const row = all.find(candidate => url.pathname === `/admin/ui/policies/${candidate.id}`)!
+    if (request.method() === 'GET') return route.fulfill({ json: { policy: row, document: { Version: '2012-10-17', Statement: [] }, impact_token: token(row) } satisfies components['schemas']['AdminPolicyDetail'] })
+    deleted.add(row.id)
+    return route.fulfill({ json: { changed: true, deleted: true, detail: null } satisfies components['schemas']['AdminPolicyMutationResult'] })
+  })
+  await page.goto('/admin/ui/')
+  await navigateTo(page, 'Policies')
+  await page.getByRole('checkbox', { name: `Select ${first[1].name} for cleanup` }).check()
+  await page.getByRole('checkbox', { name: `Select ${first[0].name} for cleanup` }).check()
+  await page.getByRole('button', { name: 'Next policy page' }).click()
+  await expect(page.getByText('Page 2')).toBeVisible()
+  await page.getByRole('checkbox', { name: `Select ${second[1].name} for cleanup` }).check()
+  await expect(page.getByRole('button', { name: 'Delete selected (3)' })).toBeVisible()
+  const selected = page.getByRole('region', { name: 'Selected' })
+  await expect(selected.getByText('3 selected, limit 20 per run')).toBeVisible()
+  await expect(selected.getByRole('listitem')).toHaveText([new RegExp(`^${first[1].name}.*not on this page`), new RegExp(`^${first[0].name}.*not on this page`), new RegExp(`^${second[1].name}`)])
+  await expect(selected.getByText('not on this page')).toHaveCount(2)
+  // WCAG 2.5.8 and 2.4.11 on the new controls: target at least 24x24 CSS px and not covered when focused.
+  for (const control of await selected.getByRole('button').all()) {
+    await control.scrollIntoViewIfNeeded()
+    await control.focus()
+    const result = await control.evaluate(element => {
+      const rect = element.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return { big: rect.width >= 24 && rect.height >= 24, top: hit === element || element.contains(hit) }
+    })
+    expect(result).toEqual({ big: true, top: true })
+  }
+  expect(log.filter(entry => !entry.startsWith('GET /admin/ui/policies?'))).toEqual([]) // no read of any policy before the run
+  await page.getByRole('button', { name: 'Delete selected (3)' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete unattached policies' })
+  await expect(dialog.getByText('Each policy is rechecked immediately before it is deleted.')).toBeVisible()
+  await expect(dialog.getByRole('listitem')).toHaveText([new RegExp(`^${first[1].name}`), new RegExp(`^${first[0].name}`), new RegExp(`^${second[1].name}`)])
+  await dialog.getByRole('button', { name: 'Delete 3 policies' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'deleted' })).toContainText('3 deleted, 0 failed, 0 need verification')
+  const mutations = log.filter(entry => !entry.includes('/admin/ui/policies?') && entry !== 'GET /admin/ui/policies/cleanup-summary')
+  expect(mutations).toEqual([first[1], first[0], second[1]].flatMap(row => [`GET /admin/ui/policies/${row.id}`, `DELETE /admin/ui/policies/${row.id}`]))
+  verify()
 })

@@ -23,19 +23,12 @@ export const identityOtherPagesHint = 'Other pages may contain more cleanup cand
 export const identityNoCandidatesText = 'No cleanup candidates on this page'
 export const identityLimitReachedText = (limit: number) => `Limit of ${limit} per run reached; the identity was not selected.`
 export const readinessIncludedText = 'Also included: the identity selected from configuration readiness, which is not on this page'
-export const identityPartialSelectionText = (selected: number, candidates: number, limit: number): string | null =>
-  selected > 0 && candidates > limit ? `${selected} of ${candidates} cleanup candidates on this page selected; select the rest after this run` : null
 
 /** Cross-page selection wording (009 FR-142, FR-144). */
 export const addedToSelectionText = (added: number, selected: number, limit: number, remainingOnPage: number) =>
   `${added} added. ${selected} of ${limit} per run selected${remainingOnPage > 0 ? `; ${remainingOnPage} more on this page can be selected after this run` : ''}.`
 export const removedFromSelectionText = (names: readonly string[]) =>
   `Removed from the selection because ${names.length === 1 ? 'it is' : 'they are'} gone or no longer a cleanup candidate: ${names.join(', ')}.`
-
-/** Only when the page holds more candidates than one run can take and something is selected. */
-export function partialSelectionText(selected: number, candidates: number, limit: number, noun: string): string | null {
-  return selected > 0 && candidates > limit ? `${selected} of ${candidates} unattached ${noun} on this page selected; select the rest after this run` : null
-}
 
 export const isUnattachedPolicy = (policy: PolicySummary) => policy.deletable && policy.credential_attachment_count === 0 && policy.role_attachment_count === 0
 

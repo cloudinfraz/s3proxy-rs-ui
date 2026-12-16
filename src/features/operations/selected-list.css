@@ -42,3 +42,9 @@
 .selected-list li button {
   min-width: 44px;
 }
+
+/* The top bar is sticky (56px): a focused control must not stay under it (WCAG 2.2 SC 2.4.11). */
+.selected-list button,
+.selected-list .selected-count {
+  scroll-margin-top: 72px;
+}

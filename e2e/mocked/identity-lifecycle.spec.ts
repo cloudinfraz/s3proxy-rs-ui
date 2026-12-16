@@ -120,10 +120,10 @@ test('identity cleanup reviews then deletes only the selected access keys, and r
 
   await expect(page.getByRole('status')).toContainText('1 deleted, 1 failed, 0 need verification')
   await expect(page.getByRole('status')).toContainText('cleanup-4: changed since review, not deleted')
-  // The full request log: one review per selected identity (in any order), then one reviewed delete each, in list order.
+  // The full request log: one review per selected identity (in any order), then one reviewed delete each, in SELECTION order (009 US4-5; was list order).
   // Nothing is read or sent for unselected identities, and there is no second read.
   expect(log.filter(entry => entry.startsWith('GET ')).sort()).toEqual(['GET cleanup-1', 'GET cleanup-4'])
-  expect(log.filter(entry => entry.startsWith('DELETE '))).toEqual(['DELETE cleanup-1', 'DELETE cleanup-4'])
+  expect(log.filter(entry => entry.startsWith('DELETE '))).toEqual(['DELETE cleanup-4', 'DELETE cleanup-1'])
   expect(log.slice(0, 2).every(entry => entry.startsWith('GET '))).toBe(true)
   verify()
 })
@@ -462,5 +462,55 @@ test('MNC-I8: when every review is unavailable the dialog offers a report with n
   await expect(page.getByRole('button', { name: 'Delete selected (2)' })).toBeEnabled()
   await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('role') === 'status' || (document.activeElement?.textContent ?? '').startsWith('Delete selected'))).toBe(true)
   expect(requests).toEqual([])
+  verify()
+})
+
+test('009 US4: identity selection survives paging; reviews are read only when the confirmation opens, then reviewed deletes in selection order', async ({ page }) => {
+  const verify = await mockControlApi(page)
+  const base = collections['/admin/ui/identities'].items[0]
+  const row = (n: number) => ({ ...base, credential_id: `00000000-0000-4000-8000-0000000004${String(n).padStart(2, '0')}`, s3_access_key: `paged-${n}`, access_mode: 'virtual' as const, virtual_bucket_count: 0, policy_attachment_count: 0 })
+  const first = [row(1), row(2), row(3)]
+  const second = [row(11), row(12)]
+  const cursor = '00000000-0000-4000-8000-000000000778'
+  const all = [...first, ...second]
+  const log: string[] = []
+  await page.route('**/admin/ui/identity-pages?*', route => {
+    const rows = new URL(route.request().url()).searchParams.get('after_id') === cursor ? second : first
+    return route.fulfill({ json: { items: rows, next_after_id: rows === first ? cursor : null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['IdentityProjectionPage'] })
+  })
+  const keyOf = (url: string, tail: string) => all.find(item => new URL(url).pathname === `/admin/ui/identities/${item.credential_id}${tail}`)?.s3_access_key
+  await page.route('**/admin/ui/identities/*/deletion-review', route => {
+    const item = all.find(candidate => route.request().url().includes(candidate.credential_id))!
+    log.push(`GET ${keyOf(route.request().url(), '/deletion-review')}`)
+    return route.fulfill({ json: reviewFor(item.credential_id, { impact_token: item.credential_id.replaceAll('-', '') + '0'.repeat(32) }) })
+  })
+  await page.route(/\/admin\/ui\/identities\/[0-9a-f-]+$/, route => { log.push(`${route.request().method()} ${keyOf(route.request().url(), '')}`); return route.fulfill({ status: 204 }) })
+
+  await page.goto('/admin/ui/credentials')
+  await page.getByRole('checkbox', { name: 'Select paged-3 for cleanup' }).check()
+  await page.getByRole('checkbox', { name: 'Select paged-1 for cleanup' }).check()
+  await page.getByRole('button', { name: 'Next identity page' }).click()
+  await expect(page.getByText('Page 2')).toBeVisible()
+  await page.getByRole('checkbox', { name: 'Select paged-12 for cleanup' }).check()
+  const selected = page.getByRole('region', { name: 'Selected' })
+  await expect(selected.getByText('3 selected, limit 20 per run')).toBeVisible()
+  await expect(selected.getByRole('listitem')).toHaveText([/^paged-3.*not on this page/, /^paged-1.*not on this page/, /^paged-12/])
+  // WCAG 2.5.8 and 2.4.11 on the new controls: target at least 24x24 CSS px and not covered when focused.
+  for (const control of await selected.getByRole('button').all()) {
+    await control.scrollIntoViewIfNeeded()
+    await control.focus()
+    const result = await control.evaluate(element => {
+      const rect = element.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return { big: rect.width >= 24 && rect.height >= 24, top: hit === element || element.contains(hit) }
+    })
+    expect(result).toEqual({ big: true, top: true })
+  }
+  expect(log).toEqual([]) // nothing is read before the confirmation opens
+  await page.getByRole('button', { name: 'Delete selected (3)' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
+  await dialog.getByRole('button', { name: 'Delete 3 identities' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'deleted' })).toContainText('3 deleted, 0 failed, 0 need verification')
+  expect(log).toEqual(['GET paged-3', 'GET paged-1', 'GET paged-12', 'DELETE paged-3', 'DELETE paged-1', 'DELETE paged-12'])
   verify()
 })
