@@ -1,7 +1,7 @@
 import type { Ref } from 'react'
 import { DestructiveDialog } from '../../components/control'
 import { batchOperationLimit } from '../operations/batch'
-import { CleanupProgress, CleanupResult } from '../operations/cleanup-run'
+import { CleanupProgress, CleanupResult, CleanupTotal } from '../operations/cleanup-run'
 import { SelectedList } from '../operations/selected-list'
 import { addPageHintText, identityLimitReachedText, identityNoCandidatesText, identityOtherPagesHint, identityPageSummaryText, readinessIncludedText, runLimitText } from '../policies/cleanup-summary'
 import { identityKey, type Identity } from './identity-view'
@@ -14,8 +14,10 @@ export const cleanupHintId = (id: string) => `${id}-hint`
 export const readinessScopeExtra = ', plus the readiness candidate (which may not be on this page)'
 
 /** Page-scoped summary (All view only). Numbers come from the rows currently displayed; never from other pages. */
-export function IdentityCleanupSummary({ id, rows, candidatesOnPage, readinessOffPage, hasNextPage, limit, limitReached, announcement }: {
+export function IdentityCleanupSummary({ id, total, rows, candidatesOnPage, readinessOffPage, hasNextPage, limit, limitReached, announcement }: {
   id: string
+  /** Bounded server total of the unmapped view (null elsewhere and whenever the count failed or is invalid). */
+  total: { visible: string; accessible: string; rest: string } | null
   rows: number
   candidatesOnPage: number
   /** The readiness identity is a candidate although it is not one of the displayed rows. */
@@ -28,6 +30,7 @@ export function IdentityCleanupSummary({ id, rows, candidatesOnPage, readinessOf
 }) {
   return <>
     <div className="cleanup-summary">
+      {total && <CleanupTotal total={total} />}
       <p><strong>{identityPageSummaryText(candidatesOnPage, rows)}</strong></p>
       <p id={`${id}-limit`}>{runLimitText(limit)}</p>
       {readinessOffPage && <p>{readinessIncludedText}</p>}

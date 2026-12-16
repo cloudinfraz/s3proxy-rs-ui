@@ -135,6 +135,21 @@ test('identity cleanup summary, selection and confirmation are accessible', asyn
   verifyRequests()
 })
 
+test('identity "Unmapped virtual only" view with a truncated server total is accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const base = { credential_id: '00000000-0000-4000-8000-000000000201', s3_access_key: 'unmapped-a11y', azure_account: 'fixtureaccount', access_mode: 'virtual' as const, use_managed_identity: true, versioning_enabled: false, default_backend_id: null, enabled: true, virtual_bucket_count: 0, policy_attachment_count: 0 }
+  await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: { items: [base], next_after_id: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['IdentityProjectionPage'] }))
+  await page.route('**/admin/ui/identities/cleanup-summary', route => route.fulfill({ json: { unmapped_virtual_count: 10000, truncated: true, count_limit: 10000, evaluated_at: '2026-12-16T10:00:00Z' } satisfies components['schemas']['AdminIdentityCleanupSummary'] }))
+  await page.goto('/admin/ui/credentials')
+  await expect(page.getByText('1 cleanup candidates of 1 identities on this page')).toBeVisible()
+  await page.locator('.identity-view-filter select').selectOption('unmapped')
+  await expect(page.locator('.cleanup-total')).toContainText('more than 10000 unmapped virtual identities, as of')
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Select listed candidates on this page' }).click()
+  await expectNoBlockingViolations(page)
+  verifyRequests()
+})
+
 test('managed policy exact finder is accessible in every state', async ({ page }) => {
   const verifyRequests = await mockControlApi(page)
   const found = { id: '00000000-0000-4000-8000-000000000001', name: 'fixture-policy', document: { Version: '2012-10-17', Statement: [] }, description: null, created_at: '2026-09-05T00:00:00Z', updated_at: '2026-09-05T00:00:00Z' } satisfies components['schemas']['PolicyResponse']
