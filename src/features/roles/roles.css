@@ -164,3 +164,13 @@
     gap: 10px;
   }
 }
+
+.role-search-scope {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0;
+}
+
+.role-search-scope p {
+  margin: 0;
+}
