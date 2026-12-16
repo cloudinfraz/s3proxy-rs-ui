@@ -203,3 +203,25 @@ test('identity-attach policy finder and option paging text are accessible', asyn
   await expectNoBlockingViolations(page)
   verifyRequests()
 })
+
+test('complete-list filters on Azure backends and Admin keys are accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.goto('/admin/ui/')
+  for (const [section, label, noun, term, other] of [['Azure backends', 'Filter backends', 'backends', 'fixture', 'zzz'], ['Admin keys', 'Filter API keys', 'API keys', 'fixture', 'zzz']]) {
+    await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: section, exact: true }).click()
+    const filter = page.getByLabel(label)
+    await filter.focus()
+    await expectFocusVisibleAndTargetSize(filter)
+    await expectNoBlockingViolations(page)
+    await filter.fill(term)
+    await expect(page.getByText(`1 of 1 ${noun} shown`)).toBeVisible()
+    await expectNoBlockingViolations(page)
+    await filter.fill(other)
+    await expect(page.getByText(`No ${noun} match "${other}"`)).toBeVisible()
+    const clear = page.getByRole('button', { name: 'Clear filter' })
+    await expectNoBlockingViolations(page)
+    await clear.focus()
+    await expectFocusVisibleAndTargetSize(clear)
+  }
+  verifyRequests()
+})
