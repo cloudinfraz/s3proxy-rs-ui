@@ -5,7 +5,7 @@ import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
 import { DataTable, DestructiveDialog, DialogFlow, ErrorBanner, RefreshButton } from '../../components/control'
 import { ExactFinder } from '../find/exact-finder'
-import { useSearchTerm } from '../find/use-search-term'
+import { useCommittedTerm } from '../find/use-committed-term'
 import { batchOperationLimit } from '../operations/batch'
 import { CleanupProgress, CleanupResult, CleanupTotal } from '../operations/cleanup-run'
 import { SelectedList } from '../operations/selected-list'
@@ -33,13 +33,10 @@ export default function ManagedPolicies() {
   // "Unattached only" (US4) exists only while the pinned contract declares the filter (FR-060, FR-063).
   const filtered = view === 'unattached' && policyCleanupCapability.unattachedFilter
   // Name search (T013): the committed term (300 ms idle or Enter, empty = the normal list) is part of the cursor history key and of
-  // the query key. The hook owns debounce, Enter and the empty term; the page's own query is the one request, aborted by React Query
+  // the query key. `useCommittedTerm` owns debounce, Enter and the empty term; the page's own query is the one request, aborted by React Query
   // when the key changes, so an earlier answer can never replace a later one. Terms live in memory only.
-  const search = useSearchTerm<string>({ search: async term => term })
-  const [term, setTerm] = useState('')
-  // The injected search resolves at once, so a render may see the term already `done`; both carry the committed term.
-  if (search.state.status !== 'idle' && search.state.term !== term) setTerm(search.state.term)
-  else if (search.state.status === 'idle' && search.input === '' && term !== '') setTerm('')
+  const search = useCommittedTerm()
+  const term = search.committed
   const searchable = policyNameSearchDeclared && isPolicySearchTerm(term)
   const termRejected = policyNameSearchDeclared && term !== '' && !searchable
   const searching = searchable ? term : null

@@ -156,6 +156,28 @@ test('identity "Unmapped virtual only" view with a truncated server total is acc
   verifyRequests()
 })
 
+test('identity search is accessible with results, no result, invalid term and error', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const base = { credential_id: '00000000-0000-4000-8000-000000000201', s3_access_key: 'search-a11y', azure_account: 'fixtureaccount', access_mode: 'virtual' as const, use_managed_identity: true, versioning_enabled: false, default_backend_id: null, enabled: true, virtual_bucket_count: 0, policy_attachment_count: 0 }
+  await page.route('**/admin/ui/identity-pages?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const term = params.get('s3_access_key_prefix') ?? params.get('azure_account_prefix')
+    if (term === 'BAD') return route.fulfill({ status: 400, json: { code: 'InvalidArgument', message: 'bad prefix' } })
+    return route.fulfill({ json: { items: term === 'NONE' ? [] : [base], next_after_id: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['IdentityProjectionPage'] })
+  })
+  await page.goto('/admin/ui/credentials')
+  await expect(page.getByText('search-a11y', { exact: true }).first()).toBeVisible()
+  await expectNoBlockingViolations(page)
+  const search = page.getByRole('textbox', { name: 'Search identities' })
+  for (const [term, expected] of [['SEARCH', 'Identities whose access key starts with "SEARCH"'], ['NONE', 'No identities whose access key starts with "NONE".'], ['BAD', 'The search for "BAD" failed'], ['bad term', 'Not searched.']] as const) {
+    await search.fill(term)
+    await search.press('Enter')
+    await expect(page.locator('.identity-search-status')).toContainText(expected)
+    await expectNoBlockingViolations(page)
+  }
+  verifyRequests()
+})
+
 test('managed policy exact finder is accessible in every state', async ({ page }) => {
   const verifyRequests = await mockControlApi(page)
   const found = { id: '00000000-0000-4000-8000-000000000001', name: 'fixture-policy', document: { Version: '2012-10-17', Statement: [] }, description: null, created_at: '2026-09-05T00:00:00Z', updated_at: '2026-09-05T00:00:00Z' } satisfies components['schemas']['PolicyResponse']

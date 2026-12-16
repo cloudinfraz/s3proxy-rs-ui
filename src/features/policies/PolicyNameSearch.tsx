@@ -15,7 +15,7 @@ type Props = {
 }
 
 /**
- * The search field of Managed policies. Presentation only: the term state machine is `useSearchTerm` and the
+ * The search field of Managed policies. Presentation only: the term state is `useCommittedTerm` and the
  * request is the page's own query. Enter commits at once (IME composition keeps its Enter); Escape clears.
  */
 export function PolicyNameSearch({ value, onChange, onSubmit, onClear, invalid, status }: Props) {

@@ -99,15 +99,20 @@ it('publishes the paging envelope without counts: 100 default / 200 max and a nu
   expect(schemaOf('AdminIamRolePolicyPage').properties).not.toHaveProperty('max_page_size')
 })
 
-// Production-call guard (#239): the pin declares the prefix parameters; only the features that mount a search UI may send them.
-// Each such file is listed in SEARCH_SENDERS when its task merges (T013 #240: Managed policies), and is authorized for name_prefix only.
-// The phase 2 parameters (role_name_prefix, virtual_bucket_name_prefix, bucket_prefix) and listBackendOptions name_prefix stay blocked until T019-T022.
-const PREFIX_PARAMETERS = /\b(?:name_prefix|s3_access_key_prefix|azure_account_prefix|role_name_prefix|virtual_bucket_name_prefix|bucket_prefix)\b/
-const NOT_AUTHORIZED_FOR_SEARCH_SENDERS = /\b(?:s3_access_key_prefix|azure_account_prefix|role_name_prefix|virtual_bucket_name_prefix|bucket_prefix)\b/
+// Production-call guard (#239): the pin declares the prefix parameters; each parameter may be named only at its own send point.
+// `name_prefix` only by the Managed policies page (T013 #240); the two identity parameters only by the S3 identities search (T015 #242):
+// the query option, the field table and the page tests' synthetic backend (a fixtures file, so it is not matched as a test by name).
+// The phase 2 parameters (role_name_prefix, virtual_bucket_name_prefix, bucket_prefix) and listBackendOptions name_prefix stay blocked
+// everywhere until T019-T022 add their send points.
+const NAME_PREFIX = /\bname_prefix\b/
+const IDENTITY_PREFIXES = /\b(?:s3_access_key_prefix|azure_account_prefix)\b/
+const PHASE_2_PREFIXES = /\b(?:role_name_prefix|virtual_bucket_name_prefix|bucket_prefix)\b/
+export const NAME_PREFIX_SENDERS = ['src/features/policies/ManagedPolicies.tsx']
+export const IDENTITY_PREFIX_SENDERS = ['src/api/control.ts', 'src/features/identities/identity-search.ts', 'src/features/identities/IdentitiesPage.cleanup.fixtures.tsx']
 const isProduction = (path: string) =>
   /\.(?:ts|tsx|js|jsx|mjs)$/.test(path) && !/\.(?:test|spec|type-test)\.[a-z]+$/.test(path) && !/(?:^|\/)generated\//.test(path) && !path.endsWith('schema.d.ts')
-export function prefixSenders(files: { path: string, source: string }[], allowed: readonly string[] = []): string[] {
-  return files.filter(file => isProduction(file.path) && (allowed.includes(file.path) ? NOT_AUTHORIZED_FOR_SEARCH_SENDERS : PREFIX_PARAMETERS).test(file.source)).map(file => file.path)
+export function prefixSenders(files: { path: string, source: string }[], allowed: { name: readonly string[], identity: readonly string[] } = { name: [], identity: [] }): string[] {
+  return files.filter(file => isProduction(file.path) && ((NAME_PREFIX.test(file.source) && !allowed.name.includes(file.path)) || (IDENTITY_PREFIXES.test(file.source) && !allowed.identity.includes(file.path)) || PHASE_2_PREFIXES.test(file.source))).map(file => file.path)
 }
 
 function sourceFiles(directory: string): { path: string, source: string }[] {
@@ -117,8 +122,8 @@ function sourceFiles(directory: string): { path: string, source: string }[] {
   })
 }
 
-const SEARCH_SENDERS = ['src/features/policies/ManagedPolicies.tsx']
-it('only the listed search features send a prefix parameter (tests and generated files excluded)', () => {
+const SEARCH_SENDERS = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS }
+it('only the listed search features send their own prefix parameter (tests and generated files excluded)', () => {
   expect(prefixSenders(sourceFiles(join(process.cwd(), 'src')), SEARCH_SENDERS)).toEqual([])
 })
 
@@ -127,11 +132,22 @@ it('guard blocks synthetic early enablement', () => {
   const blocked = [
     { path: 'src/features/policies/ManagedPolicies.tsx', source: call('{ limit: 100, name_prefix: term }') },
     { path: 'src/features/roles/RoleDialog.tsx', source: `invokeOperation('listRolePolicyOptions', { parameters: { query: { name_prefix: 'a' } } })` },
-    { path: 'src/api/control.ts', source: `const query = { s3_access_key_prefix: key, limit: 100 }` },
+    { path: 'src/features/identities/IdentitiesPage.tsx', source: `const query = { s3_access_key_prefix: key, limit: 100 }` },
+    { path: 'src/api/other.ts', source: `const query = { name_prefix: key, limit: 100 }` },
     { path: 'src/features/identities/useFind.ts', source: `const q = { ...base, azure_account_prefix: account }` },
     { path: 'src/features/find/url.ts', source: 'fetch(`/admin/policies?name_prefix=${term}`)' },
   ]
   expect(prefixSenders(blocked)).toEqual(blocked.map(file => file.path))
+})
+
+it('guard authorizes by parameter and send point', () => {
+  const identity = `{ s3_access_key_prefix: term, azure_account_prefix: term }`
+  const name = `{ name_prefix: term }`
+  const allowed = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS }
+  expect(prefixSenders([...IDENTITY_PREFIX_SENDERS.map(path => ({ path, source: identity })), ...NAME_PREFIX_SENDERS.map(path => ({ path, source: name }))], allowed)).toEqual([])
+  // Each parameter is blocked at the other feature's send points and everywhere else.
+  expect(prefixSenders([{ path: 'src/api/control.ts', source: name }, { path: NAME_PREFIX_SENDERS[0], source: identity }, { path: 'src/features/roles/RoleDialog.tsx', source: name }], allowed))
+    .toEqual(['src/api/control.ts', NAME_PREFIX_SENDERS[0], 'src/features/roles/RoleDialog.tsx'])
 })
 
 it('guard ignores tests, type tests and generated files but not renamed production files', () => {
@@ -182,10 +198,10 @@ it('describes the phase 2 prefix behaviour on the four operations', () => {
 it('guard blocks production use of the four phase 2 parameters', () => {
   const blocked = ['role_name_prefix', 'virtual_bucket_name_prefix', 'bucket_prefix', 'name_prefix'].map(name => ({ path: `src/features/x/${name}.ts`, source: `const q = { limit: 100, ${name}: term }` }))
   expect(prefixSenders(blocked)).toEqual(blocked.map(file => file.path))
-  // An authorized search sender is authorized for name_prefix only, not for the phase 2 parameters.
+  // An authorized search sender is authorized for its own parameter only, not for the phase 2 parameters.
   const sender = 'src/features/policies/ManagedPolicies.tsx'
-  expect(prefixSenders([{ path: sender, source: '{ name_prefix: term }' }], [sender])).toEqual([])
-  for (const name of ['role_name_prefix', 'virtual_bucket_name_prefix', 'bucket_prefix']) expect(prefixSenders([{ path: sender, source: `{ ${name}: term }` }], [sender])).toEqual([sender])
+  expect(prefixSenders([{ path: sender, source: '{ name_prefix: term }' }], { name: [sender], identity: [] })).toEqual([])
+  for (const name of ['role_name_prefix', 'virtual_bucket_name_prefix', 'bucket_prefix']) expect(prefixSenders([{ path: sender, source: `{ ${name}: term }` }], { name: [sender], identity: IDENTITY_PREFIX_SENDERS })).toEqual([sender])
 })
 
 it('the policy name search is declared exactly as the UI sends it (T013 #240)', () => {
