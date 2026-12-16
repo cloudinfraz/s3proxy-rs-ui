@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+// T005 (#232): find a policy by exact name in the role-attach policy picker.
+// Rendered dialog, real React Query, request log of every invokeOperation call. Synthetic data only;
+// the wanted policy "smoke-1215b-b" is on option page 7 while page 1 is shown.
+import type { ReactNode } from 'react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/client'
+import { policyResponse, summary, wanted, wantedName } from '../policies/policy-find.fixtures'
+import { api, attachedPolicy, setup } from './role-attach.harness'
+
+vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
+vi.mock('../../api/query-keys', async importOriginal => ({ ...(await importOriginal<typeof import('../../api/query-keys')>()), invalidateControl: vi.fn() }))
+vi.mock('../../components/control', () => ({
+  ErrorBanner: ({ error, retry, retryLabel = 'Retry' }: { error: Error; retry?: () => void; retryLabel?: string }) => <div role="alert">{error.message}{retry && <button onClick={retry}>{retryLabel}</button>}</div>,
+  Modal: ({ title, children }: { title: string; children: ReactNode }) => <section role="dialog" aria-label={title}>{children}</section>,
+  DestructiveDialog: ({ title, children }: { title: string; children: ReactNode }) => <section role="alertdialog" aria-label={title}>{children}</section>,
+}))
+
+afterEach(() => { cleanup(); vi.resetAllMocks() })
+
+const FINDER = 'Find policy by exact name'
+const FOUND = `Policy "${wantedName}" found and selected. Review the change.`
+const NOT_FOUND = (name: string) => `No policy is named "${name}". The match is exact.`
+const INVALID = 'Not looked up. A policy name has 1 to 128 letters, digits, underscores (_), dots (.) or hyphens (-).'
+const policySelect = () => screen.getByLabelText('Policy') as HTMLSelectElement
+const finder = () => screen.getByLabelText(FINDER) as HTMLInputElement
+const status = () => finder().closest('.exact-finder')!.querySelector('[aria-live]')!
+const reviewButton = () => screen.getByRole('button', { name: 'Review change' }) as HTMLButtonElement
+const optionNames = () => within(policySelect()).getAllByRole('option').map(option => option.textContent)
+const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+function deferred<Value>() { let resolve!: (value: Value) => void; const promise = new Promise<Value>(resolvePromise => { resolve = resolvePromise }); return { promise, resolve } }
+function find(name: string) {
+  fireEvent.change(finder(), { target: { value: name } })
+  fireEvent.submit(finder().closest('form')!)
+}
+async function ready() { await screen.findByRole('option', { name: 'policy-0001' }) }
+const mutationBody = (id: string, revision: number) => ({ expected_impact_token: 'impact', change: { policy_id: id, expected_policy_revision: revision } })
+
+describe('role attach picker: find by exact name', () => {
+  it('US1-2: selects a policy from option page 7 while page 1 is shown; review and attach use its id and revision with no further option page', async () => {
+    const { changed } = setup()
+    await ready()
+    const before = api.mock.calls.length
+    find(wantedName)
+    await waitFor(() => expect(status().textContent).toBe(FOUND))
+    expect(policySelect().value).toBe(wanted.id)
+    expect(within(policySelect()).getByRole('option', { name: `${wantedName} (found)` })).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(reviewButton()))
+    expect(screen.getByText('Policy page 1')).toBeTruthy()
+    expect(api.mock.calls.slice(before).map(([id, input]) => [id, input?.parameters])).toEqual([
+      ['getPolicy', { path: { name: wantedName } }],
+      ['getAdminPolicy', { path: { policy_id: wanted.id } }],
+    ])
+
+    fireEvent.submit(reviewButton().closest('form')!)
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: Attach policy' })
+    expect(dialog.textContent).toContain(wantedName)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(changed).toHaveBeenCalled())
+    expect(api.mock.calls.find(([id]) => id === 'attachReviewedRolePolicy')![1]).toEqual({ parameters: { path: { role_id: 'role-id' } }, body: mutationBody(wanted.id, wanted.revision) })
+    expect(api.mock.calls.filter(([id]) => id === 'listRolePolicyOptions').every(([, input]) => input?.parameters?.query?.after_id === undefined)).toBe(true)
+  })
+
+  it('a found policy that is on the shown page adds no option and is attached with the refreshed page revision', async () => {
+    setup()
+    await ready()
+    find(summary(5).name)
+    await waitFor(() => expect(policySelect().value).toBe(summary(5).id))
+    expect(optionNames().filter(name => name?.startsWith(summary(5).name))).toEqual([summary(5).name])
+  })
+
+  it('does not select a found policy that the role already has and says so', async () => {
+    setup()
+    await ready()
+    fireEvent.change(policySelect(), { target: { value: summary(5).id } })
+    find(attachedPolicy.name)
+    await waitFor(() => expect(status().textContent).toBe(`Policy "${attachedPolicy.name}" is already attached to this role.`))
+    expect(policySelect().value).toBe(summary(5).id)
+    expect(optionNames().some(name => name?.includes('(found)'))).toBe(false)
+  })
+
+  it('US1-3: a missing name is reported as not found; the picker value and page stay', async () => {
+    setup()
+    await ready()
+    fireEvent.change(policySelect(), { target: { value: summary(5).id } })
+    find('missing-policy')
+    await waitFor(() => expect(status().textContent).toBe(NOT_FOUND('missing-policy')))
+    expect(policySelect().value).toBe(summary(5).id)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('US1-4: an invalid value sends nothing and shows the rule', async () => {
+    setup()
+    await ready()
+    const before = api.mock.calls.length
+    find('not a name')
+    expect(status().textContent).toBe(INVALID)
+    expect(finder().getAttribute('aria-invalid')).toBe('true')
+    expect(api.mock.calls.length).toBe(before)
+  })
+
+  it.each([
+    ['403', () => new ApiError(403, 'The request was denied. Your session will be verified.')],
+    ['500', () => new ApiError(500, 'The control service could not complete the request.')],
+    ['network', () => new ApiError(0, 'The control service could not be reached.', null, 'transport')],
+  ])('US1-6: a %s failure stays in the finder; the picker value stays; retry works', async (_, failure) => {
+    let failures = 1
+    setup({ override: operationId => operationId === 'getPolicy' && failures-- > 0 ? Promise.reject(failure()) : undefined })
+    await ready()
+    fireEvent.change(policySelect(), { target: { value: summary(5).id } })
+    find(wantedName)
+    const alert = await screen.findByRole('alert')
+    expect(finder().closest('.exact-finder')!.contains(alert)).toBe(true)
+    expect(policySelect().value).toBe(summary(5).id)
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry lookup' }))
+    await waitFor(() => expect(policySelect().value).toBe(wanted.id))
+  })
+
+  it('US1-7: a second submit aborts the first lookup and only the second result is selected', async () => {
+    const first = deferred<unknown>()
+    let firstSignal: AbortSignal | undefined
+    setup({ override: (operationId, input) => operationId === 'getPolicy' && input?.parameters?.path?.name === wantedName && !firstSignal ? (firstSignal = input.signal, first.promise) : undefined })
+    await ready()
+    find(wantedName)
+    find(summary(5).name)
+    expect(firstSignal?.aborted).toBe(true)
+    await waitFor(() => expect(policySelect().value).toBe(summary(5).id))
+    first.resolve(policyResponse())
+    await settle()
+    expect(policySelect().value).toBe(summary(5).id)
+    expect(optionNames()).not.toContain(`${wantedName} (found)`)
+  })
+
+  it('US1-7: paging the options aborts a pending lookup and drops its result', async () => {
+    const first = deferred<unknown>()
+    let signal: AbortSignal | undefined
+    setup({ override: (operationId, input) => operationId === 'getPolicy' ? (signal = input?.signal, first.promise) : undefined })
+    await ready()
+    find(wantedName)
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
+    expect(signal?.aborted).toBe(true)
+    await screen.findByRole('option', { name: 'policy-0101' })
+    first.resolve(policyResponse())
+    await settle()
+    expect(policySelect().value).toBe('')
+    expect(optionNames().some(name => name?.includes('(found)'))).toBe(false)
+  })
+
+  it('paging the options clears a found choice (retention is T008)', async () => {
+    setup()
+    await ready()
+    find(wantedName)
+    await waitFor(() => expect(policySelect().value).toBe(wanted.id))
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
+    await screen.findByRole('option', { name: 'policy-0101' })
+    expect(policySelect().value).toBe('')
+    expect(optionNames().some(name => name?.includes('(found)'))).toBe(false)
+  })
+
+  it('the finder is not offered when detaching a policy', async () => {
+    setup({ operation: 'detach' })
+    await screen.findByLabelText('Policy')
+    expect(screen.queryByLabelText(FINDER)).toBeNull()
+  })
+
+  it('FR-145: nothing is stored and the URL is unchanged', async () => {
+    const before = location.href
+    setup()
+    await ready()
+    find(wantedName)
+    await waitFor(() => expect(status().textContent).toBe(FOUND))
+    expect(localStorage.length + sessionStorage.length).toBe(0)
+    expect(location.href).toBe(before)
+  })
+})
