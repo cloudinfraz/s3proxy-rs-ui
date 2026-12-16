@@ -10,7 +10,7 @@ import type { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
 import { createIdentityPayload, updateIdentityPayload } from './payloads'
 import { createDirectMappingPayload, updateDirectMappingPayload } from './direct-mappings'
 import { isNonBlank, isValidCredentialId, mappingCreationPath, requestsVirtualIdentity } from './credential-mapping-workflow'
-import { IndeterminateIdentityError, identityFailure } from './identity-failures'
+import { IndeterminateIdentityError, identityDeleteFailure, identityFailure } from './identity-failures'
 import type { Identity, IdentityAction } from './identity-view'
 import type { BackendChoice } from './use-backend-choice'
 
@@ -22,10 +22,12 @@ type CreatedCredentialMaterial = EphemeralCredentialMaterial & { credentialId: s
  * `useOneTimeCredential` (one state slot) and is only returned as `oneTime` for the page to hand to
  * `EphemeralCredentials`; presentation components never receive it (docs/mutation-lifecycles.md, section 8).
  */
-export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, readinessIdentityId, resetCleanup }: {
+export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, unmappedOnly, readinessIdentityId, resetCleanup }: {
   mutation: ReturnType<typeof useReviewedMutation<never>>
   backend: BackendChoice
   directMappingsOnly: boolean
+  /** "Unmapped virtual only" (US6): a view change is a navigation boundary like Direct. */
+  unmappedOnly: boolean
   readinessIdentityId: string | null
   /** Called at the semantic navigation boundary, before `dismiss()`. */
   resetCleanup: () => void
@@ -68,7 +70,7 @@ export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, rea
   // The mapping flow's own `create`/`return` params and their normalization are deliberately not part of
   // the key. A change invalidates both lifecycles (request generation and credential token) and removes any
   // displayed material before paint. A path change unmounts the page (the shell keys the outlet by pathname).
-  const navigationKey = JSON.stringify([directMappingsOnly, readinessIdentityId])
+  const navigationKey = JSON.stringify([directMappingsOnly, unmappedOnly, readinessIdentityId])
   const boundKey = useRef(navigationKey)
   useLayoutEffect(() => {
     if (boundKey.current === navigationKey) return
@@ -125,7 +127,7 @@ export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, rea
     if (!action || pending) return
     setFormError(null)
     const target = action
-    const operationName = target.kind === 'rotate' ? 'Secret rotation' : target.kind === 'replace' ? 'Identity replacement' : 'Identity update'
+    const operationName = target.kind === 'rotate' ? 'Secret rotation' : target.kind === 'replace' ? 'Identity replacement' : target.kind === 'delete' ? 'Identity delete' : 'Identity update'
     if (target.kind === 'rotate') {
       const token = credential.begin()
       await mutation.submit(() => {
@@ -164,7 +166,7 @@ export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, rea
       void invalidateControl(queryClient)
     }, {
       onSuccess: () => { if (target.kind !== 'replace') dismiss() },
-      toError: failureOf(operationName),
+      toError: target.kind === 'delete' ? identityDeleteFailure : failureOf(operationName),
       isConflict: () => false,
     })
   }

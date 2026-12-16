@@ -62,7 +62,7 @@ test('policy bulk cleanup rechecks then deletes exactly the selected policies in
   await expect(page.getByRole('checkbox', { name: 'Select BuiltInSynthetic for cleanup' })).toHaveCount(0)
   await expect(page.getByRole('checkbox', { name: 'Select CleanupPolicy02 for cleanup' })).toHaveCount(0)
 
-  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await page.getByRole('button', { name: 'Select unattached on this page' }).click()
   await expect(page.getByRole('button', { name: 'Delete selected (4)' })).toBeVisible()
   await page.getByRole('checkbox', { name: 'Select CleanupPolicy05 for cleanup' }).uncheck()
   await expect(page.getByRole('button', { name: 'Delete selected (3)' })).toBeVisible()
@@ -96,7 +96,7 @@ test('page summary is labelled for this page and the other-pages hint follows ne
   await openPolicies(page)
   await expect(page.getByText('4 unattached of 7 policies on this page')).toBeVisible()
   await expect(page.getByText('attached to identities: 1, attached to roles: 1, built in: 1')).toBeVisible()
-  await expect(page.getByText('Up to 20 per run')).toBeVisible()
+  await expect(page.getByText('Up to 20 per run', { exact: true })).toBeVisible()
   await expect(page.getByText('Other pages may contain more unattached policies')).toBeVisible()
   state.verify()
 })
@@ -106,9 +106,10 @@ test('more candidates than the per-run limit: partial-selection notice and an an
   const state = await mockPolicyCleanup(page, many)
   await openPolicies(page)
   await expect(page.getByText('34 unattached of 34 policies on this page')).toBeVisible()
-  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await page.getByRole('button', { name: 'Select unattached on this page' }).click()
   await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
-  await expect(page.getByText('20 of 34 unattached policies on this page selected; select the rest after this run')).toBeVisible()
+  await expect(page.getByText('20 added. 20 of 20 per run selected; 14 more on this page can be selected after this run.')).toBeVisible()
+  await expect(page.getByText('20 selected, limit 20 per run')).toBeVisible()
   const twentyFirst = page.getByRole('checkbox', { name: 'Select CleanupPolicy21 for cleanup' })
   await twentyFirst.check({ force: true }).catch(() => {})
   await expect(twentyFirst).not.toBeChecked()
@@ -123,7 +124,7 @@ test('a page without candidates shows no selection controls', async ({ page }) =
   await openPolicies(page)
   await expect(page.getByText('No unattached policies on this page')).toBeVisible()
   await expect(page.getByText('Other pages may contain more unattached policies')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Select unattached' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Select unattached on this page' })).toHaveCount(0)
   await expect(page.getByRole('checkbox')).toHaveCount(0)
   state.verify()
 })
@@ -131,7 +132,7 @@ test('a page without candidates shows no selection controls', async ({ page }) =
 test('keyboard only: select, open the confirmation, cancel, and focus returns to the trigger', async ({ page }) => {
   const state = await mockPolicyCleanup(page)
   await openPolicies(page)
-  const selectAll = page.getByRole('button', { name: 'Select unattached' })
+  const selectAll = page.getByRole('button', { name: 'Select unattached on this page' })
   await selectAll.focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('button', { name: 'Delete selected (4)' })).toBeVisible()
@@ -160,7 +161,17 @@ test('keyboard only: select, open the confirmation, cancel, and focus returns to
 test('WCAG 2.2: new and selection controls meet target size (2.5.8) and are not obscured when focused (2.4.11)', async ({ page }) => {
   const state = await mockPolicyCleanup(page)
   await openPolicies(page)
-  const controls = [page.getByRole('button', { name: 'Select unattached' }), ...(await page.getByRole('checkbox').all())]
+  // Settle first: rows rendered and the summary shown, then the top bar and the last row hold the same
+  // position over several frames, so no late layout shift can move a control after it is checked.
+  await expect(page.getByText('4 unattached of 7 policies on this page')).toBeVisible()
+  await expect(page.getByRole('checkbox')).toHaveCount(4)
+  await expect.poll(() => page.evaluate(() => new Promise<string>(resolve => {
+    const sample = () => [document.querySelector('.topbar'), document.querySelector('.policy-section')]
+      .map(element => JSON.stringify(element?.getBoundingClientRect())).join('|')
+    const before = sample()
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve(before === sample() ? 'stable' : 'moving'))))
+  })), { message: 'layout settles before controls are measured' }).toBe('stable')
+  const controls = [page.getByRole('button', { name: 'Select unattached on this page' }), ...(await page.getByRole('checkbox').all())]
   // 2.5.8 over every visible target in the policy section (adjacent rows, toolbar, row actions, pagination):
   // a target is at least 24x24 CSS px, or a 24px circle on its center touches no other target (or that target's own circle).
   const violations = await page.locator('.policy-section').evaluate(section => {
@@ -186,7 +197,7 @@ test('WCAG 2.2: new and selection controls meet target size (2.5.8) and are not 
   expect(violations.count).toBeGreaterThan(10)
   expect(violations.found, 'undersized targets without 24px spacing').toEqual([])
   for (const control of controls) {
-    await control.scrollIntoViewIfNeeded()
+    // Focus scrolls natively (as for a keyboard user); no pre-scrolling, so a control left under the sticky bar fails.
     await control.focus()
     const unobscured = await control.evaluate(element => {
       const rect = element.getBoundingClientRect()
@@ -202,7 +213,7 @@ test('a policy missing during a refresh does not reclaim its slot when it return
   const many = Array.from({ length: 34 }, (_, index) => policySummaryFixture(index + 1))
   const state = await mockPolicyCleanup(page, many)
   await openPolicies(page)
-  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await page.getByRole('button', { name: 'Select unattached on this page' }).click()
   state.hide(many[0].id)
   await page.getByRole('button', { name: 'Refresh' }).click()
   await expect(page.getByRole('button', { name: 'Delete selected (19)' })).toBeVisible()
@@ -221,7 +232,7 @@ test('a policy missing during a refresh does not reclaim its slot when it return
 test('US3: a run announces progress, reports already-deleted and no-longer-candidate items, and focuses the result', async ({ page }) => {
   const state = await mockPolicyCleanup(page, rows, null, { recheckGone: new Set([policySummaryFixture(3).id]), attachedAtRecheck: new Set([policySummaryFixture(5).id]) })
   await openPolicies(page)
-  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await page.getByRole('button', { name: 'Select unattached on this page' }).click()
   const trigger = page.getByRole('button', { name: 'Delete selected (4)' })
   await trigger.focus()
   await trigger.click()
@@ -253,7 +264,7 @@ test('US3: a run announces progress, reports already-deleted and no-longer-candi
 test('US3-1/FR-035: keyboard focus stays on the confirm control while progress is held, then lands on the result region or the enabled trigger', async ({ page }) => {
   const state = await mockPolicyCleanup(page, rows, null, { holdDelete: new Set([policySummaryFixture(1).id]), recheckGone: new Set([policySummaryFixture(3).id]) })
   await openPolicies(page)
-  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await page.getByRole('button', { name: 'Select unattached on this page' }).click()
   const trigger = page.getByRole('button', { name: 'Delete selected (4)' })
   await trigger.focus()
   await page.keyboard.press('Enter')
@@ -282,7 +293,7 @@ test('US3-1/FR-035: keyboard focus stays on the confirm control while progress i
 test('FR-038: leaving the page while the first recheck read is in flight sends no delete and no later item', async ({ page }) => {
   const state = await mockPolicyCleanup(page, rows, null, { holdRead: new Set([policySummaryFixture(1).id]) })
   await openPolicies(page)
-  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await page.getByRole('button', { name: 'Select unattached on this page' }).click()
   await page.getByRole('button', { name: 'Delete selected (4)' }).click()
   await page.getByRole('alertdialog', { name: 'Delete unattached policies' }).getByRole('button', { name: 'Delete 4 policies' }).click()
   const path = (index: number) => `/admin/ui/policies/${policySummaryFixture(index).id}`
@@ -293,4 +304,61 @@ test('FR-038: leaving the page while the first recheck read is in flight sends n
   await page.waitForTimeout(350)
   expect(state.log).toEqual(['GET /admin/ui/policies', `GET ${path(1)}`])
   state.verify()
+})
+
+test('009 US4: selection survives paging; one confirmation; ids sent equal ids selected in selection order; no read of off-page policies before the run', async ({ page }) => {
+  const verify = await mockControlApi(page)
+  const first = [policySummaryFixture(1), policySummaryFixture(2), policySummaryFixture(3, { credential_attachment_count: 1 })]
+  const second = [policySummaryFixture(11), policySummaryFixture(12)]
+  const all = [...first, ...second]
+  const cursor = '00000000-0000-4000-8000-000000000777'
+  const log: string[] = []
+  const deleted = new Set<string>()
+  await page.route('**/admin/ui/policies**', route => {
+    const request = route.request()
+    if (!['fetch', 'xhr'].includes(request.resourceType())) return route.fallback()
+    const url = new URL(request.url())
+    log.push(`${request.method()} ${url.pathname}${url.search}`)
+    if (url.pathname === '/admin/ui/policies') {
+      const rows = url.searchParams.get('after_id') === cursor ? second : first
+      return route.fulfill({ json: { items: rows.filter(row => !deleted.has(row.id)), next_after_id: rows === first ? cursor : null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] })
+    }
+    const row = all.find(candidate => url.pathname === `/admin/ui/policies/${candidate.id}`)!
+    if (request.method() === 'GET') return route.fulfill({ json: { policy: row, document: { Version: '2012-10-17', Statement: [] }, impact_token: token(row) } satisfies components['schemas']['AdminPolicyDetail'] })
+    deleted.add(row.id)
+    return route.fulfill({ json: { changed: true, deleted: true, detail: null } satisfies components['schemas']['AdminPolicyMutationResult'] })
+  })
+  await page.goto('/admin/ui/')
+  await navigateTo(page, 'Policies')
+  await page.getByRole('checkbox', { name: `Select ${first[1].name} for cleanup` }).check()
+  await page.getByRole('checkbox', { name: `Select ${first[0].name} for cleanup` }).check()
+  await page.getByRole('button', { name: 'Next policy page' }).click()
+  await expect(page.getByText('Page 2')).toBeVisible()
+  await page.getByRole('checkbox', { name: `Select ${second[1].name} for cleanup` }).check()
+  await expect(page.getByRole('button', { name: 'Delete selected (3)' })).toBeVisible()
+  const selected = page.getByRole('region', { name: 'Selected' })
+  await expect(selected.getByText('3 selected, limit 20 per run')).toBeVisible()
+  await expect(selected.getByRole('listitem')).toHaveText([new RegExp(`^${first[1].name}.*not on this page`), new RegExp(`^${first[0].name}.*not on this page`), new RegExp(`^${second[1].name}`)])
+  await expect(selected.getByText('not on this page')).toHaveCount(2)
+  // WCAG 2.5.8 and 2.4.11 on the new controls: target at least 24x24 CSS px and not covered when focused.
+  for (const control of await selected.getByRole('button').all()) {
+    await control.scrollIntoViewIfNeeded()
+    await control.focus()
+    const result = await control.evaluate(element => {
+      const rect = element.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      return { big: rect.width >= 24 && rect.height >= 24, top: hit === element || element.contains(hit) }
+    })
+    expect(result).toEqual({ big: true, top: true })
+  }
+  expect(log.filter(entry => !entry.startsWith('GET /admin/ui/policies?'))).toEqual([]) // no read of any policy before the run
+  await page.getByRole('button', { name: 'Delete selected (3)' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete unattached policies' })
+  await expect(dialog.getByText('Each policy is rechecked immediately before it is deleted.')).toBeVisible()
+  await expect(dialog.getByRole('listitem')).toHaveText([new RegExp(`^${first[1].name}`), new RegExp(`^${first[0].name}`), new RegExp(`^${second[1].name}`)])
+  await dialog.getByRole('button', { name: 'Delete 3 policies' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'deleted' })).toContainText('3 deleted, 0 failed, 0 need verification')
+  const mutations = log.filter(entry => !entry.includes('/admin/ui/policies?') && entry !== 'GET /admin/ui/policies/cleanup-summary')
+  expect(mutations).toEqual([first[1], first[0], second[1]].flatMap(row => [`GET /admin/ui/policies/${row.id}`, `DELETE /admin/ui/policies/${row.id}`]))
+  verify()
 })

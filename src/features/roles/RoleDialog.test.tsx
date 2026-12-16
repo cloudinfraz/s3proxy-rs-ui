@@ -126,9 +126,9 @@ describe('RoleDialog', () => {
     const changed = vi.fn()
     render(<RoleDialog operation="attach" initial={detail} limits={limits} close={close} changed={changed} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
-    expect(screen.getByText('Policy page 2')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Previous policy page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
+    expect(screen.getByText('Policy option page 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Previous policy options page' }))
     fireEvent.change(screen.getByLabelText('Policy'), { target: { value: policy.id } })
     fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
     expect(await screen.findByText('ReadOnly')).toBeTruthy()
@@ -180,7 +180,7 @@ describe('RoleDialog cross-page resource owner selection', () => {
     const view = render(<RoleDialog operation="create" limits={limits} close={vi.fn()} changed={vi.fn()} />)
     const select = screen.getByLabelText('Resource owner') as HTMLSelectElement
     fireEvent.change(select, { target: { value: credentialId } })
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
     expect(select.value).toBe(credentialId)
     expect(label(select)).toBe('OWNER_KEY')
     details[credentialId] = ready(identity)
@@ -194,7 +194,7 @@ describe('RoleDialog cross-page resource owner selection', () => {
     const view = render(<RoleDialog operation="create" limits={limits} close={vi.fn()} changed={vi.fn()} />)
     const select = screen.getByLabelText('Resource owner') as HTMLSelectElement
     fireEvent.change(select, { target: { value: credentialId } })
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
     fireEvent.change(select, { target: { value: other.credential_id } })
     details[credentialId] = ready(identity)
     view.rerender(<RoleDialog operation="create" limits={limits} close={vi.fn()} changed={vi.fn()} />)

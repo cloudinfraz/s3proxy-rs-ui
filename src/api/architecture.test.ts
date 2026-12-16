@@ -26,8 +26,12 @@ describe('API architecture boundary', () => {
   it('maps every literal operation invocation to generated OpenAPI metadata', () => {
     const operationIds = contents.flatMap(file => [...file.source.matchAll(/invokeOperation\(['"]([^'"]+)['"]/g)].map(match => match[1]))
     const unknown = operationIds.filter(operationId => !(operationId in operationMetadata))
-    expect(operationIds).toHaveLength(74)
-    expect(new Set(operationIds).size).toBe(64)
+    // US4 (#191): +1 invocation and +1 operation id, getAdminPolicyCleanupSummary on Managed policies.
+    // 009 T004-T006: +4 invocations and +1 operation id (the exact finder lookups): getCredential, and one more call each of
+    // getIdentityProjection, getBackendProjection and getAdminDirectBucketPolicy (already invoked elsewhere).
+    // US6 (#195): +1 invocation and +1 operation id, getAdminIdentityCleanupSummary on S3 identities.
+    expect(operationIds).toHaveLength(82)
+    expect(new Set(operationIds).size).toBe(68)
     expect(unknown).toEqual([])
   })
 

@@ -1,13 +1,28 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { components } from '../../src/api/schema'
 import { accessibilityTags } from '../config/playwright.accessibility.config'
-import { mockControlApi } from '../mocked/control-fixtures'
+import { mockControlApi, mockPolicyLookup } from '../mocked/control-fixtures'
 
 async function expectNoBlockingViolations(page: Page) {
   const results = await new AxeBuilder({ page }).withTags([...accessibilityTags]).analyze()
   const violations = results.violations.filter(violation => violation.impact === 'serious' || violation.impact === 'critical')
   expect(violations, violations.map(violation => `${violation.id}: ${violation.help}`).join('\n')).toEqual([])
+}
+
+/** WCAG 2.2 SC 2.4.11 (focus not obscured) and SC 2.5.8 (target size minimum 24 by 24 CSS px), checked explicitly. */
+async function expectFocusVisibleAndTargetSize(control: Locator) {
+  await expect(control).toBeFocused()
+  const box = await control.boundingBox()
+  expect(box).not.toBeNull()
+  expect(box!.width).toBeGreaterThanOrEqual(24)
+  expect(box!.height).toBeGreaterThanOrEqual(24)
+  const unobscured = await control.evaluate(element => {
+    const rect = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    return rect.top >= 0 && rect.bottom <= window.innerHeight && hit !== null && (hit === element || element.contains(hit))
+  })
+  expect(unobscured).toBe(true)
 }
 
 test('login is accessible', async ({ page }) => {
@@ -65,9 +80,28 @@ test('policy cleanup summary, selection and confirmation are accessible', async 
   await page.goto('/admin/ui/')
   await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
   await expect(page.getByText('1 unattached of 1 policies on this page')).toBeVisible()
-  await page.getByRole('button', { name: 'Select unattached' }).click()
+  await page.getByRole('button', { name: 'Select unattached on this page' }).click()
   await expect(page.getByRole('button', { name: 'Delete selected (1)' })).toBeVisible()
   await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Delete selected (1)' }).click()
+  await expect(page.getByRole('alertdialog', { name: 'Delete unattached policies' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  verifyRequests()
+})
+
+test('policy "Unattached only" view with a truncated server total is accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.route('**/admin/ui/policies/cleanup-summary', route => route.fulfill({ json: { unattached_deletable_count: 10000, truncated: true, count_limit: 10000, evaluated_at: '2026-12-15T14:02:00Z' } satisfies components['schemas']['AdminPolicyCleanupSummary'] }))
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  await expect(page.getByText('1 unattached of 1 policies on this page')).toBeVisible()
+  const views = page.getByRole('group', { name: 'Managed policy view' })
+  await views.getByRole('button', { name: 'Unattached only' }).click()
+  await expect(views.getByRole('button', { name: 'Unattached only' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.cleanup-total')).toContainText('more than 10000 unattached policies, as of')
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Select unattached on this page' }).click()
   await page.getByRole('button', { name: 'Delete selected (1)' }).click()
   await expect(page.getByRole('alertdialog', { name: 'Delete unattached policies' })).toBeVisible()
   await expectNoBlockingViolations(page)
@@ -89,7 +123,7 @@ test('identity cleanup summary, selection and confirmation are accessible', asyn
   await page.goto('/admin/ui/credentials')
   await expect(page.getByText('1 cleanup candidates of 1 identities on this page')).toBeVisible()
   await expect(page.getByText('Other pages may contain more cleanup candidates')).toBeVisible()
-  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await page.getByRole('button', { name: 'Select listed candidates on this page' }).click()
   await expect(page.getByRole('button', { name: 'Delete selected (1)' })).toBeVisible()
   await expectNoBlockingViolations(page)
   await page.getByRole('button', { name: 'Delete selected (1)' }).click()
@@ -98,5 +132,164 @@ test('identity cleanup summary, selection and confirmation are accessible', asyn
   await expect(page.getByRole('button', { name: 'Delete 1 identities' })).toBeEnabled()
   await expectNoBlockingViolations(page)
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  verifyRequests()
+})
+
+test('identity "Unmapped virtual only" view with a truncated server total is accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const base = { credential_id: '00000000-0000-4000-8000-000000000201', s3_access_key: 'unmapped-a11y', azure_account: 'fixtureaccount', access_mode: 'virtual' as const, use_managed_identity: true, versioning_enabled: false, default_backend_id: null, enabled: true, virtual_bucket_count: 0, policy_attachment_count: 0 }
+  await page.route('**/admin/ui/identity-pages?*', route => route.fulfill({ json: { items: [base], next_after_id: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['IdentityProjectionPage'] }))
+  await page.route('**/admin/ui/identities/cleanup-summary', route => route.fulfill({ json: { unmapped_virtual_count: 10000, truncated: true, count_limit: 10000, evaluated_at: '2026-12-16T10:00:00Z' } satisfies components['schemas']['AdminIdentityCleanupSummary'] }))
+  await page.goto('/admin/ui/credentials')
+  await expect(page.getByText('1 cleanup candidates of 1 identities on this page')).toBeVisible()
+  await page.locator('.identity-view-filter select').selectOption('unmapped')
+  await expect(page.locator('.cleanup-total')).toContainText('more than 10000 unmapped virtual identities, as of')
+  await expectNoBlockingViolations(page)
+  await page.getByRole('button', { name: 'Select listed candidates on this page' }).click()
+  await expectNoBlockingViolations(page)
+  verifyRequests()
+})
+
+test('managed policy exact finder is accessible in every state', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const found = { id: '00000000-0000-4000-8000-000000000001', name: 'fixture-policy', document: { Version: '2012-10-17', Statement: [] }, description: null, created_at: '2026-09-05T00:00:00Z', updated_at: '2026-09-05T00:00:00Z' } satisfies components['schemas']['PolicyResponse']
+  const detail = { policy: { id: found.id, name: found.name, description: null, revision: 0, built_in: false, deletable: true, credential_attachment_count: 0, role_attachment_count: 0, updated_at: found.updated_at }, document: found.document, impact_token: 'a'.repeat(64) } satisfies components['schemas']['AdminPolicyDetail']
+  await page.route('**/admin/policies/*', route => route.request().method() !== 'GET' ? route.fallback()
+    : new URL(route.request().url()).pathname === '/admin/policies/fixture-policy' ? route.fulfill({ json: found })
+      : route.fulfill({ status: 404, json: { code: 'NotFound', message: 'not found' } }))
+  await page.route(`**/admin/ui/policies/${found.id}`, route => route.request().method() === 'GET' ? route.fulfill({ json: detail }) : route.fallback())
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  const finder = page.getByLabel('Find policy by exact name')
+  await expect(finder).toBeVisible()
+  await expectNoBlockingViolations(page)
+
+  await finder.focus()
+  await expectFocusVisibleAndTargetSize(finder)
+  await page.keyboard.press('Tab')
+  await expectFocusVisibleAndTargetSize(page.getByRole('button', { name: 'Find', exact: true }))
+
+  await finder.fill('not a name')
+  await finder.press('Enter')
+  await expect(finder).toHaveAttribute('aria-invalid', 'true')
+  await expectNoBlockingViolations(page)
+
+  await finder.fill('missing-policy')
+  await finder.press('Enter')
+  await expect(page.getByText('No policy is named "missing-policy". The match is exact.')).toBeVisible()
+  await expectNoBlockingViolations(page)
+
+  await finder.fill('fixture-policy')
+  await finder.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'fixture-policy' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  verifyRequests()
+})
+
+test('identity-attach policy finder and option paging text are accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const fixtureId = '00000000-0000-4000-8000-000000000001'
+  const policy = { id: fixtureId, name: 'fixture-policy', description: null, revision: 0, built_in: false, deletable: true, credential_attachment_count: 0, role_attachment_count: 0, updated_at: '2026-09-05T00:00:00Z' } satisfies components['schemas']['AdminPolicySummary']
+  await mockPolicyLookup(page, [policy])
+  await page.route(`**/admin/ui/identities/${fixtureId}/policies?*`, route => route.fulfill({ json: {
+    credential_id: fixtureId, credential_revision: 1, items: [], next_after_id: null, impact_token: 'a'.repeat(64), default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['AdminIdentityPolicyPage'] }))
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  await page.getByRole('tab', { name: 'Identity attachments' }).click()
+  const region = page.getByRole('region', { name: 'Identity attachments' })
+  await region.getByRole('combobox').first().selectOption(fixtureId)
+  await expect(region.getByText('Policies 1–1, ordered by id (not by name).')).toBeVisible()
+  await expectNoBlockingViolations(page)
+
+  const finder = region.getByLabel('Find policy by exact name')
+  await finder.focus()
+  await expectFocusVisibleAndTargetSize(finder)
+  await finder.fill('missing-policy')
+  await finder.press('Enter')
+  await expect(region.getByText('No policy is named "missing-policy". The match is exact.')).toBeVisible()
+  await expectNoBlockingViolations(page)
+
+  await finder.fill('fixture-policy')
+  await finder.press('Enter')
+  const review = region.getByRole('button', { name: 'Review attachment' })
+  await expect(review).toBeFocused()
+  await expectFocusVisibleAndTargetSize(review)
+  await expectNoBlockingViolations(page)
+  verifyRequests()
+})
+
+test('complete-list filters on Azure backends and Admin keys are accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.goto('/admin/ui/')
+  for (const [section, label, noun, term, other] of [['Azure backends', 'Filter backends', 'backends', 'fixture', 'zzz'], ['Admin keys', 'Filter API keys', 'API keys', 'fixture', 'zzz']]) {
+    await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: section, exact: true }).click()
+    const filter = page.getByLabel(label)
+    await filter.focus()
+    await expectFocusVisibleAndTargetSize(filter)
+    await expectNoBlockingViolations(page)
+    await filter.fill(term)
+    await expect(page.getByText(`1 of 1 ${noun} shown`)).toBeVisible()
+    await expectNoBlockingViolations(page)
+    await filter.fill(other)
+    await expect(page.getByText(`No ${noun} match "${other}"`)).toBeVisible()
+    const clear = page.getByRole('button', { name: 'Clear filter' })
+    await expectNoBlockingViolations(page)
+    await clear.focus()
+    await expectFocusVisibleAndTargetSize(clear)
+  }
+  verifyRequests()
+})
+
+test('009 PR 2 finders (S3 identities, backend picker, direct bucket policies) are accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const fixtureId = '00000000-0000-4000-8000-000000000001'
+  const bucket = 'fixture-bucket-policy'
+  await page.route('**/admin/credentials/fixture-access', route => route.fulfill({ json: { access_mode: 'direct', azure_account: 'fixtureaccount', credential_id: fixtureId, credential_scope: null, default_backend_id: null, s3_access_key: 'fixture-access', use_managed_identity: true, versioning_enabled: false } satisfies components['schemas']['CredentialDetail'] }))
+  await page.route('**/admin/credentials/missing-key', route => route.fulfill({ status: 404, json: { code: 'NotFound', message: 'No credential' } }))
+  await page.route('**/admin/ui/policies', route => route.fulfill({ json: { items: [], next_after_id: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] }))
+  await page.route(url => url.pathname === '/admin/ui/bucket-policies', route => route.fulfill({ json: { items: [], next_after_key: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminBucketPolicyPage'] }))
+  await page.route(`**/admin/ui/bucket-policies/direct/${bucket}`, route => route.fulfill({ json: { policy: { scope: { kind: 'direct', bucket }, revision: 1, updated_at: '2026-09-05T00:00:00Z', review_token: 'd'.repeat(64) }, document: { Version: '2012-10-17', Statement: [] } } satisfies components['schemas']['AdminBucketPolicyDetail'] }))
+  await page.goto('/admin/ui/')
+  const nav = page.getByRole('navigation', { name: 'Control navigation' })
+
+  // S3 identities: the finder, a not-found status, then the details of the found identity.
+  await nav.getByRole('link', { name: 'S3 identities', exact: true }).click()
+  const identityFinder = page.getByLabel('Find identity by exact access key')
+  await identityFinder.focus()
+  await expectFocusVisibleAndTargetSize(identityFinder)
+  await identityFinder.fill('missing-key')
+  await identityFinder.press('Enter')
+  await expect(page.getByText('No identity has the access key "missing-key". The match is exact.')).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await identityFinder.fill('fixture-access')
+  await identityFinder.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Identity details' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await page.keyboard.press('Escape')
+
+  // The backend finder inside the create identity dialog.
+  await page.getByRole('button', { name: 'Create identity', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create S3 identity' })
+  const backendFinder = dialog.getByLabel('Find backend by exact name')
+  await backendFinder.focus()
+  await expectFocusVisibleAndTargetSize(backendFinder)
+  await backendFinder.fill('')
+  await backendFinder.press('Enter')
+  await expect(dialog.getByText('Not looked up. Enter the name exactly as shown')).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+  // Bucket policies: the direct bucket finder and the opened detail.
+  await nav.getByRole('link', { name: 'Policies', exact: true }).click()
+  await page.getByRole('tab', { name: 'Bucket policies' }).click()
+  const bucketFinder = page.getByLabel('Find by exact bucket name')
+  await bucketFinder.focus()
+  await expectFocusVisibleAndTargetSize(bucketFinder)
+  await expectNoBlockingViolations(page)
+  await bucketFinder.fill(bucket)
+  await bucketFinder.press('Enter')
+  await expect(page.getByRole('dialog', { name: `Direct global bucket: ${bucket}` })).toBeVisible()
+  await expectNoBlockingViolations(page)
   verifyRequests()
 })

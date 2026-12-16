@@ -678,6 +678,17 @@ export const operationMetadata = {
       }
     ]
   },
+  "getAdminIdentityCleanupSummary": {
+    "method": "GET",
+    "path": "/admin/ui/identities/cleanup-summary",
+    "responseBudget": "object",
+    "successes": [
+      {
+        "status": 200,
+        "kind": "json"
+      }
+    ]
+  },
   "deleteReviewedAdminIdentity": {
     "method": "DELETE",
     "path": "/admin/ui/identities/{credential_id}",

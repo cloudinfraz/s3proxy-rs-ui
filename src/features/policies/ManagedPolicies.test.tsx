@@ -69,7 +69,7 @@ describe('ManagedPolicies', () => {
     })
     renderView()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Select unattached' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Select unattached on this page' }))
     expect(screen.getByRole('checkbox', { name: 'Select ReadOnly for cleanup' })).toHaveProperty('checked', true)
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
     const dialog = screen.getByRole('alertdialog', { name: 'Delete unattached policies' })
@@ -325,7 +325,26 @@ describe('ManagedPolicies mutation lifecycle', () => {
     expect(secondPageCalls).toHaveLength(2)
   })
 
-  it('advances only with the server cursor, clears the cleanup selection, and returns to page one after a create', async () => {
+  it('requests list pages with limit 100 and the server cursor only, and opens a detail with exactly one getAdminPolicy (MNC-F1, MNC-F8)', async () => {
+    vi.mocked(api).mockImplementation(async (operationId, input) => {
+      if (operationId === 'listAdminPolicies') return (input?.parameters?.query?.after_id ? { items: [{ ...summary, id: 'second-id', name: 'SecondPolicy' }], next_after_id: null, max_page_size: 100 } : { items: [summary], next_after_id: 'cursor-2', max_page_size: 100 }) as never
+      if (operationId === 'getAdminPolicy') return { ...detail, policy: { ...summary, id: 'second-id', name: 'SecondPolicy' } } as never
+      throw new Error('unexpected request')
+    })
+    renderView()
+    await screen.findByRole('button', { name: 'View ReadOnly' })
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View SecondPolicy' }))
+    expect(await screen.findByRole('dialog', { name: 'SecondPolicy' })).toBeTruthy()
+    await screen.findByText('second-id')
+    expect(api.mock.calls.map(([id, input]) => [id, input?.parameters])).toEqual([
+      ['listAdminPolicies', { query: { limit: 100, after_id: undefined } }],
+      ['listAdminPolicies', { query: { limit: 100, after_id: 'cursor-2' } }],
+      ['getAdminPolicy', { path: { policy_id: 'second-id' } }],
+    ])
+  })
+
+  it('advances only with the server cursor, keeps the cleanup selection across the page change (009 US4-1; was: cleared), and returns to page one after a create', async () => {
     vi.mocked(api).mockImplementation(async (operationId, input) => {
       if (operationId === 'listAdminPolicies') return (input?.parameters?.query?.after_id ? { items: [], next_after_id: null, max_page_size: 100 } : { items: [{ ...summary, credential_attachment_count: 0 }], next_after_id: 'cursor-2', max_page_size: 100 }) as never
       if (operationId === 'validateAdminPolicyDraft') return validation as never
@@ -334,14 +353,14 @@ describe('ManagedPolicies mutation lifecycle', () => {
     })
     renderView()
     await screen.findByText('Page 1')
-    const selectCleanup = await screen.findByRole('button', { name: 'Select unattached' })
+    const selectCleanup = await screen.findByRole('button', { name: 'Select unattached on this page' })
     fireEvent.click(selectCleanup)
     expect(screen.getByRole('button', { name: /Delete selected \(1\)/ })).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: 'Next policy page' }))
     await screen.findByText('Page 2')
     expect(api).toHaveBeenCalledWith('listAdminPolicies', expect.objectContaining({ parameters: { query: { limit: 100, after_id: 'cursor-2' } } }))
     expect((screen.getByRole('button', { name: 'Next policy page' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: /Delete selected \(0\)/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Delete selected \(1\)/ })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Create policy/ }))
     fireEvent.change(screen.getByLabelText('Policy name'), { target: { value: 'NewPolicy' } })
     fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)

@@ -186,10 +186,32 @@ describe('VirtualMappingsPage', () => {
     const select = screen.getByLabelText('Identity') as HTMLSelectElement
     fireEvent.change(select, { target: { value: 'identity-id' } })
     expect(select.value).toBe('identity-id')
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
     expect(select.value).toBe('identity-id')
-    fireEvent.click(screen.getByRole('button', { name: 'Previous identity page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Previous identity options page' }))
     expect(select.value).toBe('identity-id')
+  })
+
+  it('states the identity range and declared id order, and its first option does not claim completeness (009 T007)', () => {
+    identityOptionsQuery = state({ items: [identity], next_after_id: 'identity-id', default_page_size: 100, max_page_size: 200 })
+    renderPage()
+
+    fireEvent.click(screen.getByRole('button', { name: /add bucket routing/i }))
+    expect(screen.getByText('Identities 1–1, ordered by id (not by access key). More on the next page.')).toBeTruthy()
+    expect((screen.getByLabelText('Identity') as HTMLSelectElement).options[0].textContent).toBe('Select virtual identity (this page)')
+  })
+
+  it('states the backend range while the backend override is enabled and hides it while the override is disabled (009 T007, US2-4)', () => {
+    const backendRange = 'Backends 1–1, in server order (the contract does not state the order).'
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: /add bucket routing/i }))
+    expect(screen.getByText(backendRange)).toBeTruthy()
+    cleanup()
+    capabilitiesQuery = state({ ...capabilities, backend_routing_enabled: false })
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: /add bucket routing/i }))
+    expect((screen.getByLabelText('Backend override') as HTMLSelectElement).disabled).toBe(true)
+    expect(screen.queryByText(backendRange)).toBeNull()
   })
 
   describe('identity paging while the cross-page owner detail is loading', () => {
@@ -215,18 +237,18 @@ describe('VirtualMappingsPage', () => {
       fireEvent.click(screen.getByRole('button', { name: /add bucket routing/i }))
       const select = screen.getByLabelText('Identity') as HTMLSelectElement
       fireEvent.change(select, { target: { value: 'identity-id' } })
-      fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
       if (direction === 'Previous') {
         details['other-id'] = state<Schema['IdentityProjection']>(undefined, { isPending: true, isFetching: true })
         fireEvent.change(select, { target: { value: 'other-id' } })
-        fireEvent.click(screen.getByRole('button', { name: 'Previous identity page' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Previous identity options page' }))
       }
       return { view, select }
     }
 
     it('keeps the selected option visible before the detail response arrives', () => {
       const { view, select } = openAndPage()
-      expect(screen.getByText('Identity page 2')).toBeTruthy()
+      expect(screen.getByText('Identity option page 2')).toBeTruthy()
       expect(select.value).toBe('identity-id')
       expect(selectedOption(select)).toBe('virtual-owner')
       details['identity-id'] = state(identity)
@@ -247,7 +269,7 @@ describe('VirtualMappingsPage', () => {
 
     it('keeps the selected option visible when paging back while detail loads', () => {
       const { select } = openAndPage('Previous')
-      expect(screen.getByText('Identity page 1')).toBeTruthy()
+      expect(screen.getByText('Identity option page 1')).toBeTruthy()
       expect(select.value).toBe('other-id')
       expect(selectedOption(select)).toBe('other-owner')
     })

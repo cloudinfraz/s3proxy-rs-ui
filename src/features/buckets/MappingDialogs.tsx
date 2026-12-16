@@ -1,5 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query'
+import type { Schema } from '../../api/control'
+import { controlKeys } from '../../api/query-keys'
 import { DestructiveDialog, ErrorBanner, Modal } from '../../components/control'
+import BackendFinder from '../backends/BackendFinder'
 import { BackendSelectorPagination, type useBackendSelectorPage } from '../backends/backend-selector'
+import IdentityFinder from '../identities/IdentityFinder'
 import { IdentitySelectorPagination, type useIdentitySelectorPage } from '../identities/identity-selector'
 import { effectiveTarget, mappingDraft, type MappingDraft, type RoutingContext } from './routing'
 import type { MappingForm } from './use-mapping-form'
@@ -12,6 +17,13 @@ function target(value: MappingDraft, currentContext: RoutingContext | null) {
   return `${result.source}: ${result.account || 'Unavailable'} / ${value.container || 'Not set'}${result.blocked ? ` (${result.blocked})` : ''}`
 }
 
+/** Bucket routing owners are enabled virtual identities (the picker lists `access_mode=virtual` and disables disabled ones). */
+function mappingOwnerRefusal(identity: Schema['IdentityProjection']) {
+  if (identity.access_mode !== 'virtual') return `Identity "${identity.s3_access_key}" is a direct identity. Bucket routing owners must be virtual identities.`
+  if (!identity.enabled) return `Identity "${identity.s3_access_key}" is disabled and cannot be chosen as the owner.`
+  return null
+}
+
 export default function MappingDialogs({ form, routing, workflow, identitySelector, backendSelector }: {
   form: MappingForm
   routing: MappingRouting
@@ -19,6 +31,7 @@ export default function MappingDialogs({ form, routing, workflow, identitySelect
   identitySelector: ReturnType<typeof useIdentitySelectorPage>
   backendSelector: ReturnType<typeof useBackendSelectorPage>
 }) {
+  const client = useQueryClient()
   const { operation, selected, draft, update } = form
   const { pending, stale, error, review, dismiss } = workflow
   const { capabilities, owner, backendQuery, context } = routing
@@ -33,10 +46,12 @@ export default function MappingDialogs({ form, routing, workflow, identitySelect
         : (operation === 'create' || (operation === 'edit' && selected)) && !review ? <form className="operation-form" onSubmit={event => { void workflow.prepare(event) }}>
           <label>S3 bucket<input required value={draft.alias} readOnly={Boolean(selected)} onChange={event => update('alias', event.target.value)} /></label>
           <label>Azure container<input required value={draft.container} onChange={event => update('container', event.target.value)} /></label>
-          <label>Identity<select required disabled={Boolean(selected)} value={draft.owner} onChange={event => { update('owner', event.target.value); form.setKnownOwner(ownerOptions.find(item => item.credential_id === event.target.value) ?? null) }}><option value="">Select virtual identity</option>{ownerOption && !ownerOptions.some(item => item.credential_id === ownerOption.credential_id) && <option value={ownerOption.credential_id} disabled={!ownerOption.enabled}>{ownerOption.s3_access_key}{!ownerOption.enabled ? ' (disabled)' : ''}</option>}{ownerOptions.map(item => <option key={item.credential_id} value={item.credential_id} disabled={!item.enabled}>{item.s3_access_key}{!item.enabled ? ' (disabled)' : ''}</option>)}</select></label>
-          {!selected && <IdentitySelectorPagination page={identitySelector.page} pending={identitySelector.query.isFetching} canPrevious={identitySelector.canPrevious} canNext={identitySelector.canNext} previous={identitySelector.previous} next={identitySelector.next} />}
+          <label>Identity<select required disabled={Boolean(selected)} value={draft.owner} onChange={event => { update('owner', event.target.value); form.setKnownOwner(ownerOptions.find(item => item.credential_id === event.target.value) ?? null) }}><option value="">Select virtual identity (this page)</option>{ownerOption && !ownerOptions.some(item => item.credential_id === ownerOption.credential_id) && <option value={ownerOption.credential_id} disabled={!ownerOption.enabled}>{ownerOption.s3_access_key}{!ownerOption.enabled ? ' (disabled)' : ''}</option>}{ownerOptions.map(item => <option key={item.credential_id} value={item.credential_id} disabled={!item.enabled}>{item.s3_access_key}{!item.enabled ? ' (disabled)' : ''}</option>)}</select></label>
+          {!selected && <IdentityFinder inForm choose={identity => { client.setQueryData(controlKeys.detail('identities', identity.credential_id!), identity); update('owner', identity.credential_id!); form.setKnownOwner(identity) }} refuse={mappingOwnerRefusal} />}
+          {!selected && <IdentitySelectorPagination selector={identitySelector} pending={identitySelector.query.isFetching} />}
           <label>Backend override<select value={draft.backend} disabled={!capabilities.data?.backend_routing_enabled} onChange={event => update('backend', event.target.value)}><option value="">Inherit identity default</option>{backendQuery.data && !backendOptions.some(item => item.id === backendQuery.data?.id) && <option value={backendQuery.data.id} disabled={!backendQuery.data.enabled}>{backendQuery.data.name} / {backendQuery.data.azure_account}{!backendQuery.data.enabled ? ' (disabled)' : ''}</option>}{backendOptions.map(item => <option key={item.id} value={item.id} disabled={!item.enabled || !capabilities.data?.usable_registry_auth_modes.includes(item.auth_mode)}>{item.name} / {item.azure_account}{!item.enabled ? ' (disabled)' : ''}</option>)}</select></label>
-          <BackendSelectorPagination page={backendSelector.page} pending={backendSelector.query.isFetching} canPrevious={backendSelector.canPrevious} canNext={backendSelector.canNext} previous={backendSelector.previous} next={backendSelector.next} />
+          {capabilities.data?.backend_routing_enabled && <BackendFinder choose={id => update('backend', id)} usableAuthModes={capabilities.data.usable_registry_auth_modes} />}
+          <BackendSelectorPagination selector={backendSelector} pending={backendSelector.query.isFetching} disabled={!capabilities.data?.backend_routing_enabled} />
           <label>Endpoint prefix<input value={draft.prefix} onChange={event => update('prefix', event.target.value)} /></label>
           {selected && <label className="checkbox-field"><input type="checkbox" checked={draft.enabled} onChange={event => update('enabled', event.target.checked)} /> Enabled</label>}
           <p className="mapping-target">{target(draft, context)}</p>

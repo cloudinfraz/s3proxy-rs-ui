@@ -1,5 +1,6 @@
 import type { FormEvent } from 'react'
 import { DestructiveDialog, ErrorBanner, Modal, RefreshButton } from '../../components/control'
+import BackendFinder from '../backends/BackendFinder'
 import { BackendSelectorPagination, useBackendSelectorPage } from '../backends/backend-selector'
 import { directMappingRemovalDescription } from './direct-mappings'
 import { dependencyCounts, type Identity, type IdentityAction } from './identity-view'
@@ -13,7 +14,8 @@ function BackendField({ emptyLabel, choice, selector }: { emptyLabel: string; ch
   const options: ReturnType<typeof identityBackendOptions> = choice.options
   return <>
     <label>Default backend<select name="default_backend_id" value={choice.selectedBackendId} onChange={event => choice.setSelectedBackendId(event.target.value)}><option value="">{emptyLabel}</option>{options.map(backend => <option key={backend.id} value={backend.id} disabled={backend.disabled}>{backend.label}</option>)}</select></label>
-    <BackendSelectorPagination page={selector.page} pending={selector.query.isFetching} canPrevious={selector.canPrevious} canNext={selector.canNext} previous={selector.previous} next={selector.next} />
+    <BackendFinder choose={choice.setSelectedBackendId} />
+    <BackendSelectorPagination selector={selector} pending={selector.query.isFetching} />
   </>
 }
 

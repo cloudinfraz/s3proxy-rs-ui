@@ -145,3 +145,27 @@ export function policySummaryFixture(index: number, overrides: Partial<component
     ...overrides,
   }
 }
+
+/** The `getPolicy` body (PolicyResponse) for a synthetic summary: no revision, includes the document. */
+export function policyResponseFixture(summary: components['schemas']['AdminPolicySummary']): components['schemas']['PolicyResponse'] {
+  return { id: summary.id, name: summary.name, description: summary.description ?? null, document: { Version: '2012-10-17', Statement: [] }, created_at: timestamp, updated_at: summary.updated_at }
+}
+
+/**
+ * Exact policy lookup fixtures: `getPolicy` (GET /admin/policies/{name}, 404 through `default` when absent)
+ * and the existing detail read `getAdminPolicy` (GET /admin/ui/policies/{id}) for the given synthetic policies.
+ */
+export async function mockPolicyLookup(page: Page, policies: components['schemas']['AdminPolicySummary'][]) {
+  await page.route('**/admin/policies/*', route => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const name = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '')
+    const found = policies.find(policy => policy.name === name)
+    return found ? route.fulfill({ json: policyResponseFixture(found) }) : route.fulfill({ status: 404, json: { code: 'NotFound', message: 'Policy not found' } })
+  })
+  await page.route('**/admin/ui/policies/*', route => {
+    const id = new URL(route.request().url()).pathname.split('/').pop()
+    const found = policies.find(policy => policy.id === id)
+    if (route.request().method() !== 'GET' || !found) return route.fallback()
+    return route.fulfill({ json: { policy: found, document: { Version: '2012-10-17', Statement: [] }, impact_token: 'e'.repeat(64) } satisfies components['schemas']['AdminPolicyDetail'] })
+  })
+}

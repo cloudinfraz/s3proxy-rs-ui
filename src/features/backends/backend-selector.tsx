@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { controlQueries } from '../../api/control'
+import { backendOptionPageSize, controlQueries } from '../../api/control'
+import { PickerPager, PickerPagingText, serverOrder } from '../find/picker-paging'
 import { useCursorHistory } from '../lifecycle/use-cursor-history'
 
 export function useBackendSelectorPage(enabled = true) {
@@ -16,17 +16,11 @@ export function useBackendSelectorPage(enabled = true) {
   }
 }
 
-export function BackendSelectorPagination({ page, pending, canPrevious, canNext, previous, next }: {
-  page: number
-  pending: boolean
-  canPrevious: boolean
-  canNext: boolean
-  previous: () => void
-  next: () => void
-}) {
-  return <div className="role-pagination">
-    <button type="button" className="icon-button" aria-label="Previous backend page" title="Previous backend page" disabled={!canPrevious || pending} onClick={previous}><ChevronLeft size={16} /></button>
-    <span>Backend page {page}</span>
-    <button type="button" className="icon-button" aria-label="Next backend page" title="Next backend page" disabled={!canNext || pending} onClick={next}><ChevronRight size={16} /></button>
-  </div>
+/** Range, order (not declared by the contract) and pager of a backend picker. */
+export function BackendSelectorPagination({ selector, pending, disabled = false }: { selector: ReturnType<typeof useBackendSelectorPage>; pending: boolean; /** The picker it belongs to is disabled: no range or "more" hint. */ disabled?: boolean }) {
+  const { query } = selector
+  return <>
+    <PickerPagingText plural="Backends" order={serverOrder} page={selector.page} pageSize={backendOptionPageSize} shown={query.data?.items.length ?? 0} hasNext={Boolean(query.data?.next_after_id)} loading={query.isFetching || !query.data || query.isError} disabled={disabled} />
+    <PickerPager noun="backend" page={selector.page} previous={selector.previous} next={selector.next} canPrevious={selector.canPrevious} canNext={selector.canNext} pending={pending} />
+  </>
 }

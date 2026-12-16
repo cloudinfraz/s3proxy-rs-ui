@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { controlQueries, type Schema } from '../../api/control'
+import { controlQueries, identityPageSize, type Schema } from '../../api/control'
+import { PickerPager, PickerPagingText } from '../find/picker-paging'
 
 export function useIdentitySelectorPage(accessMode: 'direct' | 'virtual' | null = null, enabled = true, selectedId = '') {
   const [pagination, setPagination] = useState<{ accessMode: 'direct' | 'virtual' | null; cursors: Array<string | null> }>({ accessMode, cursors: [null] })
@@ -12,16 +12,23 @@ export function useIdentitySelectorPage(accessMode: 'direct' | 'virtual' | null 
   const cursor = cursors[cursors.length - 1]
   const query = useQuery({ ...controlQueries.identityPage(cursor, accessMode), enabled })
   const selectedFromPage = query.data?.items.find(identity => identity.credential_id === selectedId)
-  const selectedQuery = useQuery({ ...controlQueries.identity(selectedId), enabled: enabled && Boolean(selectedId) && (!query.isPending || cursors.length > 1) && !selectedFromPage })
+  // An identity found by exact access key was already read in full by the finder (the detail read), so retaining it
+  // as the explicit choice needs no second read. Any other off-page choice keeps reading its detail once.
+  const [retained, setRetained] = useState<Schema['IdentityProjection'] | null>(null)
+  const selectedQuery = useQuery({ ...controlQueries.identity(selectedId), enabled: enabled && Boolean(selectedId) && (!query.isPending || cursors.length > 1) && !selectedFromPage && retained?.credential_id !== selectedId })
   // Remember the explicit selection (value and label) so it stays visible while an off-page detail loads.
   const [remembered, setRemembered] = useState<Schema['IdentityProjection'] | null>(null)
   if (selectedFromPage && remembered !== selectedFromPage) setRemembered(selectedFromPage)
-  const selectedDetail = selectedQuery.data?.credential_id === selectedId ? selectedQuery.data : remembered?.credential_id === selectedId ? remembered : undefined
+  const selectedDetail = selectedQuery.data?.credential_id === selectedId ? selectedQuery.data : retained?.credential_id === selectedId ? retained : remembered?.credential_id === selectedId ? remembered : undefined
   const items = selectedDetail && !selectedFromPage ? [selectedDetail, ...(query.data?.items ?? [])] : query.data?.items ?? []
   return {
     query,
     selectedQuery,
     items,
+    /** Detail of the explicit choice when it is known (read, remembered or retained). */
+    selectedDetail,
+    /** Retains an identity found by exact access key as the explicit choice; the caller sets the selected id. */
+    retain: setRetained,
     page: cursors.length,
     previous: () => setPagination(current => ({ accessMode, cursors: (current.accessMode === accessMode ? current.cursors : [null]).slice(0, -1) })),
     next: () => {
@@ -32,17 +39,16 @@ export function useIdentitySelectorPage(accessMode: 'direct' | 'virtual' | null 
   }
 }
 
-export function IdentitySelectorPagination({ page, pending, canPrevious, canNext, previous, next }: {
-  page: number
+/** Range, declared id order and pager of an identity picker; the pager acts on the selector unless a consumer wraps it. */
+export function IdentitySelectorPagination({ selector, pending, previous = selector.previous, next = selector.next }: {
+  selector: ReturnType<typeof useIdentitySelectorPage>
   pending: boolean
-  canPrevious: boolean
-  canNext: boolean
-  previous: () => void
-  next: () => void
+  previous?: () => void
+  next?: () => void
 }) {
-  return <div className="role-pagination">
-    <button type="button" className="icon-button" aria-label="Previous identity page" title="Previous identity page" disabled={!canPrevious || pending} onClick={previous}><ChevronLeft size={16} /></button>
-    <span>Identity page {page}</span>
-    <button type="button" className="icon-button" aria-label="Next identity page" title="Next identity page" disabled={!canNext || pending} onClick={next}><ChevronRight size={16} /></button>
-  </div>
+  const { query } = selector
+  return <>
+    <PickerPagingText plural="Identities" order="ordered by id (not by access key)" page={selector.page} pageSize={identityPageSize} shown={query.data?.items.length ?? 0} hasNext={Boolean(query.data?.next_after_id)} loading={query.isFetching || !query.data || query.isError} />
+    <PickerPager noun="identity" page={selector.page} previous={previous} next={next} canPrevious={selector.canPrevious} canNext={selector.canNext} pending={pending} />
+  </>
 }

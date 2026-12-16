@@ -163,8 +163,8 @@ describe('IdentityPolicies cross-page identity selection', () => {
     const view = renderView()
     const select = screen.getByLabelText('Identity') as HTMLSelectElement
     fireEvent.change(select, { target: { value: credentialId } })
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
-    expect(screen.getByText('Identity page 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
+    expect(screen.getByText('Identity option page 2')).toBeTruthy()
     expect(select.value).toBe(credentialId)
     expect(label(select)).toBe('IDENTITY_ONE')
     details[credentialId] = query(identityResponse.items[0])
@@ -178,7 +178,7 @@ describe('IdentityPolicies cross-page identity selection', () => {
     const view = renderView()
     const select = screen.getByLabelText('Identity') as HTMLSelectElement
     fireEvent.change(select, { target: { value: credentialId } })
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
     fireEvent.change(select, { target: { value: other.credential_id } })
     details[credentialId] = query(identityResponse.items[0])
     view.rerender(<MemoryRouter><IdentityPolicies /></MemoryRouter>)

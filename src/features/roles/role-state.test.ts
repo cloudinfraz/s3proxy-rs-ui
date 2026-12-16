@@ -4,7 +4,7 @@ import { boundedInteger, createRoleRequest, mutationRequest, retainedLabel, role
 const limits: RoleLimits = { min_duration_seconds: 3600, max_duration_seconds: 43200, max_retirement_batch: 1000, retained_count_cap: 1000, default_page_size: 100, max_page_size: 200 }
 const owner = '00000000-0000-4000-8000-000000000001'
 const detail: RoleDetail = { role: { id: owner, role_id: 'AROA0000000000000001', account_id: '123456789012', role_path: '/', role_name: 'Reports', role_arn: 'arn:aws:iam::123456789012:role/Reports', resource_credential_id: owner, enabled: false, max_session_duration_seconds: 3600, lifecycle_revision: 2, trust_revision: 3, attachment_revision: 4, created_at: '', updated_at: '' }, trust: { statements: [{ effect: 'Allow', principals: [], conditions: [{ operator: 'StringEquals', key: 'sts:ExternalId' }] }] }, policies: [], impact_token: 'a'.repeat(64), limits, retained_sessions: { count: 0, truncated: false, deletion_eligible: true } }
-const draft: RoleDraft = { ...roleDraft(limits, detail), acknowledge: true, trust: [{ effect: 'Allow', principals: [`arn:aws:iam::123456789012:user/s3proxy/${owner}`], conditions: [{ operator: 'StringEquals', key: 'sts:ExternalId', value: ' synthetic:@/#? ' }] }] }
+const draft: RoleDraft = { ...roleDraft(limits, detail), acknowledge: true, trust: [{ id: 's1', effect: 'Allow', principals: [`arn:aws:iam::123456789012:user/s3proxy/${owner}`], conditions: [{ operator: 'StringEquals', key: 'sts:ExternalId', value: ' synthetic:@/#? ' }] }] }
 
 describe('role limits and trust inputs', () => {
   it('rejects invalid numbers without silently normalizing', () => {
@@ -16,7 +16,7 @@ describe('role limits and trust inputs', () => {
   })
   it('never hydrates replacement condition values or principals from stored summaries', () => {
     const blank = roleDraft(limits, detail)
-    expect(blank.trust).toEqual([{ effect: 'Allow', principals: [], conditions: [] }])
+    expect(blank.trust).toEqual([{ id: expect.any(String), effect: 'Allow', principals: [], conditions: [] }])
     expect(blank.acknowledge).toBe(false)
     expect(validateRoleDraft('trust', { ...draft, acknowledge: false }, limits)).toContain('Confirm')
   })
@@ -51,6 +51,14 @@ describe('reviewed role actions', () => {
     expect(mutationRequest('enabled', draft, detail).body).toEqual({ expected_impact_token: detail.impact_token, change: { enabled: true } })
     expect(mutationRequest('delete', draft, detail)).toMatchObject({ method: 'DELETE', body: { expected_impact_token: detail.impact_token } })
     expect(mutationRequest('trust', draft, detail).body).toMatchObject({ acknowledge_condition_replacement: true })
+  })
+  it('refuses to attach a policy the latest role detail already holds, but still detaches it', () => {
+    const policy = { id: 'policy-1', name: 'Reports', revision: 2 }
+    const held = { ...detail, policies: [policy] }
+    const withPolicy = { ...draft, policy: policy.id }
+    expect(() => mutationRequest('attach', withPolicy, held, policy)).toThrow('already attached')
+    expect(mutationRequest('attach', withPolicy, detail, policy)).toMatchObject({ method: 'POST', body: { change: { policy_id: policy.id, expected_policy_revision: 2 } } })
+    expect(mutationRequest('detach', withPolicy, held, policy)).toMatchObject({ method: 'DELETE', body: { change: { policy_id: policy.id, expected_policy_revision: 2 } } })
   })
   it('requires disabled state and exact zero before deletion', () => {
     for (const changed of [

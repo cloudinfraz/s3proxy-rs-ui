@@ -25,3 +25,12 @@ export function identityFailure(cause: unknown, operation: string, recovery?: In
   if (recovery && isIndeterminateMutationError(cause)) return new IndeterminateIdentityError(recovery)
   return new Error(cause instanceof ApiError ? `${operation} failed (HTTP ${cause.status})` : `${operation} failed`)
 }
+
+/** Fixed client-owned wording for the declared 409 of deleteCredential; never echoes the response body, role names or access keys. */
+export const IDENTITY_IN_USE_MESSAGE = 'This identity is still in use and cannot be deleted.'
+
+/** Single legacy identity delete: the declared 409 (still referenced) gets its own wording; everything else is the generic failure. */
+export function identityDeleteFailure(cause: unknown): Error {
+  if (cause instanceof ApiError && cause.status === 409) return new Error(IDENTITY_IN_USE_MESSAGE)
+  return identityFailure(cause, 'Identity delete')
+}

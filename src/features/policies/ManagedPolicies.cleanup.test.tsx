@@ -68,7 +68,8 @@ function renderView() {
 const mutations = () => calls.filter(call => call.op === 'getAdminPolicy' || call.op === 'deleteReviewedAdminPolicy')
 const checkbox = (name: string) => screen.getByRole('checkbox', { name: `Select ${name} for cleanup` })
 const checked = () => screen.queryAllByRole('checkbox').filter(box => (box as HTMLInputElement).checked).map(box => box.getAttribute('aria-label')!.replace(/^Select (.*) for cleanup$/, '$1'))
-async function loaded(name: string) { await screen.findByText(name) }
+// A selected policy is also listed in the Selected list, so its name can appear twice (009 T010).
+async function loaded(name: string) { await screen.findAllByText(name) }
 async function go(name: 'Next policy page' | 'Previous policy page') {
   await waitFor(() => expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name }))
@@ -119,7 +120,7 @@ describe('Managed policies cleanup characterization (old code)', () => {
       renderView()
       await loaded('Unattached007')
       expect((screen.getByRole('button', { name: 'Delete selected (0)' }) as HTMLButtonElement).disabled).toBe(true)
-      fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
       expect(checked()).toEqual(['Unattached007', 'Unattached063'])
       expect((screen.getByRole('button', { name: 'Delete selected (2)' }) as HTMLButtonElement).disabled).toBe(false)
     })
@@ -130,7 +131,7 @@ describe('Managed policies cleanup characterization (old code)', () => {
       install({ '': page(candidatePage()) })
       renderView()
       await loaded('Candidate001')
-      fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
       const expected = Array.from({ length: 20 }, (_, index) => `Candidate${String(index + 1).padStart(3, '0')}`)
       expect(checked()).toEqual(expected)
       expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
@@ -144,15 +145,17 @@ describe('Managed policies cleanup characterization (old code)', () => {
       expect(checked()).toContain('Candidate021')
     })
 
-    it('Select unattached replaces a manual selection', async () => {
+    it('Select unattached ADDS to a manual selection up to the remaining capacity (009 US4-2; was: replaced it)', async () => {
       install({ '': page(candidatePage()) })
       renderView()
       await loaded('Candidate034')
       fireEvent.click(checkbox('Candidate034'))
       expect(checked()).toEqual(['Candidate034'])
-      fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
-      expect(checked()).not.toContain('Candidate034')
+      fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
+      expect(checked()).toContain('Candidate034')
       expect(checked()).toHaveLength(20)
+      expect(checked()).toContain('Candidate019')
+      expect(checked()).not.toContain('Candidate020')
     })
 
     it('with no candidates there is no Select column and no Select unattached button, and Delete selected (0) stays disabled', async () => {
@@ -161,7 +164,7 @@ describe('Managed policies cleanup characterization (old code)', () => {
       renderView()
       await loaded('IdentityAttached001')
       expect(screen.queryByRole('columnheader', { name: 'Select' })).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Select unattached' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Select unattached on this page' })).toBeNull()
       expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
       expect((screen.getByRole('button', { name: 'Delete selected (0)' }) as HTMLButtonElement).disabled).toBe(true)
     })
@@ -180,7 +183,7 @@ describe('Managed policies cleanup characterization (old code)', () => {
       install({ '': page(mixedPage()) })
       renderView()
       await loaded('Unattached007')
-      fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
       fireEvent.click(screen.getByRole('button', { name: 'Delete selected (2)' }))
       const dialog = await screen.findByRole('alertdialog', { name: 'Delete unattached policies' })
       expect(within(dialog).getByText('Each policy is rechecked against authoritative attachment counts and deleted through the existing reviewed operation. Completed deletions are not rolled back if a later item fails.')).toBeTruthy()
@@ -196,7 +199,7 @@ describe('Managed policies cleanup characterization (old code)', () => {
       install({ '': page(candidatePage()) })
       renderView()
       await loaded('Candidate001')
-      fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
       const trigger = screen.getByRole('button', { name: 'Delete selected (20)' })
       trigger.focus()
       fireEvent.click(trigger)
@@ -209,7 +212,7 @@ describe('Managed policies cleanup characterization (old code)', () => {
   })
 
   describe('delete run', () => {
-    it('rechecks then deletes each of 3 selected policies, one at a time in selection order, with the fresh token, and touches no other row', async () => {
+    it('rechecks then deletes each of 3 selected policies, one at a time in SELECTION order (009 US4-5; was page order), with the fresh token, and touches no other row', async () => {
       install({ '': page(candidatePage()) })
       renderView()
       await loaded('Candidate001')
@@ -219,14 +222,14 @@ describe('Managed policies cleanup characterization (old code)', () => {
       await confirm(3)
       expect(await screen.findByText('3 deleted, 0 failed, 0 need verification.')).toBeTruthy()
       expect(mutations()).toEqual([
-        { op: 'getAdminPolicy', id: 'cand-002', after: undefined, body: undefined },
-        { op: 'deleteReviewedAdminPolicy', id: 'cand-002', after: undefined, body: { expected_impact_token: 'fresh-cand-002' } },
         { op: 'getAdminPolicy', id: 'cand-004', after: undefined, body: undefined },
         { op: 'deleteReviewedAdminPolicy', id: 'cand-004', after: undefined, body: { expected_impact_token: 'fresh-cand-004' } },
+        { op: 'getAdminPolicy', id: 'cand-002', after: undefined, body: undefined },
+        { op: 'deleteReviewedAdminPolicy', id: 'cand-002', after: undefined, body: { expected_impact_token: 'fresh-cand-002' } },
         { op: 'getAdminPolicy', id: 'cand-009', after: undefined, body: undefined },
         { op: 'deleteReviewedAdminPolicy', id: 'cand-009', after: undefined, body: { expected_impact_token: 'fresh-cand-009' } },
       ])
-      expect([...world.deleted]).toEqual(['cand-002', 'cand-004', 'cand-009'])
+      expect([...world.deleted]).toEqual(['cand-004', 'cand-002', 'cand-009'])
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
       expect(checked()).toEqual([])
       expect(invalidate).toHaveBeenCalledTimes(1)
@@ -252,7 +255,7 @@ describe('Managed policies cleanup characterization (old code)', () => {
       install({ '': page([policy({ id: 'fa-1', name: 'FullAccess' }), policy({ id: 'c-1', name: 'Candidate001' })]) })
       renderView()
       await loaded('FullAccess')
-      fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
       await confirm(2)
       expect(await screen.findByText('1 deleted, 1 failed, 0 need verification.')).toBeTruthy()
       expect(calls.filter(call => call.op === 'deleteReviewedAdminPolicy').map(call => call.id)).toEqual(['c-1'])
@@ -288,7 +291,7 @@ describe('Managed policies cleanup characterization (old code)', () => {
       fireEvent.click(checkbox('Candidate002'))
       await confirm(2)
       expect(await screen.findByText('1 deleted, 1 failed, 0 need verification.')).toBeTruthy()
-      fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
       expect(screen.getByText('1 deleted, 1 failed, 0 need verification.')).toBeTruthy()
       expect(screen.queryByText('Candidate002: deletion failed')).toBeNull()
       fireEvent.click(checkbox('Candidate003'))
@@ -317,25 +320,25 @@ describe('Managed policies cleanup characterization (old code)', () => {
       'cursor-3': page([policy({ id: 'p3-a', name: 'PageThreeA' })]),
     })
 
-    it('clears the selection when moving to the previous or next page and requests only the opened pages', async () => {
+    it('keeps the selection when moving to the previous or next page and requests only the opened pages (009 US4-1; was: cleared it)', async () => {
       install(pages())
       renderView()
       await loaded('PageOneA')
       await go('Next policy page')
       await loaded('PageTwoA')
-      fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
       expect(screen.getByRole('button', { name: 'Delete selected (3)' })).toBeTruthy()
       await go('Previous policy page')
       await loaded('PageOneA')
-      expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Delete selected (3)' })).toBeTruthy()
+      expect(checked()).toEqual([])
       await go('Next policy page')
       await loaded('PageTwoA')
-      expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toBeTruthy()
-      expect(checked()).toEqual([])
+      expect(checked()).toEqual(['PageTwoA', 'PageTwoB', 'PageTwoC'])
       fireEvent.click(checkbox('PageTwoB'))
       await go('Next policy page')
       await loaded('PageThreeA')
-      expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Delete selected (2)' })).toBeTruthy()
       expect(calls.filter(call => call.op === 'listAdminPolicies').map(call => call.after)).toEqual([undefined, 'cursor-2', undefined, 'cursor-2', 'cursor-3'])
       expect(mutations()).toEqual([])
     })
@@ -346,7 +349,7 @@ describe('Managed policies cleanup characterization (old code)', () => {
       await loaded('PageOneA')
       await go('Next policy page')
       await loaded('PageTwoA')
-      fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
       expect(screen.getByRole('button', { name: 'Delete selected (3)' })).toBeTruthy()
       world.deleted.add('p2-b')
       fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
@@ -394,7 +397,7 @@ describe('Managed policies cleanup characterization (old code)', () => {
       api.mockResolvedValue({ items: [policy({ id: 'a', name: 'A' }), policy({ id: 'b', name: 'B' })], next_after_id: null, max_page_size: 1 } as never)
       renderView()
       expect(await screen.findByRole('alert')).toHaveProperty('textContent', expect.stringContaining('Invalid managed policy page'))
-      expect(screen.queryByRole('button', { name: 'Select unattached' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Select unattached on this page' })).toBeNull()
       expect(screen.queryAllByRole('checkbox')).toHaveLength(0)
     })
   })
@@ -531,7 +534,7 @@ describe('outcomes, guidance and retry (T008)', () => {
     install({ '': page(candidatePage()) })
     renderView()
     await loaded('Candidate001')
-    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
     await confirm(20)
     await screen.findByText('20 deleted, 0 failed, 0 need verification.')
     await screen.findByText('Candidate021')
@@ -636,5 +639,232 @@ describe('policy run lifecycle (T009, US3-6)', () => {
     expect(mutations().map(call => `${call.op}:${call.id}`)).toEqual(['getAdminPolicy:cand-001'])
     expect(invalidate).not.toHaveBeenCalled()
     expect(error).not.toHaveBeenCalled()
+  })
+})
+
+// T010 (009 US4): cross-page selection on Managed policies. The tests marked "was" are the T009 pins edited for the
+// owner-approved intentional changes 1-6; the others are new. All run against synthetic multi-page data.
+describe('T010: cross-page selection', () => {
+  const pages = () => ({
+    '': page([policy({ id: 'p1-a', name: 'PageOneA' }), policy({ id: 'p1-b', name: 'PageOneB' })], 'cursor-2'),
+    'cursor-2': page([policy({ id: 'p2-a', name: 'PageTwoA' }), policy({ id: 'p2-b', name: 'PageTwoB' }), policy({ id: 'p2-c', name: 'PageTwoC' })], 'cursor-3'),
+    'cursor-3': page([policy({ id: 'p3-a', name: 'PageThreeA' }), policy({ id: 'p3-b', name: 'PageThreeB', credential_attachment_count: 1 })]),
+  })
+  const selectedRegion = () => within(screen.getByRole('region', { name: 'Selected' }))
+  const selectedNames = () => selectedRegion().queryAllByRole('listitem').map(item => item.querySelector('.selected-name')!.textContent)
+  const notice = () => document.querySelector('.cleanup-notice')?.textContent ?? ''
+  const listCalls = () => calls.filter(call => call.op === 'listAdminPolicies').map(call => call.after)
+
+  it('US4-1, US4-5, US4-6: 2 selected on page 1, 1 on page 3: 3 selected and listed, off-page marked, one confirmation, ids sent = ids confirmed in selection order, nothing read off-page before confirm', async () => {
+    install(pages())
+    renderView()
+    await loaded('PageOneA')
+    fireEvent.click(checkbox('PageOneB'))
+    fireEvent.click(checkbox('PageOneA'))
+    await go('Next policy page')
+    await loaded('PageTwoA')
+    await go('Next policy page')
+    await loaded('PageThreeA')
+    fireEvent.click(checkbox('PageThreeA'))
+    expect(screen.getByRole('button', { name: 'Delete selected (3)' })).toBeTruthy()
+    expect(selectedRegion().getByText('3 selected, limit 20 per run')).toBeTruthy()
+    expect(selectedNames()).toEqual(['PageOneB', 'PageOneA', 'PageThreeA'])
+    expect(selectedRegion().getAllByText('not on this page')).toHaveLength(2)
+    expect(mutations()).toEqual([]) // no read of off-page items, no read at all before the run
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected (3)' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete unattached policies' })
+    expect(within(dialog).getByText('Each policy is rechecked immediately before it is deleted.')).toBeTruthy()
+    expect(within(dialog).getAllByRole('listitem').map(item => item.textContent!.split(':')[0])).toEqual(['PageOneB', 'PageOneA', 'PageThreeA'])
+    expect(mutations()).toEqual([])
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete 3 policies' }))
+    expect(await screen.findByText('3 deleted, 0 failed, 0 need verification.')).toBeTruthy()
+    expect(mutations().map(call => `${call.op}:${call.id}`)).toEqual([
+      'getAdminPolicy:p1-b', 'deleteReviewedAdminPolicy:p1-b', 'getAdminPolicy:p1-a', 'deleteReviewedAdminPolicy:p1-a', 'getAdminPolicy:p3-a', 'deleteReviewedAdminPolicy:p3-a',
+    ])
+    expect([...world.deleted]).toEqual(['p1-b', 'p1-a', 'p3-a'])
+    expect(mutations().map(call => call.id)).not.toContain('p2-a') // unselected rows untouched
+    expect(listCalls().filter(after => after !== undefined && after !== 'cursor-2' && after !== 'cursor-3')).toEqual([])
+  })
+
+  it('US4-2: with 18 selected, Select unattached adds the first not-yet-selected candidates of the page in page order and announces added and remaining', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    for (const name of names(18)) fireEvent.click(checkbox(name))
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
+    expect(checked()).toEqual(names(20))
+    expect(selectedNames().slice(18)).toEqual(['Candidate019', 'Candidate020'])
+    expect(notice()).toBe('2 added. 20 of 20 per run selected; 14 more on this page can be selected after this run.')
+    expect(notice()).not.toMatch(/select the rest after this run/)
+    fireEvent.click(checkbox('Candidate020'))
+    expect(notice()).toBe('')
+  })
+
+  it('US4-3: a 21st selection on another page stays unchecked and the limit message is announced', async () => {
+    install({ '': page(names(20).map((name, index) => policy({ id: `c${index}`, name })), 'cursor-2'), 'cursor-2': page([policy({ id: 'late', name: 'LatePolicy' })]) })
+    renderView()
+    await loaded('Candidate001')
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
+    expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
+    await go('Next policy page')
+    await loaded('LatePolicy')
+    fireEvent.click(checkbox('LatePolicy'))
+    expect((checkbox('LatePolicy') as HTMLInputElement).checked).toBe(false)
+    expect(notice()).toBe('Limit of 20 per run reached; the policy was not selected.')
+    expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
+  })
+
+  it('US4-4: Remove in the Selected list and unchecking on the page both leave the selection everywhere; Clear selection empties it; focus stays inside the page', async () => {
+    install(pages())
+    renderView()
+    await loaded('PageOneA')
+    fireEvent.click(checkbox('PageOneA'))
+    fireEvent.click(checkbox('PageOneB'))
+    await go('Next policy page')
+    await loaded('PageTwoA')
+    fireEvent.click(checkbox('PageTwoA'))
+    expect(selectedNames()).toEqual(['PageOneA', 'PageOneB', 'PageTwoA'])
+    const remove = selectedRegion().getByRole('button', { name: 'Remove PageOneA from selection' })
+    remove.focus()
+    fireEvent.click(remove)
+    expect(selectedNames()).toEqual(['PageOneB', 'PageTwoA'])
+    expect(document.activeElement).not.toBe(document.body)
+    fireEvent.click(checkbox('PageTwoA'))
+    expect(selectedNames()).toEqual(['PageOneB'])
+    fireEvent.click(selectedRegion().getByRole('button', { name: 'Clear selection' }))
+    expect(selectedNames()).toEqual([])
+    expect(selectedRegion().getByText('0 selected, limit 20 per run')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Delete selected (0)' })).toHaveProperty('disabled', true)
+    expect(mutations()).toEqual([])
+  })
+
+  it('US4-8: a displayed selected policy that vanished leaves the selection with a polite announcement naming it; an off-page one is kept and not read', async () => {
+    install(pages())
+    renderView()
+    await loaded('PageOneA')
+    fireEvent.click(checkbox('PageOneA'))
+    await go('Next policy page')
+    await loaded('PageTwoA')
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
+    expect(screen.getByRole('button', { name: 'Delete selected (4)' })).toBeTruthy()
+    world.deleted.add('p2-b')
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(screen.queryByText('PageTwoB')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Delete selected (3)' })).toBeTruthy()
+    expect(selectedNames()).toEqual(['PageOneA', 'PageTwoA', 'PageTwoC'])
+    expect(document.querySelector('.cleanup-notice')!.getAttribute('aria-live')).toBe('polite')
+    expect(notice()).toContain('PageTwoB')
+    expect(mutations()).toEqual([])
+  })
+
+  it('US4-8: a displayed selected policy that gained an attachment is no longer a candidate: it leaves the selection with an announcement', async () => {
+    install(pages())
+    renderView()
+    await loaded('PageOneA')
+    fireEvent.click(checkbox('PageOneA'))
+    fireEvent.click(checkbox('PageOneB'))
+    world.pages[''] = page([policy({ id: 'p1-a', name: 'PageOneA' }), policy({ id: 'p1-b', name: 'PageOneB', credential_attachment_count: 2 })], 'cursor-2')
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeTruthy())
+    expect(selectedNames()).toEqual(['PageOneA'])
+    expect(notice()).toContain('PageOneB')
+  })
+
+  it('US4-10: creating a policy returns to page 1 and keeps the selection', async () => {
+    install(pages())
+    api.mockImplementation(async (op, input) => {
+      if (op === 'validateAdminPolicyDraft') return { valid: true, violations: [], json_bytes: 40, statements: 0, compiled_bytes: 10 } as never
+      if (op === 'createAdminPolicy' || op === 'getAdminPolicy') return { policy: policy({ id: 'new-1', name: 'BrandNew' }), document: { Version: '2012-10-17', Statement: [] }, impact_token: 't' } as never
+      calls.push({ op, id: input?.parameters?.path?.policy_id, after: input?.parameters?.query?.after_id })
+      return { ...world.pages[input?.parameters?.query?.after_id ?? ''] } as never
+    })
+    renderView()
+    await loaded('PageOneA')
+    await go('Next policy page')
+    await loaded('PageTwoA')
+    fireEvent.click(checkbox('PageTwoB'))
+    fireEvent.click(screen.getByRole('button', { name: /Create policy/ }))
+    fireEvent.change(await screen.findByLabelText('Policy name'), { target: { value: 'BrandNew' } })
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(screen.getByText('Page 1')).toBeTruthy())
+    await loaded('PageOneA')
+    expect(screen.getByRole('button', { name: 'Delete selected (1)', hidden: true })).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Selected', hidden: true })).getByText('not on this page')).toBeTruthy()
+    expect(calls.filter(call => call.op === 'deleteReviewedAdminPolicy')).toEqual([])
+  })
+
+  it('off-page policy changed since it was selected: the recheck refuses it, it is not deleted, reported and kept selected; a gone one is reported as already deleted', async () => {
+    install(pages())
+    renderView()
+    await loaded('PageOneA')
+    fireEvent.click(checkbox('PageOneA'))
+    fireEvent.click(checkbox('PageOneB'))
+    await go('Next policy page')
+    await loaded('PageTwoA')
+    fireEvent.click(checkbox('PageTwoA'))
+    world.truth.set('p1-a', policy({ id: 'p1-a', name: 'PageOneA', role_attachment_count: 1 }))
+    world.gone.add('p1-b')
+    await confirm(3)
+    expect(await screen.findByText('1 deleted, 1 failed, 0 need verification, 1 already deleted.')).toBeTruthy()
+    expect(screen.getByText('PageOneA: no longer an unattached cleanup candidate')).toBeTruthy()
+    expect(mutations().map(call => `${call.op}:${call.id}`)).toEqual(['getAdminPolicy:p1-a', 'getAdminPolicy:p1-b', 'getAdminPolicy:p2-a', 'deleteReviewedAdminPolicy:p2-a'])
+    // The failed one stays selected wherever it is (it is not on the displayed page 2), the deleted and gone ones do not.
+    await waitFor(() => expect(selectedNames()).toEqual(['PageOneA']))
+    expect(selectedRegion().getByText('not on this page')).toBeTruthy()
+  })
+
+  it('the confirmed set is frozen: removing an item from the selection is impossible while the run is pending and the run sends exactly the confirmed ids', async () => {
+    install({ '': page(candidatePage()) })
+    const gate = nextGate()
+    world.gate = gate.gate
+    renderView()
+    await loaded('Candidate001')
+    for (const name of ['Candidate003', 'Candidate001']) fireEvent.click(checkbox(name))
+    await confirm(2)
+    await waitFor(() => expect(calls.some(call => call.op === 'deleteReviewedAdminPolicy')).toBe(true))
+    for (const button of screen.getAllByRole('button', { name: /^Remove .* from selection$|^Clear selection$/, hidden: true })) expect((button as HTMLButtonElement).disabled).toBe(true)
+    gate.release()
+    expect(await screen.findByText('2 deleted, 0 failed, 0 need verification.')).toBeTruthy()
+    expect(mutations().map(call => call.id)).toEqual(['cand-003', 'cand-003', 'cand-001', 'cand-001'])
+  })
+
+  it('refresh keeps an off-page selection and sends no request for it (US4-8)', async () => {
+    install(pages())
+    renderView()
+    await loaded('PageOneA')
+    fireEvent.click(checkbox('PageOneA'))
+    await go('Next policy page')
+    await loaded('PageTwoA')
+    const before = calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(calls.slice(before).some(call => call.op === 'listAdminPolicies')).toBe(true))
+    expect(calls.slice(before).map(call => `${call.op}:${call.after}`)).toEqual(['listAdminPolicies:cursor-2'])
+    expect(selectedNames()).toEqual(['PageOneA'])
+  })
+})
+
+describe('FR-142: the add button says what it does before and after the click', () => {
+  const hint = 'Adds the unattached policies listed on this page to your selection. Your earlier selection, also from other pages, stays. Up to 20 per run.'
+  it('is labelled "on this page" and has a visible description tied to it by aria-describedby', async () => {
+    install({ '': page(candidatePage()) })
+    renderView()
+    await loaded('Candidate001')
+    const button = screen.getByRole('button', { name: 'Select unattached on this page' })
+    const text = screen.getByText(hint)
+    expect(text.checkVisibility?.() ?? true).toBe(true)
+    expect(button.getAttribute('aria-describedby')!.split(' ')).toContain(text.id)
+    expect(button.getAttribute('aria-describedby')!.split(' ')).toContain(screen.getByText('Up to 20 per run').id)
+  })
+
+  it('with nothing left on the page the message after the action still states the page scope and that the earlier selection stays', async () => {
+    install({ '': page([policy({ id: 'a', name: 'AlphaPolicy' }), policy({ id: 'b', name: 'BetaPolicy' })]) })
+    renderView()
+    await loaded('AlphaPolicy')
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
+    expect(document.querySelector('.cleanup-notice')!.textContent).toBe('2 added from this page. 2 of 20 per run selected; no more candidates on this page. Your earlier selection stays.')
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
+    expect(document.querySelector('.cleanup-notice')!.textContent).toBe('0 added from this page. 2 of 20 per run selected; no more candidates on this page. Your earlier selection stays.')
+    expect(checked()).toEqual(['AlphaPolicy', 'BetaPolicy'])
   })
 })
