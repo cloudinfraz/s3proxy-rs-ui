@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runOwned } from '../write-ownership'
 import { ApiError, invalidateSession, setCsrfToken, setProtectedForbiddenHandler } from './client'
 import { csrfRejectionXml, json, otherForbiddenXml, RotatingSessionServer } from '../testing/csrf-rotation.test-support'
 import { getSession, invokeOperation } from './operations'
@@ -157,9 +158,9 @@ describe('CSRF recovery in the request client', () => {
     expect(JSON.stringify([error?.message, error?.code])).not.toContain('csrf-')
   })
 
-  const reviewedDelete = (isCurrent?: () => boolean, signal?: AbortSignal) => invokeOperation('deleteReviewedAdminIdentity', {
-    parameters: { path: { credential_id: '00000000-0000-4000-8000-000000000001' } }, body: { expected_impact_token: 'c'.repeat(64) }, isCurrent, signal,
-  })
+  const reviewedDelete = (isCurrent: () => boolean = () => true, signal?: AbortSignal) => runOwned(isCurrent, () => invokeOperation('deleteReviewedAdminIdentity', {
+    parameters: { path: { credential_id: '00000000-0000-4000-8000-000000000001' } }, body: { expected_impact_token: 'c'.repeat(64) }, signal,
+  }))
 
   it('replays the same method, path, body and content type; only the CSRF header differs', async () => {
     await reviewedDelete()
@@ -259,7 +260,7 @@ describe('CSRF recovery in the request client', () => {
     })
 
     it('a recovery whose session read fails for a transient reason does not ask the shell to rotate again', async () => {
-      server.readRoute = undefined
+      server.readRoute = null
       const original = server.fetch
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input) === '/admin/session' ? new Response(null, { status: 503 }) : original(input, init)))
       const forbidden = vi.fn()

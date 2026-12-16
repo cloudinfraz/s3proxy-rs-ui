@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
+import { runOwned } from '../../write-ownership'
 import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
 import { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
@@ -82,7 +83,7 @@ export function usePolicyCleanup(items: readonly PolicySummary[] | undefined, { 
       // The read may have answered after the operator left: never start a delete for an abandoned run.
       if (!isCurrent()) throw new Error('Cleanup was abandoned')
       if (!authoritative.policy.deletable || authoritative.policy.credential_attachment_count !== 0 || authoritative.policy.role_attachment_count !== 0) throw new NoLongerCandidateError('Policy is no longer an unattached cleanup candidate')
-      await invokeOperation('deleteReviewedAdminPolicy', { parameters: { path: { policy_id: policy.id } }, body: deletePolicyRequest(authoritative), isCurrent })
+      await runOwned(isCurrent, () => invokeOperation('deleteReviewedAdminPolicy', { parameters: { path: { policy_id: policy.id } }, body: deletePolicyRequest(authoritative) }))
     }, (index, total) => { if (isCurrent()) setProgress({ index, total }) }), {
       onSuccess: async outcome => {
         setReview(null)

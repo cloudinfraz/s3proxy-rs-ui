@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
+import { runOwned } from '../../write-ownership'
 import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
 import type { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
@@ -154,7 +155,7 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId, scopeK
       if (reason === 'unavailable') throw new ReviewUnavailableError('Review is not available')
       if (state.kind !== 'ready' || reason) throw new NotDeletableError(reason === 'iam-role' ? 'iam-role' : 'too-many')
       try {
-        await invokeOperation('deleteReviewedAdminIdentity', { parameters: { path: { credential_id: state.review.credential_id } }, body: { expected_impact_token: state.review.impact_token }, isCurrent })
+        await runOwned(isCurrent, () => invokeOperation('deleteReviewedAdminIdentity', { parameters: { path: { credential_id: state.review.credential_id } }, body: { expected_impact_token: state.review.impact_token } }))
       } catch (cause) {
         if (cause instanceof ApiError && cause.status === 404) return
         if (cause instanceof ApiError && cause.status === 409) throw new ChangedSinceReviewError('Identity changed since review')

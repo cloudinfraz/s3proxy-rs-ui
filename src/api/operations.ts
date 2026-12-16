@@ -33,8 +33,6 @@ type OperationResult<Id extends OperationId> = [JsonResult<SuccessResponse<Id>>]
 
 export type OperationInput<Id extends OperationId> = ParameterInput<Id> & BodyInput<Id> & {
   signal?: AbortSignal
-  /** Ownership gate for writes: re-checked after any queueing and right before every send, replay included. */
-  isCurrent?: () => boolean
 }
 
 function records(value: unknown): Record<string, unknown> {
@@ -74,7 +72,7 @@ export async function invokeOperation<Id extends OperationId>(
   const path = operationPath(metadata.path, input.parameters) + operationQuery(input.parameters)
   const init: RequestInit = { method: metadata.method, signal: input.signal }
   if ('body' in input && input.body !== undefined) init.body = JSON.stringify(input.body)
-  const response = await requestTransport(path, init, metadata.responseBudget, input.isCurrent)
+  const response = await requestTransport(path, init, metadata.responseBudget)
   const success = metadata.successes.find(candidate => candidate.status === response.status)
   if (!success) throw invalidResponse()
   if (success.kind === 'empty') {

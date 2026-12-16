@@ -1,3 +1,5 @@
+import { currentOwnership } from '../write-ownership'
+
 export type ApiErrorKind = 'response' | 'transport' | 'timeout' | 'invalid-response'
 
 export class ApiError extends Error {
@@ -295,7 +297,8 @@ export function coordinatedSessionRead() {
 
 const abandoned = () => new DOMException('The request was abandoned.', 'AbortError')
 
-export async function requestTransport(path: string, init: RequestInit = {}, budget: ResponseBudget = 'object', isCurrent?: () => boolean): Promise<TransportResponse> {
+export async function requestTransport(path: string, init: RequestInit = {}, budget: ResponseBudget = 'object'): Promise<TransportResponse> {
+  const isCurrent = currentOwnership()
   const method = (init.method ?? 'GET').toUpperCase()
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
   if (!mutating || path === '/admin/session/login') return attemptTransport(path, init, budget, 'plain')
