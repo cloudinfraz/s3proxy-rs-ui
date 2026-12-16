@@ -1,4 +1,4 @@
-import { ApiError, requestTransport, setCsrfToken } from './client'
+import { ApiError, requestTransport, setCsrfToken, setSessionTokenReader } from './client'
 import { operationMetadata, type OperationId } from './generated/operations'
 import { responseValidators } from './generated/validators.js'
 import type { operations as OpenApiOperations } from './schema'
@@ -107,3 +107,9 @@ export async function logout() {
   await invokeOperation('logout', {})
   setCsrfToken(null)
 }
+
+// Lets the client recover from a stale CSRF token by re-reading the session (see requestTransport).
+setSessionTokenReader(async () => {
+  const session = await getSession()
+  return session.authenticated ? session.csrf_token : null
+})

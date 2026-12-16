@@ -46,7 +46,12 @@ const safeCodes = new Set([
   'SlowDown',
 ])
 
+// Incremented whenever the session token is cleared (sign-out, termination), so a pending CSRF recovery
+// can tell the session it started in has ended and must not replay.
+let sessionEpoch = 0
+
 export function setCsrfToken(token: string | null) {
+  if (token === null) sessionEpoch += 1
   csrfToken = token
 }
 
@@ -68,6 +73,25 @@ function interceptApiError(error: ApiError, context: ApiErrorContext) {
     try { interceptor(error, context) } catch { continue }
   }
   return error
+}
+
+/**
+ * The backend refuses a stale browser CSRF token before any handler runs with an S3-style XML error:
+ * Code AccessDenied, Message "Invalid CSRF token". Only that exact body is recognized; anything that
+ * cannot be parsed, or says anything else, is an ordinary 403.
+ */
+function isCsrfRejectionBody(response: Response, body: string): boolean {
+  if (response.status !== 403 || typeof DOMParser === 'undefined') return false
+  const contentType = response.headers.get('content-type') ?? ''
+  if (!contentType.includes('xml') && !body.trimStart().startsWith('<?xml')) return false
+  try {
+    const document = new DOMParser().parseFromString(body, 'application/xml')
+    if (document.querySelector('parsererror')) return false
+    return document.querySelector('Code')?.textContent?.trim() === 'AccessDenied'
+      && document.querySelector('Message')?.textContent?.trim() === 'Invalid CSRF token'
+  } catch {
+    return false
+  }
 }
 
 function safeErrorCode(response: Response, body: string): string | null {
@@ -106,11 +130,16 @@ async function readBoundedText(response: Response, maximumBytes = 16_384) {
   }
 }
 
+// Errors recognized as the stale-CSRF refusal. Kept outside ApiError so the public type is unchanged.
+const csrfRejections = new WeakSet<ApiError>()
+
 async function toApiError(response: Response) {
   const body = await readBoundedText(response).catch(() => '')
   const code = safeErrorCode(response, body)
   const message = statusMessages[response.status] ?? `The request failed (HTTP ${response.status}).`
-  return new ApiError(response.status, message, code)
+  const error = new ApiError(response.status, message, code)
+  if (isCsrfRejectionBody(response, body)) csrfRejections.add(error)
+  return error
 }
 
 /**
@@ -185,7 +214,84 @@ function abortReason(signal: AbortSignal) {
   return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
 }
 
+/** Reads the current session and returns its CSRF token, or null when the session is not authenticated. */
+export type SessionTokenReader = () => Promise<string | null>
+let sessionTokenReader: SessionTokenReader | null = null
+
+export function setSessionTokenReader(reader: SessionTokenReader | null) {
+  sessionTokenReader = reader
+}
+
+// Single-flight CSRF recovery. A session read rotates the token, so it never runs while another
+// mutation is on the wire; new mutations wait behind a pending recovery and use the new token.
+let inFlightMutations = 0
+type Recovery = { started: boolean; begin: () => void; done: Promise<void> }
+let recovery: Recovery | null = null
+
+function startRecoveryWhenIdle() {
+  if (recovery && !recovery.started && inFlightMutations === 0) {
+    recovery.started = true
+    recovery.begin()
+  }
+}
+
+function recoverCsrfToken(): Promise<void> {
+  if (!recovery) {
+    let begin = () => {}
+    const ready = new Promise<void>(resolve => { begin = resolve })
+    const current: Recovery = { started: false, begin, done: Promise.resolve() }
+    current.done = ready.then(async () => {
+      const epoch = sessionEpoch
+      const token = await sessionTokenReader?.()
+      // Install only when the session this recovery started in is still the current one.
+      if (!token || epoch !== sessionEpoch || csrfToken === null) throw new Error('csrf recovery abandoned')
+      csrfToken = token
+    }).finally(() => { if (recovery === current) recovery = null })
+    recovery = current
+  }
+  startRecoveryWhenIdle()
+  return recovery.done
+}
+
 export async function requestTransport(path: string, init: RequestInit = {}, budget: ResponseBudget = 'object'): Promise<TransportResponse> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
+  if (!mutating || path === '/admin/session/login' || !sessionTokenReader) return attemptTransport(path, init, budget, false)
+  const callerSignal = init.signal
+  while (recovery) await recovery.done.catch(() => undefined)
+  const epoch = sessionEpoch
+  let rejection: ApiError
+  inFlightMutations += 1
+  try {
+    return await attemptTransport(path, init, budget, true)
+  } catch (cause) {
+    if (!(cause instanceof ApiError) || !csrfRejections.has(cause)) throw cause
+    rejection = cause
+  } finally {
+    inFlightMutations -= 1
+    startRecoveryWhenIdle()
+  }
+  // One recovery, one replay of the same request; any failure here is the normal 403 path.
+  const recovered = await recoverCsrfToken().then(() => true, () => false)
+  if (!recovered || epoch !== sessionEpoch || callerSignal?.aborted) {
+    if (callerSignal?.aborted) throw abortReason(callerSignal)
+    throw settleError(rejection, { path, method })
+  }
+  inFlightMutations += 1
+  try {
+    return await attemptTransport(path, init, budget, false)
+  } finally {
+    inFlightMutations -= 1
+    startRecoveryWhenIdle()
+  }
+}
+
+function settleError(error: ApiError, context: ApiErrorContext) {
+  if (error.status === 403 && context.path !== '/admin/session' && context.path !== '/admin/session/login') protectedForbiddenHandler?.()
+  return interceptApiError(error, context)
+}
+
+async function attemptTransport(path: string, init: RequestInit, budget: ResponseBudget, deferCsrf: boolean): Promise<TransportResponse> {
   const method = (init.method ?? 'GET').toUpperCase()
   const context = { path, method }
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
@@ -222,10 +328,8 @@ export async function requestTransport(path: string, init: RequestInit = {}, bud
     })
     if (!response.ok) {
       const error = await toApiError(response)
-      if (response.status === 403 && path !== '/admin/session' && path !== '/admin/session/login') {
-        protectedForbiddenHandler?.()
-      }
-      throw interceptApiError(error, context)
+      if (deferCsrf && csrfRejections.has(error)) throw error
+      throw settleError(error, context)
     }
     if (response.status === 204) return { status: response.status, value: undefined }
     const contentType = response.headers.get('content-type') ?? ''
