@@ -161,6 +161,16 @@ test('keyboard only: select, open the confirmation, cancel, and focus returns to
 test('WCAG 2.2: new and selection controls meet target size (2.5.8) and are not obscured when focused (2.4.11)', async ({ page }) => {
   const state = await mockPolicyCleanup(page)
   await openPolicies(page)
+  // Settle first: rows rendered and the summary shown, then the top bar and the last row hold the same
+  // position over several frames, so no late layout shift can move a control after it is checked.
+  await expect(page.getByText('4 unattached of 7 policies on this page')).toBeVisible()
+  await expect(page.getByRole('checkbox')).toHaveCount(4)
+  await expect.poll(() => page.evaluate(() => new Promise<string>(resolve => {
+    const sample = () => [document.querySelector('.topbar'), document.querySelector('.policy-section')]
+      .map(element => JSON.stringify(element?.getBoundingClientRect())).join('|')
+    const before = sample()
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve(before === sample() ? 'stable' : 'moving'))))
+  })), { message: 'layout settles before controls are measured' }).toBe('stable')
   const controls = [page.getByRole('button', { name: 'Select unattached on this page' }), ...(await page.getByRole('checkbox').all())]
   // 2.5.8 over every visible target in the policy section (adjacent rows, toolbar, row actions, pagination):
   // a target is at least 24x24 CSS px, or a 24px circle on its center touches no other target (or that target's own circle).
@@ -187,7 +197,7 @@ test('WCAG 2.2: new and selection controls meet target size (2.5.8) and are not 
   expect(violations.count).toBeGreaterThan(10)
   expect(violations.found, 'undersized targets without 24px spacing').toEqual([])
   for (const control of controls) {
-    await control.scrollIntoViewIfNeeded()
+    // Focus scrolls natively (as for a keyboard user); no pre-scrolling, so a control left under the sticky bar fails.
     await control.focus()
     const unobscured = await control.evaluate(element => {
       const rect = element.getBoundingClientRect()
