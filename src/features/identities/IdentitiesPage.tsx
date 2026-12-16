@@ -1,13 +1,13 @@
 import { useId, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useSearchParams } from 'react-router'
 import { ApiError } from '../../api/client'
 import { controlQueries } from '../../api/control'
+import { controlKeys } from '../../api/query-keys'
 import { ErrorBanner, Page, RefreshButton } from '../../components/control'
 import { EphemeralCredentials } from '../../components/EphemeralCredentials'
 import { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
-import type { Identity } from './identity-view'
 import { replacementIdentityDraft } from './payloads'
 import DirectMappingDetails from './DirectMappingDetails'
 import { batchOperationLimit } from '../operations/batch'
@@ -38,14 +38,16 @@ export default function IdentitiesPage() {
   const workflow = useIdentityWorkflow({ mutation, backend, directMappingsOnly, readinessIdentityId, resetCleanup: cleanup.reset })
   const { action, detailsKey, creating, pending, error, indeterminate, dismiss } = workflow
   const draft = action?.kind === 'replace' ? replacementIdentityDraft(action.identity) : undefined
-  // An identity found by exact access key may be off the displayed page: its details come from the existing detail
-  // read, which the finder already made (initial data of the query), so opening it does not read it a second time.
-  const [found, setFound] = useState<Identity | null>(null)
-  const foundId = found?.credential_id ?? null
+  // An identity opened by exact access key is shown from the projection that lookup just read, never from the list
+  // row or an older cache entry: every successful lookup writes the detail cache under the stable id and the details
+  // prefer it. Opening a row from the table drops the lookup, so the row (the displayed page) is shown again.
+  const client = useQueryClient()
+  const [foundId, setFoundId] = useState<string | null>(null)
   const detailsIdentityOnPage = identities.isError ? undefined : identities.data?.find(identity => (identity.credential_id ?? identity.s3_access_key) === detailsKey)
-  const foundDetails = useQuery({ ...controlQueries.identity(foundId ?? ''), initialData: found ?? undefined, enabled: foundId !== null && detailsKey === foundId && !detailsIdentityOnPage })
-  const detailsIdentity = detailsIdentityOnPage ?? (foundId !== null && detailsKey === foundId ? foundDetails.data : undefined)
-  const refresh = () => { void identities.refetch(); if (foundId !== null && detailsKey === foundId && !detailsIdentityOnPage) void foundDetails.refetch() }
+  const foundOpen = foundId !== null && detailsKey === foundId
+  const foundDetails = useQuery({ ...controlQueries.identity(foundId ?? ''), enabled: foundOpen })
+  const detailsIdentity = foundOpen ? foundDetails.data ?? detailsIdentityOnPage : detailsIdentityOnPage
+  const refresh = () => { void identities.refetch(); if (foundOpen) void foundDetails.refetch() }
   const selectable = new Set(cleanup.candidates.map(identity => identity.s3_access_key))
   const cleanupId = useId()
   const described = cleanupDescription(cleanupId)
@@ -57,13 +59,13 @@ export default function IdentitiesPage() {
 
   return <Page title={directMappingsOnly ? 'Direct mappings' : 'S3 identities'} subtitle={directMappingsOnly ? 'S3 identities and Azure account routes' : 'Signing identities and their control-plane dependencies'} action={<div className="page-actions"><RefreshButton pending={identities.isFetching} refresh={refresh} /><button className="primary" onClick={workflow.openCreate}><Plus size={17} /> {directMappingsOnly ? 'Add direct mapping' : 'Create identity'}</button></div>}>
     <label className="identity-view-filter">View<select value={directMappingsOnly ? 'direct' : 'all'} onChange={event => { dismiss(); cleanup.reset(); cursors.reset(); setSearchParams(event.target.value === 'direct' ? { mode: 'direct' } : {}) }}><option value="all">All identities</option><option value="direct">Direct mappings</option></select></label>
-    {!directMappingsOnly && <IdentityFinder choose={identity => { setFound(identity); workflow.openDetails(identity) }} foundText={accessKey => `Identity "${accessKey}" opened.`} />}
+    {!directMappingsOnly && <IdentityFinder choose={identity => { client.setQueryData(controlKeys.detail('identities', identity.credential_id!), identity); setFoundId(identity.credential_id); workflow.openDetails(identity) }} foundText={accessKey => `Identity "${accessKey}" opened.`} />}
     {!directMappingsOnly && rows && <IdentityCleanupSummary id={cleanupId} rows={rows.length} candidatesOnPage={pageCandidates.length} selectedOnPage={pageSelected.length} readinessOffPage={Boolean(readiness.data && !readinessFromPage && cleanup.candidates.some(identity => identity.credential_id === readiness.data?.credential_id))} hasNextPage={Boolean(page.data?.next_after_id)} limit={batchOperationLimit} limitReached={cleanup.limitReached} />}
     {!directMappingsOnly && <IdentityCleanupPanel describedBy={described} candidates={cleanup.candidates} selectedCount={cleanup.selected.length} pending={pending} readinessCandidate={readiness.data && !readinessFromPage ? readiness.data.s3_access_key : undefined} selectListed={cleanup.selectListed} openDialog={cleanup.openDialog} />}
     {readiness.isError && <ErrorBanner error={new Error('The identity referenced by configuration readiness is no longer available.')} retry={() => { void readiness.refetch() }} />}
     <IdentityCleanupResult regionRef={cleanup.regionRef} result={cleanup.result} guidance={cleanup.guidance} failures={cleanup.failures} />
     {identities.isError && <ErrorBanner error={identities.error} retry={refresh} />}
-    {(!identities.isError || identities.data) && <IdentityTable rows={identities.data ?? []} loading={identities.isPending} directMappingsOnly={directMappingsOnly} selectable={directMappingsOnly ? new Set() : selectable} isSelected={key => cleanup.selection.has(key)} toggle={cleanup.toggle} describedBy={described} view={workflow.openDetails} act={workflow.openAction} />}
+    {(!identities.isError || identities.data) && <IdentityTable rows={identities.data ?? []} loading={identities.isPending} directMappingsOnly={directMappingsOnly} selectable={directMappingsOnly ? new Set() : selectable} isSelected={key => cleanup.selection.has(key)} toggle={cleanup.toggle} describedBy={described} view={identity => { setFoundId(null); workflow.openDetails(identity) }} act={workflow.openAction} />}
     <IdentityPagination page={cursors.page} canPrevious={cursors.canPrevious} canNext={cursors.canAdvance(page.data?.next_after_id)} fetching={identities.isFetching} previous={() => { dismiss(); cleanup.reset(); cursors.previous() }} next={() => { const next = page.data?.next_after_id; if (cursors.canAdvance(next)) { dismiss(); cleanup.reset(); cursors.advance(next) } }} />
     {cleanup.open && <IdentityCleanupDialog selected={cleanup.review ?? []} reviews={cleanup.reviews} settled={cleanup.reviewsSettled} deletable={cleanup.deletableCount} pending={pending} progress={cleanup.progressLabel} close={cleanup.closeDialog} confirm={() => { void cleanup.run() }} />}
     {(creating || draft) && <IdentityCreateDialog draft={draft} directMappingsOnly={directMappingsOnly} virtualMapping={workflow.isVirtualMapping()} pending={pending} indeterminate={indeterminate} error={error} choice={backend} selector={backendSelector} submit={workflow.create} close={dismiss} />}

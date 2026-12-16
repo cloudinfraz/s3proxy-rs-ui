@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import IdentitiesPage from './IdentitiesPage'
 import { api, calls, deferred, find, finder, INVALID, NO_IDENTITY, NOT_FOUND, mount, settle, status } from './identity-find.harness'
-import { directKey, identityId, wanted, wantedIndex, wantedKey } from './identity-find.fixtures'
+import { directKey, identityId, identityRow, wanted, wantedIndex, wantedKey } from './identity-find.fixtures'
 
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 afterEach(() => { cleanup(); vi.resetAllMocks() })
@@ -36,6 +36,43 @@ describe('S3 identities: find by exact access key', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Identity details' })
     expect(within(dialog).getByText('KEY0002')).toBeTruthy()
     expect(calls('listIdentityProjectionPage')).toHaveLength(1)
+  })
+
+  it('regression: finding the same identity again shows the fresh projection, not the earlier lookup', async () => {
+    let account = 'firstaccount'
+    mount(<IdentitiesPage />, operationId => operationId === 'getIdentityProjection' ? Promise.resolve({ ...wanted, azure_account: account }) : undefined)
+    await ready()
+    find(wantedKey)
+    const dialog = await screen.findByRole('dialog', { name: 'Identity details' })
+    await within(dialog).findByText('firstaccount')
+    fireEvent.click(within(dialog).getByRole('button', { name: /Close/ }))
+    account = 'secondaccount'
+    find(wantedKey)
+    await within(await screen.findByRole('dialog', { name: 'Identity details' })).findByText('secondaccount')
+    expect(within(screen.getByRole('dialog', { name: 'Identity details' })).queryByText('firstaccount')).toBeNull()
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Identity details' })).getByRole('button', { name: /Close/ }))
+    account = 'thirdaccount'
+    find(wantedKey)
+    await within(await screen.findByRole('dialog', { name: 'Identity details' })).findByText('thirdaccount')
+  })
+
+  it('regression: an identity on the displayed page opens from the fresh lookup, not from its stale list row', async () => {
+    mount(<IdentitiesPage />, operationId => operationId === 'getIdentityProjection' ? Promise.resolve({ ...identityRow(2), azure_account: 'freshaccount' }) : undefined)
+    await ready()
+    find('KEY0002')
+    const dialog = await screen.findByRole('dialog', { name: 'Identity details' })
+    await within(dialog).findByText('freshaccount')
+    expect(within(dialog).queryByText('syntheticaccount')).toBeNull()
+  })
+
+  it('regression: opening the same identity from its table row afterwards shows the row again', async () => {
+    mount(<IdentitiesPage />, operationId => operationId === 'getIdentityProjection' ? Promise.resolve({ ...identityRow(2), azure_account: 'freshaccount' }) : undefined)
+    await ready()
+    find('KEY0002')
+    await within(await screen.findByRole('dialog', { name: 'Identity details' })).findByText('freshaccount')
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Identity details' })).getByRole('button', { name: /Close/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^View KEY0002/ }))
+    await within(await screen.findByRole('dialog', { name: 'Identity details' })).findByText('syntheticaccount')
   })
 
   it('US1-5: an access key without an identity says so and changes nothing', async () => {
