@@ -232,3 +232,91 @@ test('009 T008: a policy chosen on page 1 stays chosen and visible while paging 
   expect(state.attachBody()?.policy).toEqual({ policy_id: chosen.id, expected_policy_revision: chosen.revision })
   state.verify()
 })
+
+// T013 (#240, 009 US5): "Search policies by name" on Managed policies, in a real browser with the real request serialization.
+// Synthetic data: 130 "Search-NNN" policies (every 10th attached to an identity) and "other-policy", pages of 100 by lower-case name.
+const searchRows: Summary[] = [
+  ...Array.from({ length: 130 }, (_, index) => ({ ...summary(2000 + index + 1), name: `Search-${String(index + 1).padStart(3, '0')}`, credential_attachment_count: (index + 1) % 10 === 0 ? 1 : 0 })),
+  { ...summary(1), name: 'other-policy' },
+]
+
+async function searchFixture(page: Page, options: { vanishCursor?: boolean } = {}) {
+  const verifyControl = await mockControlApi(page)
+  const lists: URLSearchParams[] = []
+  await page.route('**/admin/ui/policies/cleanup-summary', route => route.fulfill({ json: { unattached_deletable_count: 7, truncated: false, count_limit: 10000, evaluated_at: '2026-12-15T14:02:00Z' } satisfies components['schemas']['AdminPolicyCleanupSummary'] }))
+  await page.route(url => url.pathname === '/admin/ui/policies', route => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const query = new URL(route.request().url()).searchParams
+    lists.push(query)
+    const prefix = query.get('name_prefix')?.toLowerCase()
+    if (prefix === undefined) return route.fulfill({ json: { items: [searchRows.at(-1)!], next_after_id: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] })
+    const matching = searchRows.filter(row => row.name.toLowerCase().startsWith(prefix)).filter(row => !query.has('attachment_state') || row.credential_attachment_count === 0)
+    const cursor = query.get('after_id')
+    if (cursor && options.vanishCursor) return route.fulfill({ status: 409, json: { code: 'Conflict', message: 'The cursor row no longer exists' } })
+    const from = cursor ? matching.findIndex(row => row.id === cursor) + 1 : 0
+    const items = matching.slice(from, from + 100)
+    return route.fulfill({ json: { items, next_after_id: from + 100 < matching.length ? items.at(-1)!.id : null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] })
+  })
+  return { lists, verify: verifyControl }
+}
+
+test('T013 US5-1..3: typing searches after the idle time, Enter at once, pages with the cursor, composes with Unattached only, keeps the selection', async ({ page }) => {
+  const state = await searchFixture(page)
+  await page.goto('/admin/ui/')
+  await navigateTo(page, 'Policies')
+  await expect(page.getByText('other-policy')).toBeVisible()
+  expect(state.lists.map(query => query.toString())).toEqual(['limit=100'])
+  await page.getByLabel('Select other-policy for cleanup').check()
+
+  const field = page.getByLabel('Search policies by name')
+  await field.focus()
+  await page.keyboard.type('search-0')
+  await expect(page.getByText('Policies whose name starts with "search-0"', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Select Search-001 for cleanup')).toBeVisible()
+  expect(state.lists.map(query => query.toString())).toEqual(['limit=100', 'limit=100&name_prefix=search-0'])
+  await expect(page.getByText('Ordered by name, ignoring upper and lower case, then by id.')).toBeVisible()
+
+  await field.fill('Search')
+  await field.press('Enter')
+  await expect(page.getByText('Page 1')).toBeVisible()
+  await expect(page.getByLabel('Select Search-099 for cleanup')).toBeVisible()
+  await page.getByRole('button', { name: 'Next policy page' }).click()
+  await expect(page.getByLabel('Select Search-101 for cleanup')).toBeVisible()
+  expect(state.lists.at(-1)!.toString()).toBe(`limit=100&after_id=${searchRows[99].id}&name_prefix=Search`)
+  await expect(page.getByRole('button', { name: 'Delete selected (1)' })).toBeVisible()
+
+  await page.getByRole('group', { name: 'Managed policy view' }).getByRole('button', { name: 'Unattached only' }).click()
+  await expect(page.getByLabel('Select Search-001 for cleanup')).toBeVisible()
+  expect(state.lists.at(-1)!.toString()).toBe('limit=100&attachment_state=unattached_deletable&name_prefix=Search')
+  await expect(page.getByLabel('Select Search-010 for cleanup')).toHaveCount(0)
+  await expect(page.getByText('Page 1')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Clear search' }).click()
+  await expect(field).toBeFocused()
+  expect(await page.evaluate(() => ({ url: location.href, local: Object.keys(localStorage), session: Object.keys(sessionStorage), fits: document.documentElement.scrollWidth <= window.innerWidth }))).toMatchObject({ local: [], session: [], fits: true })
+  expect(page.url()).not.toContain('Search')
+  state.verify()
+})
+
+test('T013 US5-7 and 409: an invalid term sends nothing, no match is said politely, a vanished cursor restarts at page 1 once', async ({ page }) => {
+  const state = await searchFixture(page, { vanishCursor: true })
+  await page.goto('/admin/ui/')
+  await navigateTo(page, 'Policies')
+  await expect(page.getByText('other-policy')).toBeVisible()
+  const field = page.getByLabel('Search policies by name')
+  await field.fill('no match')
+  await field.press('Enter')
+  await expect(page.getByText(/^Not searched\./)).toBeVisible()
+  expect(state.lists).toHaveLength(1)
+  await field.fill('zzz')
+  await field.press('Enter')
+  await expect(page.getByText('No policy name starts with "zzz".')).toBeVisible()
+  await field.fill('search')
+  await field.press('Enter')
+  await expect(page.getByLabel('Select Search-001 for cleanup')).toBeVisible()
+  await page.getByRole('button', { name: 'Next policy page' }).click()
+  await expect(page.getByText('The list changed while you were paging, so the search restarted at page 1.')).toBeVisible()
+  await expect(page.getByLabel('Select Search-001 for cleanup')).toBeVisible()
+  expect(state.lists.map(query => `${query.get('name_prefix')}|${query.get('after_id')}`)).toEqual(['null|null', 'zzz|null', 'search|null', `search|${searchRows[99].id}`, 'search|null'])
+  state.verify()
+})
