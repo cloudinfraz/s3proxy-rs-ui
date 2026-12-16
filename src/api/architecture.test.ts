@@ -27,8 +27,10 @@ describe('API architecture boundary', () => {
     const operationIds = contents.flatMap(file => [...file.source.matchAll(/invokeOperation\(['"]([^'"]+)['"]/g)].map(match => match[1]))
     const unknown = operationIds.filter(operationId => !(operationId in operationMetadata))
     // US4 (#191): +1 invocation and +1 operation id, getAdminPolicyCleanupSummary on Managed policies.
-    expect(operationIds).toHaveLength(77)
-    expect(new Set(operationIds).size).toBe(66)
+    // 009 T004-T006: +4 invocations and +1 operation id (the exact finder lookups): getCredential, and one more call each of
+    // getIdentityProjection, getBackendProjection and getAdminDirectBucketPolicy (already invoked elsewhere).
+    expect(operationIds).toHaveLength(81)
+    expect(new Set(operationIds).size).toBe(67)
     expect(unknown).toEqual([])
   })
 

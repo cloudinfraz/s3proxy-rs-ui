@@ -12,16 +12,23 @@ export function useIdentitySelectorPage(accessMode: 'direct' | 'virtual' | null 
   const cursor = cursors[cursors.length - 1]
   const query = useQuery({ ...controlQueries.identityPage(cursor, accessMode), enabled })
   const selectedFromPage = query.data?.items.find(identity => identity.credential_id === selectedId)
-  const selectedQuery = useQuery({ ...controlQueries.identity(selectedId), enabled: enabled && Boolean(selectedId) && (!query.isPending || cursors.length > 1) && !selectedFromPage })
+  // An identity found by exact access key was already read in full by the finder (the detail read), so retaining it
+  // as the explicit choice needs no second read. Any other off-page choice keeps reading its detail once.
+  const [retained, setRetained] = useState<Schema['IdentityProjection'] | null>(null)
+  const selectedQuery = useQuery({ ...controlQueries.identity(selectedId), enabled: enabled && Boolean(selectedId) && (!query.isPending || cursors.length > 1) && !selectedFromPage && retained?.credential_id !== selectedId })
   // Remember the explicit selection (value and label) so it stays visible while an off-page detail loads.
   const [remembered, setRemembered] = useState<Schema['IdentityProjection'] | null>(null)
   if (selectedFromPage && remembered !== selectedFromPage) setRemembered(selectedFromPage)
-  const selectedDetail = selectedQuery.data?.credential_id === selectedId ? selectedQuery.data : remembered?.credential_id === selectedId ? remembered : undefined
+  const selectedDetail = selectedQuery.data?.credential_id === selectedId ? selectedQuery.data : retained?.credential_id === selectedId ? retained : remembered?.credential_id === selectedId ? remembered : undefined
   const items = selectedDetail && !selectedFromPage ? [selectedDetail, ...(query.data?.items ?? [])] : query.data?.items ?? []
   return {
     query,
     selectedQuery,
     items,
+    /** Detail of the explicit choice when it is known (read, remembered or retained). */
+    selectedDetail,
+    /** Retains an identity found by exact access key as the explicit choice; the caller sets the selected id. */
+    retain: setRetained,
     page: cursors.length,
     previous: () => setPagination(current => ({ accessMode, cursors: (current.accessMode === accessMode ? current.cursors : [null]).slice(0, -1) })),
     next: () => {

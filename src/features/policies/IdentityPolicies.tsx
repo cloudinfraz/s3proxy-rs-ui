@@ -8,6 +8,7 @@ import { invalidateControl } from '../../api/query-keys'
 import { DataTable, DestructiveDialog, ErrorBanner, Modal, RefreshButton } from '../../components/control'
 import { ExactFinder, type ExactFinderControl } from '../find/exact-finder'
 import { PickerPager, PickerPagingText } from '../find/picker-paging'
+import IdentityFinder from '../identities/IdentityFinder'
 import { IdentitySelectorPagination, useIdentitySelectorPage } from '../identities/identity-selector'
 import { completionGuard } from '../operations/state'
 import { findPolicyByName, isPolicyName, policyNameInputPattern, policyNameInvalidText, policyNameMaxLength, policyNameRule, policyNotFoundText } from './policy-lookup'
@@ -78,6 +79,7 @@ export default function IdentityPolicies() {
     } finally { setPending(false) }
   }
 
+  function chooseIdentity(id: string) { invalidatePreparation(); setCredentialId(id); setPolicyId(''); setFound(null); setPolicyCursors([null]); setAttachmentCursors([null]) }
   const attached = new Set(relationships.data?.items.map(item => item.policy_id) ?? [])
   function chooseFound(detail: PolicyDetail) {
     const policy = detail.policy
@@ -91,7 +93,8 @@ export default function IdentityPolicies() {
   const reviewPolicyName = review ? 'name' in review.policy ? review.policy.name : review.policy.policy_name : ''
   const reviewPolicyRevision = review ? 'revision' in review.policy ? review.policy.revision : review.policy.policy_revision : 0
   return <section className="policy-section" aria-labelledby="identity-policy-title"><div className="section-heading"><div><h2 id="identity-policy-title">Identity attachments</h2><p>Attach managed policies by stable credential and policy ID. Changes affect the identity's current effective permissions.</p></div><RefreshButton pending={relationships.isFetching} refresh={() => { void relationships.refetch() }} /></div>
-    <label className="policy-selector">Identity<select value={credentialId} onChange={event => { invalidatePreparation(); setCredentialId(event.target.value); setPolicyId(''); setFound(null); setPolicyCursors([null]); setAttachmentCursors([null]) }}><option value="">Select identity</option>{identitySelector.items.map(identity => <option key={identity.credential_id} value={identity.credential_id}>{identity.s3_access_key}</option>)}</select></label>
+    <label className="policy-selector">Identity<select value={credentialId} onChange={event => chooseIdentity(event.target.value)}><option value="">Select identity</option>{identitySelector.items.map(identity => <option key={identity.credential_id} value={identity.credential_id}>{identity.s3_access_key}</option>)}</select></label>
+    <IdentityFinder choose={identity => { identitySelector.retain(identity); chooseIdentity(identity.credential_id!) }} />
     <IdentitySelectorPagination page={identitySelector.page} pending={identities.isFetching || identitySelector.selectedQuery.isFetching} canPrevious={identitySelector.canPrevious} canNext={identitySelector.canNext} previous={() => { invalidatePreparation(); identitySelector.previous() }} next={() => { invalidatePreparation(); identitySelector.next() }} />
     {identities.isError && <ErrorBanner error={new Error('Identity metadata unavailable')} retry={() => { void identities.refetch() }} />}
     {credentialId && identitySelector.selectedQuery.isError && <ErrorBanner error={new Error('Selected identity metadata unavailable')} retry={() => { void identitySelector.selectedQuery.refetch() }} />}

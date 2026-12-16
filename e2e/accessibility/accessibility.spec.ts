@@ -225,3 +225,56 @@ test('complete-list filters on Azure backends and Admin keys are accessible', as
   }
   verifyRequests()
 })
+
+test('009 PR 2 finders (S3 identities, backend picker, direct bucket policies) are accessible', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const fixtureId = '00000000-0000-4000-8000-000000000001'
+  const bucket = 'fixture-bucket-policy'
+  await page.route('**/admin/credentials/fixture-access', route => route.fulfill({ json: { access_mode: 'direct', azure_account: 'fixtureaccount', credential_id: fixtureId, credential_scope: null, default_backend_id: null, s3_access_key: 'fixture-access', use_managed_identity: true, versioning_enabled: false } satisfies components['schemas']['CredentialDetail'] }))
+  await page.route('**/admin/credentials/missing-key', route => route.fulfill({ status: 404, json: { code: 'NotFound', message: 'No credential' } }))
+  await page.route('**/admin/ui/policies', route => route.fulfill({ json: { items: [], next_after_id: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] }))
+  await page.route(url => url.pathname === '/admin/ui/bucket-policies', route => route.fulfill({ json: { items: [], next_after_key: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminBucketPolicyPage'] }))
+  await page.route(`**/admin/ui/bucket-policies/direct/${bucket}`, route => route.fulfill({ json: { policy: { scope: { kind: 'direct', bucket }, revision: 1, updated_at: '2026-09-05T00:00:00Z', review_token: 'd'.repeat(64) }, document: { Version: '2012-10-17', Statement: [] } } satisfies components['schemas']['AdminBucketPolicyDetail'] }))
+  await page.goto('/admin/ui/')
+  const nav = page.getByRole('navigation', { name: 'Control navigation' })
+
+  // S3 identities: the finder, a not-found status, then the details of the found identity.
+  await nav.getByRole('link', { name: 'S3 identities', exact: true }).click()
+  const identityFinder = page.getByLabel('Find identity by exact access key')
+  await identityFinder.focus()
+  await expectFocusVisibleAndTargetSize(identityFinder)
+  await identityFinder.fill('missing-key')
+  await identityFinder.press('Enter')
+  await expect(page.getByText('No identity has the access key "missing-key". The match is exact.')).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await identityFinder.fill('fixture-access')
+  await identityFinder.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Identity details' })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await page.keyboard.press('Escape')
+
+  // The backend finder inside the create identity dialog.
+  await page.getByRole('button', { name: 'Create identity', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create S3 identity' })
+  const backendFinder = dialog.getByLabel('Find backend by exact name')
+  await backendFinder.focus()
+  await expectFocusVisibleAndTargetSize(backendFinder)
+  await backendFinder.fill('')
+  await backendFinder.press('Enter')
+  await expect(dialog.getByText('Not looked up. Enter the name exactly as shown')).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+  // Bucket policies: the direct bucket finder and the opened detail.
+  await nav.getByRole('link', { name: 'Policies', exact: true }).click()
+  await page.getByRole('tab', { name: 'Bucket policies' }).click()
+  const bucketFinder = page.getByLabel('Find by exact bucket name')
+  await bucketFinder.focus()
+  await expectFocusVisibleAndTargetSize(bucketFinder)
+  await expectNoBlockingViolations(page)
+  await bucketFinder.fill(bucket)
+  await bucketFinder.press('Enter')
+  await expect(page.getByRole('dialog', { name: `Direct global bucket: ${bucket}` })).toBeVisible()
+  await expectNoBlockingViolations(page)
+  verifyRequests()
+})

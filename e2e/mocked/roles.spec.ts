@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { components } from '../../src/api/schema'
-import { collections, mockControlApi } from './control-fixtures'
+import { collections, mockControlApi, mockPolicyLookup, policySummaryFixture } from './control-fixtures'
 
 type Detail = components['schemas']['AdminIamRoleDetail']
 const owner = collections['/admin/ui/identities'].items[0].credential_id
@@ -286,5 +286,30 @@ test('role popup keeps operations in view over long lists and restores keyboard 
   await expect(opener).toBeFocused()
   expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore)
   expect(state.requests).toHaveLength(0)
+  state.verify()
+})
+test('009 T005: the role attach picker finds a policy by exact name and the reviewed attach sends its id and revision', async ({ page }) => {
+  const state = await fixture(page)
+  const wanted = policySummaryFixture(7, { name: 'smoke-role-policy', revision: 7 })
+  await mockPolicyLookup(page, [wanted])
+  await openRole(page)
+  await roleAction(page, 'Attach policy')
+  const dialog = operationDialog(page)
+  const finder = dialog.getByLabel('Find policy by exact name')
+  await finder.fill('missing-role-policy')
+  await finder.press('Enter')
+  await expect(dialog.getByText('No policy is named "missing-role-policy". The match is exact.')).toBeVisible()
+  await finder.fill(wanted.name)
+  await finder.press('Enter')
+  await expect(dialog.getByText(`Policy "${wanted.name}" found and selected. Review the change.`)).toBeVisible()
+  await expect(dialog.getByRole('combobox', { name: /^Policy/ })).toHaveValue(wanted.id)
+  await expect(dialog.getByRole('button', { name: 'Review change', exact: true })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await dialog.getByRole('button', { name: 'Confirm change', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  const attach = state.requests.at(-1)!
+  expect(attach.path.endsWith('/policies')).toBe(true)
+  expect(attach.body.change).toEqual({ policy_id: wanted.id, expected_policy_revision: 7 })
+  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage), fits: document.documentElement.scrollWidth <= window.innerWidth }))).toEqual({ local: [], session: [], fits: true })
   state.verify()
 })

@@ -172,4 +172,22 @@ describe('ExactFinder', () => {
     await waitFor(() => expect(status.textContent).toContain('No thing is named'))
     expect(document.activeElement).toBe(input)
   })
+
+  it('inside another form it renders no form of its own, and Enter or the Find button looks up without submitting the outer form', async () => {
+    const outer = vi.fn((event: { preventDefault: () => void }) => event.preventDefault())
+    const lookup = vi.fn(async (value: string) => value)
+    render(<form onSubmit={outer}><ExactFinder inForm label="Find thing by exact name" maxLength={8} rule="Rule." invalidText="Invalid." notFoundText={value => value} validate={value => value.length > 0} lookup={lookup} onFound={item => `Found ${item}.`} /></form>)
+    const input = screen.getByLabelText('Find thing by exact name') as HTMLInputElement
+    expect(document.querySelectorAll('form')).toHaveLength(1)
+    expect(input.getAttribute('pattern')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Find' }).getAttribute('type')).toBe('button')
+    type(input, 'one')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1))
+    type(input, 'two')
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }))
+    await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2))
+    expect(lookup.mock.calls.map(([value]) => value)).toEqual(['one', 'two'])
+    expect(outer).not.toHaveBeenCalled()
+  })
 })
