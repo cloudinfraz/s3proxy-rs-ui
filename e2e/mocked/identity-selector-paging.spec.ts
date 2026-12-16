@@ -34,8 +34,8 @@ async function pagedIdentities(page: Page) {
 
 async function pageAndAssertDuringDelay(page: Page, select: ReturnType<Page['getByLabel']>, release: () => void) {
   await select.selectOption(idOne)
-  await page.getByRole('button', { name: 'Next identity page', exact: true }).click()
-  await expect(page.getByText('Identity page 2', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Next identity options page', exact: true }).click()
+  await expect(page.getByText('Identity option page 2', { exact: true })).toBeVisible()
   // The first identity's detail response is still held: value and label must already be explicit.
   await expect(select).toHaveValue(idOne)
   await expect(select.locator('option:checked')).toHaveText('first-owner')
@@ -85,8 +85,8 @@ test('UI018-06 trust principals selected on one identity page survive paging and
   const principals = dialog.getByLabel('Statement 1 principals')
   const arn = (id: string) => `arn:aws:iam::123456789012:user/s3proxy/${id}`
   await principals.selectOption(arn(idOne))
-  await dialog.getByRole('button', { name: 'Next identity page', exact: true }).click()
-  await expect(page.getByText('Identity page 2', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Next identity options page', exact: true }).click()
+  await expect(page.getByText('Identity option page 2', { exact: true })).toBeVisible()
   await expect(principals).toHaveValues([arn(idOne)])
   await principals.selectOption([arn(idOne), arn(idTwo)])
   await expect(principals).toHaveValues([arn(idOne), arn(idTwo)])

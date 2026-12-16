@@ -61,13 +61,13 @@ function expectBoundedCursorWalk(select: HTMLElement) {
     expect(operations('listIdentityProjectionPage')[0][1].parameters?.query).toMatchObject({ limit: 100 })
     expect(operations('listIdentityProjectionPage')[0][1].parameters?.query?.after_id).toBeUndefined()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
     await screen.findAllByRole('option', { name: 'SECOND' })
     expect(operations('listIdentityProjectionPage').map(call => call[1].parameters?.query?.after_id)).toEqual([undefined, cursor])
     expect((select as HTMLSelectElement).value).toBe(first.credential_id)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Previous identity page' }))
-    await screen.findByText('Identity page 1')
+    fireEvent.click(screen.getByRole('button', { name: 'Previous identity options page' }))
+    await screen.findByText('Identity option page 1')
     expect((select as HTMLSelectElement).value).toBe(first.credential_id)
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(operations('listIdentityProjectionPage').length).toBeLessThanOrEqual(3)
@@ -95,11 +95,31 @@ describe('identity selector consumers', () => {
   })
 })
 
+describe('identity selector consumers: honest paging text (009 T007)', () => {
+  const TEXT = 'Identities 1–1, ordered by id (not by access key). More on the next page.'
+  const firstOption = (select: HTMLElement) => (select as HTMLSelectElement).options[0]?.textContent
+
+  it.each([
+    ['IdentityPolicies', <IdentityPolicies />, 'Identity'],
+    ['PolicyDiagnostics', <PolicyDiagnostics />, 'Identity'],
+    ['RoleDialog create', <RoleDialog operation="create" limits={limits} close={() => {}} changed={() => {}} />, 'Resource owner'],
+  ])('%s states range, order and more, and its first option does not claim completeness', async (_name, node, label) => {
+    mockApi()
+    mount(node)
+    const select = await screen.findByLabelText(label)
+    expect(await screen.findByText(TEXT)).toBeTruthy()
+    expect(firstOption(select)).toMatch(/\(this page\)$/)
+    expect(screen.getByRole('button', { name: 'Previous identity options page' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
+    expect(await screen.findByText('Identities 101–101, ordered by id (not by access key).')).toBeTruthy()
+  })
+})
+
 describe('identity selector hook cursors', () => {
   function Harness({ mode = null }: { mode?: 'direct' | 'virtual' | null }) {
     const selector = useIdentitySelectorPage(mode, true, '')
     return <><span>{selector.items.map(item => item.s3_access_key).join(',')}</span>
-      <IdentitySelectorPagination page={selector.page} pending={false} canPrevious={selector.canPrevious} canNext={selector.canNext} previous={selector.previous} next={selector.next} /></>
+      <IdentitySelectorPagination selector={selector} pending={false} /></>
   }
 
   it('never follows next_after_id without an explicit action and disables Next on the last page', async () => {
@@ -108,12 +128,12 @@ describe('identity selector hook cursors', () => {
     await screen.findByText('FIRST')
     await new Promise(resolve => setTimeout(resolve, 30))
     expect(operations('listIdentityProjectionPage')).toHaveLength(1)
-    expect((screen.getByRole('button', { name: 'Previous identity page' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Previous identity options page' }) as HTMLButtonElement).disabled).toBe(true)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
     await screen.findByText('SECOND')
-    expect((screen.getByRole('button', { name: 'Next identity page' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    expect((screen.getByRole('button', { name: 'Next identity options page' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
     await new Promise(resolve => setTimeout(resolve, 30))
     expect(operations('listIdentityProjectionPage')).toHaveLength(2)
   })
@@ -122,10 +142,10 @@ describe('identity selector hook cursors', () => {
     mockApi()
     mount(<Harness />)
     await screen.findByText('FIRST')
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
     await screen.findByText('SECOND')
-    fireEvent.click(screen.getByRole('button', { name: 'Previous identity page' }))
-    await waitFor(() => expect(screen.getByText('Identity page 1')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Previous identity options page' }))
+    await waitFor(() => expect(screen.getByText('Identity option page 1')).toBeTruthy())
     await screen.findByText('FIRST')
     for (const [, input] of operations('listIdentityProjectionPage')) expect(input.parameters?.query?.limit).toBe(100)
   })

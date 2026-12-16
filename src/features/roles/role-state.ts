@@ -121,6 +121,8 @@ export function mutationRequest(operation: Exclude<RoleOperation, 'create'>, dra
       return { url, method: 'DELETE', body: base satisfies Schema['ReviewRoleDeleteRequest'] }
     case 'attach': case 'detach':
       if (!policy || policy.id !== draft.policy) throw new Error('Selected policy is unavailable; refresh and review again')
+      // One eligibility rule for the form and the review: a policy the latest role detail already holds cannot be attached again.
+      if (operation === 'attach' && detail.policies.some(item => item.id === policy.id)) throw new Error('Policy is already attached to this role; refresh and review again')
       return { url: `${url}/policies`, method: operation === 'attach' ? 'POST' : 'DELETE', body: { ...base, change: { policy_id: policy.id, expected_policy_revision: policy.revision } } satisfies Schema['ReviewRolePolicyRequest'] }
   }
 }

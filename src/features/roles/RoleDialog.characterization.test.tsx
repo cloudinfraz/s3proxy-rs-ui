@@ -37,14 +37,14 @@ describe('role attach policy picker (old behavior)', () => {
     expect(attach[1]).toEqual({ parameters: { path: { role_id: 'role-id' } }, body: { expected_impact_token: 'impact', change: { policy_id: summary(5).id, expected_policy_revision: 1 } } })
   })
 
-  it('pages the options by cursor and clears the chosen policy on a page change', async () => {
+  it('pages the options by cursor and keeps the chosen policy as "(chosen)" (009 T008)', async () => {
     setup()
     await screen.findByRole('option', { name: 'policy-0001' })
     fireEvent.change(policySelect(), { target: { value: summary(5).id } })
-    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
     await screen.findByRole('option', { name: 'policy-0101' })
-    expect(policySelect().value).toBe('')
-    expect(screen.getByText('Policy page 2')).toBeTruthy()
+    expect(policySelect().value).toBe(summary(5).id)
+    expect(screen.getByText('Policy option page 2')).toBeTruthy()
     const queries = api.mock.calls.filter(([id]) => id === 'listRolePolicyOptions').map(([, input]) => input?.parameters?.query)
     expect(queries).toEqual([{ limit: 100, after_id: undefined }, { limit: 100, after_id: '00000000-0000-4000-8000-000000000100' }])
   })

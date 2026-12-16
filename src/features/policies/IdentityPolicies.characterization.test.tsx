@@ -112,20 +112,38 @@ describe('IdentityPolicies attach picker (characterization, old code)', () => {
     })
   })
 
-  it('clears the chosen policy when the option page changes (today; retention arrives with T008)', async () => {
+  it('keeps the chosen policy selected and visible as "(chosen)" while paging the options (009 T008, intentional change 7)', async () => {
     setup()
     await chooseIdentity()
     fireEvent.change(policySelect(), { target: { value: summary(5).id } })
     expect(reviewButton().disabled).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
     await screen.findByRole('option', { name: 'policy-0101' })
-    expect(policySelect().value).toBe('')
-    expect(reviewButton().disabled).toBe(true)
+    expect(policySelect().value).toBe(summary(5).id)
+    expect(optionNames()).toContain(`${summary(5).name} (chosen)`)
+    expect(reviewButton().disabled).toBe(false)
     fireEvent.change(policySelect(), { target: { value: summary(105).id } })
     fireEvent.click(screen.getByRole('button', { name: 'Previous policy options page' }))
     await screen.findByRole('option', { name: 'policy-0001' })
-    expect(policySelect().value).toBe('')
-    expect(reviewButton().disabled).toBe(true)
+    expect(policySelect().value).toBe(summary(105).id)
+    expect(optionNames()).toContain(`${summary(105).name} (chosen)`)
+    expect(optionNames().some(name => name === `${summary(5).name} (chosen)`)).toBe(false)
+    expect(reviewButton().disabled).toBe(false)
+    expect(calls('getAdminPolicy')).toHaveLength(0)
+  })
+
+  it('reviews and attaches a policy chosen on page 1 after paging away, with its id and revision', async () => {
+    setup()
+    await chooseIdentity()
+    fireEvent.change(policySelect(), { target: { value: summary(5).id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
+    await screen.findByRole('option', { name: 'policy-0101' })
+    fireEvent.click(reviewButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: attach policy' })
+    expect(dialog.textContent).toContain(summary(5).name)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Attach policy' }))
+    await waitFor(() => expect(api.mock.calls.some(([id]) => id === 'attachReviewedAdminIdentityPolicy')).toBe(true))
+    expect((api.mock.calls.find(([id]) => id === 'attachReviewedAdminIdentityPolicy')![1]!.body as { policy: unknown }).policy).toEqual({ policy_id: summary(5).id, expected_policy_revision: summary(5).revision })
   })
 
   it('resets the chosen policy, the policy option cursor and the attachment cursor when the identity changes', async () => {
