@@ -86,3 +86,57 @@
   font-size: 13px;
   color: #26332c;
 }
+
+.search-combobox {
+  position: relative;
+  display: grid;
+  gap: 6px;
+}
+
+.search-combobox input {
+  min-height: 36px;
+}
+
+.search-combobox-popup {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  background: #fff;
+  border: 1px solid #8a968f;
+  border-radius: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.search-combobox-popup ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.search-combobox-popup li {
+  min-height: 36px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+
+.search-combobox-popup li.active {
+  outline: 2px solid #1a4d8f;
+  outline-offset: -2px;
+  background: #e8f0fa;
+}
+
+.search-combobox-note {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: #26332c;
+}
+
+.search-combobox-status:not(:empty) {
+  font-size: 13px;
+  color: #26332c;
+}
