@@ -45,7 +45,10 @@ describe('identity cleanup page summary', () => {
     expect(await screen.findByText('25 cleanup candidates of 100 identities on this page')).toBeTruthy()
     expect(text()).not.toContain('selected; select the rest')
     selectListed()
-    expect(screen.getByText('20 of 25 cleanup candidates on this page selected; select the rest after this run')).toBeTruthy()
+    // 009 FR-141/FR-142 (was "20 of 25 cleanup candidates on this page selected; select the rest after this run").
+    expect(screen.queryByText(/cleanup candidates on this page selected; select the rest/)).toBeNull()
+    expect(screen.getByText('20 added. 20 of 20 per run selected; 5 more on this page can be selected after this run.')).toBeTruthy()
+    expect(screen.getByText('20 selected, limit 20 per run')).toBeTruthy()
     expect(deleteSelected(20)).toBeTruthy()
     expect(text()).not.toContain('reached')
     fireEvent.click(checkbox(keyOf(21)))
