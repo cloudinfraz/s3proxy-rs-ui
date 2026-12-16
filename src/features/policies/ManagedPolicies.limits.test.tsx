@@ -53,12 +53,16 @@ async function openEdit(description: string) {
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(new RegExp(`^${label}`)), { target: { value } })
 
 describe('managed policy field limits from the pinned contract', () => {
-  it('declares the pinned bounds on the create inputs', async () => {
+  it('declares the contract pattern natively and does not truncate input with maxlength', async () => {
     await openCreate()
     const name = screen.getByLabelText(/^Policy name/) as HTMLInputElement
-    expect(name.maxLength).toBe(128)
-    expect(name.getAttribute('pattern')).toBe('[a-zA-Z0-9_.-]{1,128}')
-    expect((screen.getByLabelText(/^Description/) as HTMLInputElement).maxLength).toBe(1000)
+    expect(name.maxLength).toBe(-1)
+    expect((screen.getByLabelText(/^Description/) as HTMLInputElement).maxLength).toBe(-1)
+    new RegExp(`^(?:${name.getAttribute('pattern')})$`, 'v')
+    for (const [value, ok] of [['Valid.name_1-x', true], ['bad name', false], ['a/b', false], ['', true]] as const) {
+      name.value = value
+      expect(name.validity.patternMismatch, value).toBe(!ok)
+    }
   })
 
   it.each([['129 characters', 'a'.repeat(129)], ['a space', 'My Policy'], ['a slash', 'a/b']])('flags a create name with %s and does not validate or submit', async (_label, value) => {
@@ -124,5 +128,33 @@ describe('managed policy field limits from the pinned contract', () => {
     fireEvent.submit(reviewForm())
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm change' }))
     await waitFor(() => expect(api).toHaveBeenLastCalledWith('updateReviewedAdminPolicy', { body: { expected_impact_token: 'impact', change: { description: 'new text', document: { Version: '2012-10-17', Statement: [] } } }, parameters: { path: { policy_id: 'policy-id' } } }))
+  })
+
+  describe.each([['typing', 'type'], ['paste', 'paste']])('Unicode characters by code point (%s)', (_label, mode) => {
+    const emoji = (n: number) => '😀'.repeat(n)
+    function enter(value: string) {
+      const field = screen.getByLabelText(/^Description/) as HTMLInputElement
+      if (mode === 'type') fireEvent.change(field, { target: { value } })
+      else { fireEvent.paste(field, { clipboardData: { getData: () => value } }); fireEvent.change(field, { target: { value } }) }
+      expect(field.value).toBe(value)
+    }
+    it.each([[999, true], [1000, true], [1001, false]])('create description of %i emoji', async (n, valid) => {
+      await openCreate()
+      change('Policy name', 'Ok')
+      enter(emoji(n))
+      if (valid) expect(screen.getByText(`${n}/1000 characters`)).toBeTruthy()
+      expect(screen.queryByRole('alert') === null).toBe(valid)
+      fireEvent.submit(reviewForm())
+      if (!valid) { await Promise.resolve(); expect(validateCalls()).toHaveLength(0); return }
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm change' }))
+      await waitFor(() => expect(api).toHaveBeenLastCalledWith('createAdminPolicy', { body: { name: 'Ok', description: emoji(n), document: { Version: '2012-10-17', Statement: [] } } }))
+    })
+    it('edit description of 1000 emoji is sent whole', async () => {
+      await openEdit('read access')
+      enter(emoji(1000))
+      fireEvent.submit(reviewForm())
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm change' }))
+      await waitFor(() => expect(api).toHaveBeenLastCalledWith('updateReviewedAdminPolicy', expect.objectContaining({ body: expect.objectContaining({ change: expect.objectContaining({ description: emoji(1000) }) }) })))
+    })
   })
 })
