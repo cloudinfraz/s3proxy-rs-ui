@@ -46,7 +46,7 @@ export default function RoleDialog({ operation, initial, limits, close, changed 
     operation, initial, limits, draft, dependenciesReady, changed, close,
     loadOwner: async () => {
       const owners = await identities.refetch()
-      const owner = owners.data?.items.find(item => item.credential_id === draft.owner) ?? identitySelector.selectedQuery.data
+      const owner = owners.data?.items.find(item => item.credential_id === draft.owner) ?? identitySelector.selectedQuery.data ?? identitySelector.selectedDetail
       if (owners.isError || owner?.credential_id !== draft.owner || !owner.enabled) throw new Error('Selected resource owner is unavailable')
     },
     loadPolicy: async (): Promise<RolePolicy | undefined> => {

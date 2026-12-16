@@ -25,6 +25,8 @@ export function useIdentitySelectorPage(accessMode: 'direct' | 'virtual' | null 
     query,
     selectedQuery,
     items,
+    /** Detail of the explicit choice when it is known (read, remembered or retained). */
+    selectedDetail,
     /** Retains an identity found by exact access key as the explicit choice; the caller sets the selected id. */
     retain: setRetained,
     page: cursors.length,

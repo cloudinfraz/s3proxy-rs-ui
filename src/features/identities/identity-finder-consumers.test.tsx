@@ -130,6 +130,24 @@ describe('role create owner: refusals', () => {
   })
 })
 
+describe('role create with a found off-page owner', () => {
+  it('reviews successfully with the found owner (the review does not need the owner on the shown page)', async () => {
+    mount(<RoleDialog operation="create" limits={limits} close={() => {}} changed={() => {}} />)
+    await screen.findAllByRole('option', { name: 'KEY0001' })
+    fireEvent.change(screen.getByLabelText('Account ID'), { target: { value: '123456789012' } })
+    fireEvent.change(screen.getByLabelText('Role name'), { target: { value: 'Reader' } })
+    find(wantedKey)
+    await waitFor(() => expect((screen.getByLabelText('Resource owner') as HTMLSelectElement).value).toBe(wanted.credential_id))
+    const principals = screen.getByLabelText('Statement 1 principals') as HTMLSelectElement
+    ;(within(principals).getAllByRole('option')[0] as HTMLOptionElement).selected = true
+    fireEvent.change(principals)
+    fireEvent.submit(screen.getByRole('button', { name: 'Review change' }).closest('form')!)
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: Create IAM role' })
+    expect(within(dialog).getByText(wanted.credential_id!)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
 describe('role trust principals', () => {
   const principal = (id: string) => `arn:aws:iam::123456789012:user/s3proxy/${id}`
   it('adds a found identity as a principal of its statement, kept while paging, one detail read', async () => {
