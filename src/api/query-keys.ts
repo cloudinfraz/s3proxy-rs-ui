@@ -11,7 +11,9 @@ export const controlKeys = {
   readinessPage: (afterKey: string | null) => ['control', 'readiness', 'page', { afterKey }] as const,
   health: ['control', 'health'] as const,
   list: (resource: ControlResource) => ['control', resource, 'list'] as const,
-  identityPage: (afterId: string | null, accessMode: 'direct' | 'virtual' | null) => ['control', 'identities', 'page', { afterId, accessMode }] as const,
+  identityPage: (afterId: string | null, accessMode: 'direct' | 'virtual' | null, mappingState: 'unmapped_virtual' | null = null) => ['control', 'identities', 'page', { afterId, accessMode, mappingState }] as const,
+  /** Bounded server count of the "Unmapped virtual only" identity view (US6). */
+  identityCleanupSummary: ['control', 'identities', 'cleanup-summary'] as const,
   backendOptionPage: (afterId: string | null) => ['control', 'backends', 'options', 'page', { afterId }] as const,
   backendOption: (backendId: string) => ['control', 'backends', 'options', backendId] as const,
   detail: (resource: ControlResource, identity: string) => ['control', resource, 'detail', identity] as const,

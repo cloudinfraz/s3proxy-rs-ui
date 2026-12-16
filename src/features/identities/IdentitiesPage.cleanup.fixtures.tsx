@@ -39,6 +39,12 @@ export class FakeBackend {
   /** Holds list responses (simulates a slow refresh) and/or makes them fail with 503. */
   listGate: Promise<void> | null = null
   listFails = false
+  /** "Unmapped virtual only" (US6): the pages the server returns when `mapping_state=unmapped_virtual` is sent, keyed by `after_id`. */
+  unmappedPages = new Map<string | null, { items: Identity[]; next: string | null }>()
+  /** Makes the filtered list fail with this HTTP status (a rejection of the filter, 403, 503). */
+  unmappedListStatus: number | null = null
+  /** Answer of getAdminIdentityCleanupSummary; a thrown error is the failure. */
+  summary: () => unknown = () => ({ unmapped_virtual_count: 0, truncated: false, count_limit: 10000, evaluated_at: '2026-12-16T10:00:00Z' })
   inFlight = 0
   maxInFlight = 0
   /** Reviewed delete (US5): per-identity review overrides, revisions that make an earlier token stale, and the bodies sent. */
@@ -60,6 +66,15 @@ export class FakeBackend {
 
   private reviewedLog: string[] = []
 
+  /** Pages of the filtered view; details are registered like `page` does. */
+  unmapped(after: string | null, items: Identity[], next: string | null) {
+    this.unmappedPages.set(after, { items, next })
+    for (const item of items) this.detail.set(item.credential_id!, item)
+  }
+
+  /** Requests of one operation, in order. */
+  of(operation: string) { return this.calls.filter(call => call.operation === operation) }
+
   page(after: string | null, items: Identity[], next: string | null) {
     this.pages.set(after, { items, next })
     for (const item of items) this.detail.set(item.credential_id!, item)
@@ -77,10 +92,16 @@ export class FakeBackend {
       if (this.listGate) await this.listGate
       if (this.listFails) throw new ApiError(503, 'unavailable')
       const query = input?.parameters?.query ?? {}
+      if (query.mapping_state === 'unmapped_virtual') {
+        if (this.unmappedListStatus) throw new ApiError(this.unmappedListStatus, 'unmapped filter refused')
+        const filtered = this.unmappedPages.get((query.after_id as string | undefined) ?? null) ?? { items: [], next: null }
+        return { items: filtered.items, next_after_id: filtered.next, default_page_size: 100, max_page_size: 200 }
+      }
       const page = this.pages.get((query.after_id as string | undefined) ?? null) ?? { items: [], next: null }
       const direct = query.access_mode === 'direct'
       return { items: direct ? page.items.filter(item => item.access_mode === 'direct') : page.items, next_after_id: page.next, default_page_size: 100, max_page_size: 200 }
     }
+    if (operation === 'getAdminIdentityCleanupSummary') return this.summary()
     if (operation === 'getIdentityProjection') {
       if (this.readGate) await this.readGate
       const requested = input?.parameters?.path?.credential_id ?? ''
@@ -118,7 +139,7 @@ export class FakeBackend {
         if (outcome === '404') throw new ApiError(404, 'gone')
         if (outcome === '500') throw new ApiError(500, 'boom')
         if (outcome === 'transport') throw new ApiError(0, 'network', null, 'transport')
-        for (const [, page] of this.pages) page.items = page.items.filter(item => item.credential_id !== requested)
+        for (const [, page] of [...this.pages, ...this.unmappedPages]) page.items = page.items.filter(item => item.credential_id !== requested)
         this.detail.delete(requested)
         return undefined
       } finally { this.inFlight -= 1 }

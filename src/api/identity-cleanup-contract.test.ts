@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { responseValidators } from './generated/validators'
+import { identityCleanupCapability } from '../features/identities/identity-cleanup-capability'
 
 // Contract-only re-pin to the served document of backend spec 090 (PR #542, merge 98d90eb).
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -39,4 +42,20 @@ it('declares getAdminIdentityCleanupSummary with the AdminIdentityCleanupSummary
   expect(validate?.({ ...valid, extra: 1 })).toBe(false)
   const { truncated: _, ...missing } = valid
   expect(validate?.(missing)).toBe(false)
+})
+
+// FR-065, FR-063: the page offers the view and the total only while the pinned contract declares them.
+it('enables the identity cleanup view and total exactly when the pinned contract declares them', () => {
+  const operation = Object.values(contract.paths as Json).map(path => path.get).find(get => get?.operationId === 'listIdentityProjectionPage')
+  expect(identityCleanupCapability.unmappedFilter).toBe((operation.parameters as Json[]).some(item => item.name === 'mapping_state'))
+  expect(identityCleanupCapability.serverCount).toBe(contract.paths['/admin/ui/identities/cleanup-summary']?.get?.operationId === 'getAdminIdentityCleanupSummary')
+})
+
+// US6 (T016) mounts the filter and the count on the S3 identities page only (query options, capability flags and the data hook).
+it('uses the identity cleanup filter and count only in the identities page code', () => {
+  const root = join(process.cwd(), 'src')
+  const files = (readdirSync(root, { recursive: true }) as string[])
+    .filter(path => /\.(?:ts|tsx)$/.test(path) && !/\.(?:test|type-test|fixtures)\.(?:ts|tsx)$/.test(path) && !/(?:^|\/)(?:generated\/|schema\.d\.ts$)/.test(path))
+  const users = files.filter(path => /getAdminIdentityCleanupSummary|mapping_state/.test(readFileSync(join(root, path), 'utf8'))).map(path => path.replaceAll('\\', '/')).sort()
+  expect(users).toEqual(['api/control.ts', 'features/identities/identity-cleanup-capability.ts', 'features/identities/use-identity-data.ts'])
 })

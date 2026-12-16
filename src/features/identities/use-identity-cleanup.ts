@@ -172,6 +172,8 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId, scopeK
           ...outcome.indeterminate.map(item => `${item.key.s3_access_key}: deletion outcome needs verification`),
         ])
         focusResult()
+        // The filtered view restarts at its first page; the refetch then updates the list and the total (FR-062).
+        if (data.unmappedOnly) data.cursors.reset()
         await invalidateControl(client)
       },
       toError: () => new Error('Identity cleanup failed'),
