@@ -116,7 +116,7 @@ describe('US5-3/4/5: refusals and failures keep the item selected', () => {
     const result = (await screen.findByText('1 deleted, 1 failed, 0 need verification.')).closest('[role="status"]') as HTMLElement
     expect(within(result).getAllByRole('listitem').map(item => item.textContent)).toEqual(['KEY001: changed since review, not deleted'])
     expect(backend.reviewedDeletes()).toEqual(['KEY001', 'KEY002'])
-    expect(screen.getByText('KEY001')).toBeTruthy()
+    expect(screen.getAllByText('KEY001').length).toBeGreaterThan(0) // also listed in Selected
     await waitFor(() => expect(checkedKeys()).toEqual(['KEY001']))
     const reads = backend.reviewCalls().length
     const retry = await openConfirmation(1)

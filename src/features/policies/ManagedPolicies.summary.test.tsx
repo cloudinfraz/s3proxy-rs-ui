@@ -40,13 +40,15 @@ describe('Managed policies page summary', () => {
     expect(screen.getByText('attached to identities: 2, attached to roles: 1, built in: 1')).toBeTruthy()
   })
 
-  it('US1-2: selecting with more candidates than the limit says how many of how many are selected', async () => {
+  it('US1-2 (009 FR-141/FR-142; was "20 of 34 ... on this page selected"): selecting with more candidates than the limit says how many are selected and how many were added and remain', async () => {
     serve(candidatePage())
     renderView()
     expect(await screen.findByText('34 unattached of 44 policies on this page')).toBeTruthy()
     expect(screen.queryByText(/of 34 unattached policies on this page selected/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
-    expect(screen.getByText('20 of 34 unattached policies on this page selected; select the rest after this run')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
+    expect(screen.queryByText(/unattached policies on this page selected; select the rest/)).toBeNull()
+    expect(screen.getByText('20 added. 20 of 20 per run selected; 14 more on this page can be selected after this run.')).toBeTruthy()
+    expect(screen.getByText('20 selected, limit 20 per run')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
   })
 
@@ -54,7 +56,7 @@ describe('Managed policies page summary', () => {
     serve(mixedPage())
     renderView()
     await screen.findByText('2 unattached of 100 policies on this page')
-    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
     expect(text()).not.toContain('selected; select the rest')
   })
 
@@ -62,7 +64,7 @@ describe('Managed policies page summary', () => {
     serve(candidatePage())
     renderView()
     await screen.findByText('34 unattached of 44 policies on this page')
-    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
     expect(text()).not.toContain('reached')
     fireEvent.click(checkbox('Candidate021'))
     expect(checkbox('Candidate021').checked).toBe(false)
@@ -70,7 +72,7 @@ describe('Managed policies page summary', () => {
     const message = screen.getByText('Limit of 20 per run reached; the policy was not selected.')
     const region = message.closest('[aria-live]')!
     expect(region.getAttribute('aria-live')).toBe('polite')
-    for (const control of [checkbox('Candidate021'), checkbox('Candidate001'), screen.getByRole('button', { name: 'Select unattached' })]) {
+    for (const control of [checkbox('Candidate021'), checkbox('Candidate001'), screen.getByRole('button', { name: 'Select unattached on this page' })]) {
       const ids = (control.getAttribute('aria-describedby') ?? '').split(' ')
       expect(ids).toContain(region.id)
     }
@@ -87,7 +89,7 @@ describe('Managed policies page summary', () => {
     expect(await screen.findByText('No unattached policies on this page')).toBeTruthy()
     expect(screen.getByText(OTHER_PAGES)).toBeTruthy()
     expect(screen.queryByRole('columnheader', { name: 'Select' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Select unattached' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Select unattached on this page' })).toBeNull()
     expect(screen.getByText('0 unattached of 98 policies on this page')).toBeTruthy()
   })
 
@@ -141,7 +143,7 @@ describe('Managed policies page summary', () => {
     api.mockImplementation(async () => page(candidatePage().filter(row => !gone.has(row.id))) as never)
     renderView()
     await screen.findByText('34 unattached of 44 policies on this page')
-    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
     expect(screen.getByRole('button', { name: 'Delete selected (20)' })).toBeTruthy()
     gone.add('cand-001')
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
@@ -161,7 +163,7 @@ describe('Managed policies page summary', () => {
     api.mockImplementation(async () => page(candidatePage().filter(row => !gone.has(row.id))) as never)
     renderView()
     await screen.findByText('34 unattached of 44 policies on this page')
-    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
     gone.add('cand-001')
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Delete selected (19)' })).toBeTruthy())

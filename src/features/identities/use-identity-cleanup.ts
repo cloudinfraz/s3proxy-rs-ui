@@ -6,9 +6,10 @@ import { invalidateControl } from '../../api/query-keys'
 import type { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
 import { batchOperationLimit, runBoundedBatch } from '../operations/batch'
 import { useResultFocus } from '../operations/cleanup-run'
-import { progressText, verificationGuidanceText } from '../policies/cleanup-summary'
+import { useCrossPageSelection } from '../operations/use-cross-page-selection'
+import { addedToSelectionText, progressText, removedFromSelectionText, verificationGuidanceText } from '../policies/cleanup-summary'
 import { blockedReason, type ReviewState } from './identity-review'
-import type { Identity } from './identity-view'
+import { identityKey, type Identity } from './identity-view'
 import type { IdentityData } from './use-identity-data'
 
 /** The backend refused the token: the identity changed (or its dependent state is changing) since its review. */
@@ -29,15 +30,24 @@ const failureText = (item: { key: Identity; error: Error }) => item.error instan
       ? `${item.key.s3_access_key}: ${item.error.reason === 'iam-role' ? 'used by an IAM role' : 'too many dependents for a reviewed delete'}, not deleted`
       : `${item.key.s3_access_key}: deletion failed`
 
-/** Bulk deletion of obsolete virtual identities. Runs on the page's mutation lifecycle; holds no secrets. */
-export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
+/**
+ * Bulk deletion of obsolete virtual identities. Runs on the page's mutation lifecycle; holds no secrets.
+ * The selection is keyed by credential id, kept in selection order (at most `batchOperationLimit`) and survives page changes
+ * and refreshes (009 FR-140). It is cleared when `scopeKey` (view, readiness link) changes or the page is left. When the
+ * confirmation opens, one deletion review is read per selected identity, off-page ones included; nothing is read before that.
+ */
+export function useIdentityCleanup({ mutation, data, readinessIdentityId, scopeKey, pageKey }: {
   mutation: ReturnType<typeof useReviewedMutation<never>>
   data: IdentityData
   readinessIdentityId: string | null
+  scopeKey: string
+  pageKey: string
 }) {
   const client = useQueryClient()
   const { pending } = mutation
-  const [selection, setSelection] = useState<Set<string>>(() => new Set())
+  const selection = useCrossPageSelection<Identity>({ keyOf: identityKey, scopeKey })
+  const [announcement, setAnnouncement] = useState<string | null>(null)
+  const [seen, setSeen] = useState<{ signature: string; pageKey: string; ids: ReadonlySet<string> } | null>(null)
   const [limitReached, setLimitReached] = useState(false)
   /**
    * The ordered identities the confirmation showed when it opened. Display and run use this one frozen set (never the
@@ -59,28 +69,40 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   const deletableCount = reviewStates.filter(state => state?.kind === 'ready' && state.review.deletable).length
   const items = [...(data.identities.data ?? []), ...(data.readiness.data && !data.readinessFromPage ? [data.readiness.data] : [])]
   const candidates = items.filter((identity, index, all) => identity.access_mode === 'virtual' && (identity.virtual_bucket_count === 0 || identity.credential_id === readinessIdentityId) && all.findIndex(candidate => candidate.credential_id === identity.credential_id) === index)
-  const selected = candidates.filter(identity => selection.has(identity.s3_access_key))
-  // Keys that are no longer cleanup candidates on the displayed page are dropped, not remembered,
-  // so a returning identity can never reclaim a slot and the selection never exceeds the limit.
-  if (selected.length !== selection.size) setSelection(new Set(selected.map(identity => identity.s3_access_key)))
+  const rows = data.identities.data
+  // A new read of the displayed page: a selected identity that is on it but no longer a candidate, or that was on this same
+  // page before the refresh and is gone, leaves the selection and is named (FR-144). Selected identities that are not on
+  // the displayed page (including everything on the page the operator just left) are kept and never read.
+  // Keyed by content (ids and candidate flags), not by array identity, so an equal re-read never re-runs it.
+  const candidateIds = new Set(candidates.map(identityKey))
+  const signature = rows ? `${pageKey}\n${items.map(identity => `${identityKey(identity)}:${candidateIds.has(identityKey(identity)) ? 1 : 0}`).join(',')}` : ''
+  if (rows && signature !== seen?.signature) {
+    const displayed = new Set(items.map(identityKey))
+    const before = seen?.pageKey === pageKey ? seen.ids : null
+    const removed = selection.prune(id => displayed.has(id) ? !candidateIds.has(id) : before?.has(id) ?? false)
+    setSeen({ signature, pageKey, ids: new Set(rows.map(identityKey)) })
+    if (removed.length > 0) setAnnouncement(removedFromSelectionText(removed.map(identity => identity.s3_access_key)))
+  }
 
-  function toggle(accessKey: string) {
+  function edited() {
     setResult(null)
     setNeedsVerification(false)
     setFailures([])
-    setLimitReached(!selection.has(accessKey) && selected.length >= batchOperationLimit)
-    setSelection(current => {
-      const next = new Set(current)
-      if (next.has(accessKey)) next.delete(accessKey)
-      else if (candidates.filter(identity => current.has(identity.s3_access_key)).length < batchOperationLimit) next.add(accessKey)
-      return next
-    })
+    setAnnouncement(null)
   }
 
+  function toggle(identity: Identity) {
+    edited()
+    setLimitReached(selection.toggle(identity))
+  }
+
+  /** Adds the not-yet-selected candidates of the displayed page, in page order, up to the remaining capacity. */
   function selectListed() {
+    const readinessOffPage = Boolean(data.readiness.data && !data.readinessFromPage && candidates.some(identity => identity.credential_id === data.readiness.data?.credential_id))
     setFailures([])
     setLimitReached(false)
-    setSelection(new Set(candidates.slice(0, batchOperationLimit).map(identity => identity.s3_access_key)))
+    const { added, remainingOnPage } = selection.addFromPage(candidates)
+    setAnnouncement(addedToSelectionText(added, selection.count + added, batchOperationLimit, remainingOnPage, readinessOffPage ? 'this page and the readiness candidate' : 'this page'))
   }
 
   function closeReview() {
@@ -91,8 +113,9 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
 
   /** Freezes the selection and reads one deletion review per identity (at most 20), once; late answers of a closed confirmation are dropped. */
   function openDialog() {
-    if (selected.length === 0) return
-    const targets = Object.freeze([...selected])
+    if (selection.count === 0) return
+    setAnnouncement(null)
+    const targets = Object.freeze([...selection.values])
     const current = ++generation.current
     const settle = (identity: Identity, state: ReviewState) => {
       if (generation.current === current) setReviews(previous => new Map(previous).set(identity.credential_id ?? '', state))
@@ -141,7 +164,7 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
       onSuccess: async outcome => {
         closeReview()
         setProgress(null)
-        setSelection(new Set(outcome.failed.map(item => item.key.s3_access_key).concat(outcome.indeterminate.map(item => item.key.s3_access_key))))
+        selection.retain(new Set(outcome.failed.map(item => identityKey(item.key)).concat(outcome.indeterminate.map(item => identityKey(item.key)))))
         setResult(`${outcome.succeeded.length} deleted, ${outcome.failed.length} failed, ${outcome.indeterminate.length} need verification.`)
         setNeedsVerification(outcome.indeterminate.length > 0)
         setFailures([
@@ -158,15 +181,16 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId }: {
   }
 
   return {
-    candidates, selected, selection, review, reviews, reviewsSettled: settled, deletableCount, open: review !== null, result, failures, limitReached,
+    candidates, selected: selection.values, isSelected: (identity: Identity) => selection.has(identityKey(identity)), review, reviews, reviewsSettled: settled, deletableCount, open: review !== null, result, failures, limitReached, announcement,
     toggle, selectListed, run, regionRef,
     guidance: needsVerification ? verificationGuidanceText : null,
     progressLabel: pending && progress ? progressText(progress.index, progress.total) : '',
     openDialog,
     closeDialog: closeReview,
-    clearSelection: () => { setLimitReached(false); setSelection(new Set()) },
-    /** Semantic navigation boundary: drop the selection and close the bulk confirmation. */
-    reset: () => { setLimitReached(false); setSelection(new Set()); closeReview() },
+    remove: (identity: Identity) => { edited(); setLimitReached(false); selection.remove(identityKey(identity)) },
+    clearSelection: () => { edited(); setLimitReached(false); selection.clear() },
+    /** Semantic navigation boundary (view or readiness link): drop the selection and close the bulk confirmation. */
+    reset: () => { edited(); setLimitReached(false); selection.clear(); closeReview() },
   }
 }
 

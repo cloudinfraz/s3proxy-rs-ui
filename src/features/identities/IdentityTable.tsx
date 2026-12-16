@@ -9,15 +9,15 @@ export function IdentityTable({ rows, loading, directMappingsOnly, selectable, i
   directMappingsOnly: boolean
   /** Access keys that can be selected for cleanup; the Select column is hidden when empty. */
   selectable: ReadonlySet<string>
-  isSelected: (accessKey: string) => boolean
-  toggle: (accessKey: string) => void
+  isSelected: (identity: Identity) => boolean
+  toggle: (identity: Identity) => void
   /** Ids of the limit text and notice that describe the selection controls. */
   describedBy?: string
   view: (identity: Identity) => void
   act: (action: IdentityAction) => void
 }) {
   return <DataTable rows={directMappingsOnly ? directMappingRows([...rows]) : [...rows]} rowKey={identity => identity.credential_id ?? identity.s3_access_key} loading={loading} columns={[
-    ...(!directMappingsOnly && selectable.size > 0 ? [{ label: 'Select', value: (identity: Identity) => selectable.has(identity.s3_access_key) ? <input type="checkbox" aria-label={`Select ${identity.s3_access_key} for cleanup`} aria-describedby={describedBy} checked={isSelected(identity.s3_access_key)} onChange={() => toggle(identity.s3_access_key)} /> : null }] : []),
+    ...(!directMappingsOnly && selectable.size > 0 ? [{ label: 'Select', value: (identity: Identity) => selectable.has(identity.s3_access_key) ? <input type="checkbox" aria-label={`Select ${identity.s3_access_key} for cleanup`} aria-describedby={describedBy} checked={isSelected(identity)} onChange={() => toggle(identity)} /> : null }] : []),
     { label: 'Access key', value: identity => <code>{identity.s3_access_key}</code> },
     { label: 'Mode', value: identity => identity.access_mode },
     { label: 'Azure account', value: identity => identity.azure_account },

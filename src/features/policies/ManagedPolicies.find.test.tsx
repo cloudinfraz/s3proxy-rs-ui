@@ -100,7 +100,7 @@ describe('ManagedPolicies find by exact name', () => {
     await screen.findByRole('dialog', { name: 'created-policy' })
     const notice = document.querySelector('.policy-create-notice')!
     await waitFor(() => expect(notice.textContent).toContain('created-policy'))
-    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
     const deleteLabel = screen.getByRole('button', { name: /Delete selected/ }).textContent
     const before = api.mock.calls.length
 
@@ -137,7 +137,7 @@ describe('ManagedPolicies find by exact name', () => {
     let failures = 1
     setup(operationId => operationId === 'getPolicy' && failures-- > 0 ? Promise.reject(failure()) : undefined)
     await screen.findByRole('button', { name: 'View policy-0001' })
-    fireEvent.click(screen.getByRole('button', { name: 'Select unattached' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
     const deleteLabel = screen.getByRole('button', { name: /Delete selected/ }).textContent
     await find(wantedName)
     const alert = await screen.findByRole('alert')
