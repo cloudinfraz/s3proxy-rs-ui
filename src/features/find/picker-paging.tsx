@@ -1,6 +1,9 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import './find.css'
 
+/** Order text of a picker whose operation does not declare an order in the pinned contract (listBackendOptions, listRolePolicyOptions). */
+export const serverOrder = 'in server order (the contract does not state the order)'
+
 export type PickerPagingTextInput = {
   /** Plural noun with a capital, for example "Policies". */
   plural: string

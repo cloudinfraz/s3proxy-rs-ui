@@ -39,7 +39,7 @@ describe('identity default-backend picker (old behavior)', () => {
     await screen.findByRole('option', { name: 'backend-001' })
     const select = screen.getByLabelText('Default backend') as HTMLSelectElement
     fireEvent.change(select, { target: { value: backendId(5) } })
-    fireEvent.click(screen.getByRole('button', { name: 'Next backend page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next backend options page' }))
     await screen.findByRole('option', { name: 'backend-101' })
     expect(select.value).toBe(backendId(5))
     await waitFor(() => expect(within(select).getByRole('option', { name: 'backend-005' })).toBeTruthy())

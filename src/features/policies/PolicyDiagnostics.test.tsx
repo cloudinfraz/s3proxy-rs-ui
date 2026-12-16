@@ -183,8 +183,8 @@ describe('PolicyDiagnostics cross-page identity selection', () => {
     const view = render(<PolicyDiagnostics />)
     const select = screen.getByLabelText('Identity') as HTMLSelectElement
     fireEvent.change(select, { target: { value: identity.credential_id } })
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
-    expect(screen.getByText('Identity page 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
+    expect(screen.getByText('Identity option page 2')).toBeTruthy()
     expect(select.value).toBe(identity.credential_id)
     expect(label(select)).toBe('SIMULATOR_KEY')
     details[identity.credential_id] = ready(identity)
@@ -197,7 +197,7 @@ describe('PolicyDiagnostics cross-page identity selection', () => {
     const view = render(<PolicyDiagnostics />)
     const select = screen.getByLabelText('Identity') as HTMLSelectElement
     fireEvent.change(select, { target: { value: identity.credential_id } })
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
     fireEvent.change(select, { target: { value: other.credential_id } })
     details[identity.credential_id] = ready(identity)
     view.rerender(<PolicyDiagnostics />)

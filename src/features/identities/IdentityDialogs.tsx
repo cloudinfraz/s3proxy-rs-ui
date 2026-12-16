@@ -15,7 +15,7 @@ function BackendField({ emptyLabel, choice, selector }: { emptyLabel: string; ch
   return <>
     <label>Default backend<select name="default_backend_id" value={choice.selectedBackendId} onChange={event => choice.setSelectedBackendId(event.target.value)}><option value="">{emptyLabel}</option>{options.map(backend => <option key={backend.id} value={backend.id} disabled={backend.disabled}>{backend.label}</option>)}</select></label>
     <BackendFinder choose={choice.setSelectedBackendId} />
-    <BackendSelectorPagination page={selector.page} pending={selector.query.isFetching} canPrevious={selector.canPrevious} canNext={selector.canNext} previous={selector.previous} next={selector.next} />
+    <BackendSelectorPagination selector={selector} pending={selector.query.isFetching} />
   </>
 }
 

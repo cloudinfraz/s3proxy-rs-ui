@@ -1,6 +1,7 @@
 // Shared synthetic setup of the role attach page tests (009 T005). Synthetic data only.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { vi, type Mock } from 'vitest'
 import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
@@ -43,6 +44,8 @@ export function setup({ override, operation = 'attach' }: { override?: Override;
     throw new Error(`unexpected request ${operationId}`)
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><RoleDialog operation={operation} initial={roleDetail()} limits={limits} close={close} changed={changed} /></QueryClientProvider>)
-  return { changed, close }
+  const dialog = (initial: Schema['AdminIamRoleDetail']): ReactElement => <QueryClientProvider client={client}><RoleDialog operation={operation} initial={initial} limits={limits} close={close} changed={changed} /></QueryClientProvider>
+  const view = render(dialog(roleDetail()))
+  /** Re-renders the dialog with newer parent data (for example after a conflict recovery). */
+  return { changed, close, client, rerenderWith: (initial: Schema['AdminIamRoleDetail']) => view.rerender(dialog(initial)) }
 }

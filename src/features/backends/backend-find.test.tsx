@@ -81,7 +81,7 @@ describe('backend picker: find by exact name', () => {
     await waitFor(() => expect(status().textContent).toBe(FOUND))
     await waitFor(() => expect(select().value).toBe(wantedBackend.id))
     expect(optionNames()).toContain(wantedBackendName)
-    expect(screen.getByText('Backend page 1')).toBeTruthy()
+    expect(screen.getByText('Backend option page 1')).toBeTruthy()
     expect(api.mock.calls.slice(before).map(([id, input]) => [id, input?.parameters])).toEqual([
       ['getBackendProjection', { path: { name: wantedBackendName } }],
       ['getBackendOption', { path: { backend_id: wantedBackend.id } }],
