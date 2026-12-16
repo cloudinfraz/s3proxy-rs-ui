@@ -47,9 +47,9 @@ describe('role attach picker: find by exact name', () => {
     find(wantedName)
     await waitFor(() => expect(status().textContent).toBe(FOUND))
     expect(policySelect().value).toBe(wanted.id)
-    expect(within(policySelect()).getByRole('option', { name: `${wantedName} (found)` })).toBeTruthy()
+    expect(within(policySelect()).getByRole('option', { name: `${wantedName} (chosen)` })).toBeTruthy()
     await waitFor(() => expect(document.activeElement).toBe(reviewButton()))
-    expect(screen.getByText('Policy page 1')).toBeTruthy()
+    expect(screen.getByText('Policy option page 1')).toBeTruthy()
     expect(api.mock.calls.slice(before).map(([id, input]) => [id, input?.parameters])).toEqual([
       ['getPolicy', { path: { name: wantedName } }],
       ['getAdminPolicy', { path: { policy_id: wanted.id } }],
@@ -79,7 +79,7 @@ describe('role attach picker: find by exact name', () => {
     find(attachedPolicy.name)
     await waitFor(() => expect(status().textContent).toBe(`Policy "${attachedPolicy.name}" is already attached to this role.`))
     expect(policySelect().value).toBe(summary(5).id)
-    expect(optionNames().some(name => name?.includes('(found)'))).toBe(false)
+    expect(optionNames().some(name => name?.includes('(chosen)'))).toBe(false)
   })
 
   it('US1-3: a missing name is reported as not found; the picker value and page stay', async () => {
@@ -131,7 +131,7 @@ describe('role attach picker: find by exact name', () => {
     first.resolve(policyResponse())
     await settle()
     expect(policySelect().value).toBe(summary(5).id)
-    expect(optionNames()).not.toContain(`${wantedName} (found)`)
+    expect(optionNames()).not.toContain(`${wantedName} (chosen)`)
   })
 
   it('US1-7: paging the options aborts a pending lookup and drops its result', async () => {
@@ -140,24 +140,69 @@ describe('role attach picker: find by exact name', () => {
     setup({ override: (operationId, input) => operationId === 'getPolicy' ? (signal = input?.signal, first.promise) : undefined })
     await ready()
     find(wantedName)
-    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
     expect(signal?.aborted).toBe(true)
     await screen.findByRole('option', { name: 'policy-0101' })
     first.resolve(policyResponse())
     await settle()
     expect(policySelect().value).toBe('')
-    expect(optionNames().some(name => name?.includes('(found)'))).toBe(false)
+    expect(optionNames().some(name => name?.includes('(chosen)'))).toBe(false)
   })
 
-  it('paging the options clears a found choice (retention is T008)', async () => {
-    setup()
+  it('paging the options keeps a found choice selected and visible as "(chosen)" with one detail read (009 T008)', async () => {
+    const { changed } = setup()
     await ready()
     find(wantedName)
     await waitFor(() => expect(policySelect().value).toBe(wanted.id))
-    fireEvent.click(screen.getByRole('button', { name: 'Next policy page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
     await screen.findByRole('option', { name: 'policy-0101' })
-    expect(policySelect().value).toBe('')
-    expect(optionNames().some(name => name?.includes('(found)'))).toBe(false)
+    expect(policySelect().value).toBe(wanted.id)
+    expect(optionNames()).toContain(`${wantedName} (chosen)`)
+    expect(api.mock.calls.filter(([id]) => id === 'getAdminPolicy')).toHaveLength(1)
+    fireEvent.submit(reviewButton().closest('form')!)
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: Attach policy' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(changed).toHaveBeenCalled())
+    expect(api.mock.calls.find(([id]) => id === 'attachReviewedRolePolicy')![1]).toEqual({ parameters: { path: { role_id: 'role-id' } }, body: mutationBody(wanted.id, wanted.revision) })
+  })
+
+  it('paging the options keeps a policy chosen from the page, visible as "(chosen)", and attaches it (009 T008)', async () => {
+    const { changed } = setup()
+    await ready()
+    fireEvent.change(policySelect(), { target: { value: summary(5).id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
+    await screen.findByRole('option', { name: 'policy-0101' })
+    expect(policySelect().value).toBe(summary(5).id)
+    expect(optionNames()).toContain(`${summary(5).name} (chosen)`)
+    expect(api.mock.calls.filter(([id]) => id === 'getAdminPolicy')).toHaveLength(0)
+    fireEvent.submit(reviewButton().closest('form')!)
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: Attach policy' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(changed).toHaveBeenCalled())
+    expect(api.mock.calls.find(([id]) => id === 'attachReviewedRolePolicy')![1]).toEqual({ parameters: { path: { role_id: 'role-id' } }, body: mutationBody(summary(5).id, summary(5).revision) })
+  })
+
+  it('a found policy stays offered after another pick and can be picked again with its revision', async () => {
+    const { changed } = setup()
+    await ready()
+    find(wantedName)
+    await waitFor(() => expect(policySelect().value).toBe(wanted.id))
+    fireEvent.change(policySelect(), { target: { value: summary(6).id } })
+    expect(optionNames()).toContain(`${wantedName} (found)`)
+    fireEvent.change(policySelect(), { target: { value: wanted.id } })
+    fireEvent.submit(reviewButton().closest('form')!)
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: Attach policy' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm change' }))
+    await waitFor(() => expect(changed).toHaveBeenCalled())
+    expect(api.mock.calls.find(([id]) => id === 'attachReviewedRolePolicy')![1]).toEqual({ parameters: { path: { role_id: 'role-id' } }, body: mutationBody(wanted.id, wanted.revision) })
+  })
+
+  it('US2: states range, "in server order (the contract does not state the order)" and "More" for the role policy picker; first option does not claim completeness', async () => {
+    setup()
+    await ready()
+    expect(screen.getByText('Policies 1–100, in server order (the contract does not state the order). More on the next page.')).toBeTruthy()
+    expect(optionNames()[0]).toBe('Select policy (this page)')
+    expect(screen.getByRole('button', { name: 'Previous policy options page' })).toHaveProperty('disabled', true)
   })
 
   it('the finder is not offered when detaching a policy', async () => {

@@ -91,7 +91,7 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     find(wantedName)
     await waitFor(() => expect(status().textContent).toBe(FOUND))
     expect(policySelect().value).toBe(wanted.id)
-    expect(within(policySelect()).getByRole('option', { name: `${wantedName} (found)` })).toBeTruthy()
+    expect(within(policySelect()).getByRole('option', { name: `${wantedName} (chosen)` })).toBeTruthy()
     expect(reviewButton().disabled).toBe(false)
     await waitFor(() => expect(document.activeElement).toBe(reviewButton()))
     expect(screen.getByText('Policy option page 1')).toBeTruthy()
@@ -187,7 +187,7 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     find(wantedName)
     await waitFor(() => expect(status().textContent).toBe(ALREADY))
     expect(policySelect().value).toBe(summary(5).id)
-    expect(optionNames()).not.toContain(`${wantedName} (found)`)
+    expect(optionNames()).not.toContain(`${wantedName} (chosen)`)
     expect(api.mock.calls.filter(([id]) => id === 'listAdminIdentityPolicies')).toHaveLength(1)
   })
 
@@ -245,7 +245,7 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     first.resolve(policyResponse())
     await settle()
     expect(policySelect().value).toBe(summary(5).id)
-    expect(optionNames()).not.toContain(`${wantedName} (found)`)
+    expect(optionNames()).not.toContain(`${wantedName} (chosen)`)
   })
 
   it('US1-7: changing the identity aborts a pending lookup, drops its result and clears the finder', async () => {
@@ -280,7 +280,7 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     late.resolve(phase === 'getPolicy' ? policyResponse() : policyDetail())
     await settle()
     expect(policySelect().value).toBe(manual.id)
-    expect(optionNames()).not.toContain(`${wantedName} (found)`)
+    expect(optionNames()).not.toContain(`${wantedName} (chosen)`)
     fireEvent.click(reviewButton())
     const dialog = await screen.findByRole('dialog', { name: 'Confirm: attach policy' })
     expect(dialog.textContent).toContain(manual.name)
@@ -290,16 +290,20 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     if (phase === 'getPolicy') expect(api.mock.calls.filter(([id]) => id === 'getAdminPolicy')).toHaveLength(0)
   })
 
-  it('clears the found choice when the option page changes (retention arrives with T008)', async () => {
+  it('keeps the found choice, visible as "(chosen)", when the option page changes, with at most one detail read (009 T008)', async () => {
     setup()
     await chooseIdentity()
     find(wantedName)
     await waitFor(() => expect(policySelect().value).toBe(wanted.id))
     fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
     await screen.findByRole('option', { name: 'policy-0101' })
-    expect(policySelect().value).toBe('')
-    expect(optionNames()).not.toContain(`${wantedName} (found)`)
-    expect(reviewButton().disabled).toBe(true)
+    expect(policySelect().value).toBe(wanted.id)
+    expect(optionNames()).toContain(`${wantedName} (chosen)`)
+    expect(reviewButton().disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous policy options page' }))
+    await screen.findByRole('option', { name: 'policy-0001' })
+    expect(policySelect().value).toBe(wanted.id)
+    expect(api.mock.calls.filter(([id]) => id === 'getAdminPolicy')).toHaveLength(1)
   })
 })
 

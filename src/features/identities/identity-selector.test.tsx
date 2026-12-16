@@ -23,10 +23,10 @@ function Selector() {
   const selector = useIdentitySelectorPage(mode, true, selected)
   return <>
     <select aria-label="Identity" value={selected} onChange={event => setSelected(event.target.value)}>
-      <option value="">Select identity</option>
+      <option value="">Select identity (this page)</option>
       {selector.items.map(identity => <option key={identity.credential_id} value={identity.credential_id}>{identity.s3_access_key}</option>)}
     </select>
-    <IdentitySelectorPagination page={selector.page} pending={selector.query.isFetching || selector.selectedQuery.isFetching} canPrevious={selector.canPrevious} canNext={selector.canNext} previous={selector.previous} next={selector.next} />
+    <IdentitySelectorPagination selector={selector} pending={selector.query.isFetching || selector.selectedQuery.isFetching} />
     <button onClick={() => setMode(current => current === 'direct' ? 'virtual' : 'direct')}>Change mode</button>
   </>
 }
@@ -50,7 +50,7 @@ describe('identity selector pagination', () => {
     const select = await screen.findByLabelText('Identity')
     await screen.findByRole('option', { name: 'FIRST' })
     fireEvent.change(select, { target: { value: first.credential_id } })
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
 
     await screen.findByRole('option', { name: 'SECOND' })
     await screen.findByRole('option', { name: 'FIRST' })
@@ -67,11 +67,11 @@ describe('identity selector pagination', () => {
     })
     renderSelector()
     await screen.findByRole('option', { name: 'FIRST' })
-    fireEvent.click(screen.getByRole('button', { name: 'Next identity page' }))
-    await screen.findByText('Identity page 2')
+    fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
+    await screen.findByText('Identity option page 2')
     fireEvent.click(screen.getByRole('button', { name: 'Change mode' }))
 
-    await waitFor(() => expect(screen.getByText('Identity page 1')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Identity option page 1')).toBeTruthy())
     expect(operationMocks.invokeOperation).toHaveBeenCalledWith('listIdentityProjectionPage', expect.objectContaining({ parameters: { query: expect.objectContaining({ access_mode: 'virtual', after_id: undefined }) } }))
   })
 
@@ -138,5 +138,40 @@ describe('identity selector pagination', () => {
     for (const operationId of ['listIdentityProjectionPage', 'getIdentityProjection']) {
       expect(operationMocks.invokeOperation).toHaveBeenCalledWith(operationId, expect.objectContaining({ signal: expect.any(AbortSignal) }))
     }
+  })
+
+  describe('range, order and more text (009 T007, FR-120)', () => {
+    const pageOf = (count: number, next: string | null) => ({ items: Array.from({ length: count }, (_, index) => ({ ...first, credential_id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, s3_access_key: `KEY${index}` })), next_after_id: next, default_page_size: 100, max_page_size: 200 })
+    const paging = () => document.querySelector('.picker-paging-text')?.textContent
+
+    it('states range, the declared id order and "more" on the first page, a middle page and the last page', async () => {
+      operationMocks.invokeOperation.mockImplementation(async (_op: string, input: { parameters?: { query?: { after_id?: string } } }) => {
+        const after = input.parameters?.query?.after_id
+        return after === 'c3' ? pageOf(40, null) : after === 'c2' ? pageOf(100, 'c3') : after === 'c1' ? pageOf(100, 'c2') : pageOf(100, 'c1')
+      })
+      renderSelector()
+      await waitFor(() => expect(paging()).toBe('Identities 1–100, ordered by id (not by access key). More on the next page.'))
+      fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
+      await waitFor(() => expect(paging()).toBe('Identities 101–200, ordered by id (not by access key). More on the next page.'))
+      fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
+      await waitFor(() => expect(paging()).toBe('Identities 201–300, ordered by id (not by access key). More on the next page.'))
+      fireEvent.click(screen.getByRole('button', { name: 'Next identity options page' }))
+      await waitFor(() => expect(paging()).toBe('Identities 301–340, ordered by id (not by access key).'))
+    })
+
+    it('shows no range while the page is loading', async () => {
+      operationMocks.invokeOperation.mockImplementation(() => new Promise(() => {}))
+      renderSelector()
+      await waitFor(() => expect(operationMocks.invokeOperation).toHaveBeenCalled())
+      expect(paging()).toBe('')
+    })
+
+    it('shows no range when the page failed', async () => {
+      operationMocks.invokeOperation.mockRejectedValue(new Error('boom'))
+      renderSelector()
+      await waitFor(() => expect(operationMocks.invokeOperation).toHaveBeenCalled())
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(paging()).toBe('')
+    })
   })
 })

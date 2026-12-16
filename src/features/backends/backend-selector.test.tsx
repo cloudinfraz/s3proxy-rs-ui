@@ -16,7 +16,7 @@ function Selector() {
   const selector = useBackendSelectorPage()
   return <>
     <output aria-label="items">{selector.query.data?.items.map(item => item.id).join(',')}</output>
-    <BackendSelectorPagination page={selector.page} pending={selector.query.isFetching} canPrevious={selector.canPrevious} canNext={selector.canNext} previous={selector.previous} next={selector.next} />
+    <BackendSelectorPagination selector={selector} pending={selector.query.isFetching} />
   </>
 }
 
@@ -33,10 +33,10 @@ describe('backend selector pagination', () => {
       input.parameters?.query?.after_id ? page('b2', null) : page('b1', 'cursor-2'))
     renderSelector()
     await waitFor(() => expect(screen.getByLabelText('items').textContent).toBe('b1'))
-    fireEvent.click(screen.getByRole('button', { name: 'Next backend page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next backend options page' }))
     await waitFor(() => expect(screen.getByLabelText('items').textContent).toBe('b2'))
-    expect(screen.getByRole('button', { name: 'Next backend page' })).toHaveProperty('disabled', true)
-    fireEvent.click(screen.getByRole('button', { name: 'Previous backend page' }))
+    expect(screen.getByRole('button', { name: 'Next backend options page' })).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous backend options page' }))
     await waitFor(() => expect(screen.getByLabelText('items').textContent).toBe('b1'))
   })
 
@@ -45,8 +45,30 @@ describe('backend selector pagination', () => {
       input.parameters?.query?.after_id ? page('b2', 'cursor-2') : page('b1', 'cursor-2'))
     renderSelector()
     await waitFor(() => expect(screen.getByLabelText('items').textContent).toBe('b1'))
-    fireEvent.click(screen.getByRole('button', { name: 'Next backend page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next backend options page' }))
     await waitFor(() => expect(screen.getByLabelText('items').textContent).toBe('b2'))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Next backend page' })).toHaveProperty('disabled', true))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next backend options page' })).toHaveProperty('disabled', true))
+  })
+
+  describe('range and order text (009 T007, FR-120)', () => {
+    const many = (count: number, next: string | null) => ({ items: Array.from({ length: count }, (_, index) => option(`b${index}`)), next_after_id: next, default_page_size: 100, max_page_size: 200 })
+    const paging = () => document.querySelector('.picker-paging-text')?.textContent
+    const serverOrder = 'in server order (the contract does not state the order)'
+
+    it('states the range, that the contract does not declare the order, and "more" only while a next cursor exists', async () => {
+      operationMocks.invokeOperation.mockImplementation(async (_op: string, input: { parameters?: { query?: { after_id?: string } } }) =>
+        input.parameters?.query?.after_id ? many(30, null) : many(100, 'cursor-2'))
+      renderSelector()
+      await waitFor(() => expect(paging()).toBe(`Backends 1–100, ${serverOrder}. More on the next page.`))
+      fireEvent.click(screen.getByRole('button', { name: 'Next backend options page' }))
+      await waitFor(() => expect(paging()).toBe(`Backends 101–130, ${serverOrder}.`))
+    })
+
+    it('shows no range while loading or after a failure', async () => {
+      operationMocks.invokeOperation.mockImplementation(() => new Promise(() => {}))
+      renderSelector()
+      await waitFor(() => expect(operationMocks.invokeOperation).toHaveBeenCalled())
+      expect(paging()).toBe('')
+    })
   })
 })

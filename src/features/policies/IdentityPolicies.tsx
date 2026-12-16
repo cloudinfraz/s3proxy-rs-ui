@@ -28,7 +28,10 @@ export default function IdentityPolicies() {
   const attachmentCursor = attachmentCursors[attachmentCursors.length - 1]
   const relationships = useQuery({ queryKey: policyKeys.identity(credentialId, attachmentCursor), enabled: credentialId.length > 0, queryFn: ({ signal }) => invokeOperation('listAdminIdentityPolicies', { parameters: { path: { credential_id: credentialId }, query: { limit: 100, after_id: attachmentCursor ?? undefined } }, signal }) })
   const [policyId, setPolicyId] = useState('')
-  // A policy found by exact name is the explicit choice even when it is not on the shown option page.
+  // The explicit choice (picked from a page or found by exact name) is kept, with the summary it was made with, while the
+  // operator pages the options; it is shown as an extra option when it is not on the shown page (009 T008, FR-121).
+  const [chosen, setChosen] = useState<PolicySummary | null>(null)
+  // The policy last found by exact name stays offered (as before) even when the operator then picks another one.
   const [found, setFound] = useState<PolicySummary | null>(null)
   // True only while the current choice was made by the exact find; any manual pick sets it to false.
   const [choiceFromFind, setChoiceFromFind] = useState(false)
@@ -49,9 +52,9 @@ export default function IdentityPolicies() {
   async function prepare(operation: 'attach' | 'detach', attachment?: IdentityPolicyAttachment) {
     if (!credentialId || pending) return
     // A choice made by the exact find uses the found summary (fresher revision). A manual pick uses the option page
-    // entry; the found summary is used only for its own extra option, which is not on the option page.
+    // entry; the retained summary is used only for its own extra option, which is not on the option page.
     const fromPage = policies.data?.items.find(item => item.id === policyId)
-    const fromFound = found?.id === policyId ? found : undefined
+    const fromFound = found?.id === policyId ? found : chosen?.id === policyId ? chosen : undefined
     const selectedPolicy = operation === 'attach' ? (choiceFromFind ? fromFound ?? fromPage : fromPage ?? fromFound) : attachment
     if (!selectedPolicy) { setError(new Error('Select an available policy')); return }
     const intent = { operation, credentialId, policy: selectedPolicy } as const
@@ -72,36 +75,38 @@ export default function IdentityPolicies() {
       const input = { parameters: { path: { credential_id: review.detail.credential_id } }, body: identityPolicyRequest(review.detail, review.policy) }
       if (review.operation === 'attach') await invokeOperation('attachReviewedAdminIdentityPolicy', input)
       else await invokeOperation('detachReviewedAdminIdentityPolicy', input)
-      await invalidateControl(client); setReview(null); setPolicyId(''); setFound(null); await relationships.refetch()
+      await invalidateControl(client); setReview(null); setPolicyId(''); setChosen(null); setFound(null); await relationships.refetch()
     } catch (cause) {
       setError(cause instanceof Error ? cause : new Error('Attachment change failed')); setReview(null)
       if (cause instanceof ApiError && cause.status === 409) { await invalidateControl(client); await relationships.refetch() }
     } finally { setPending(false) }
   }
 
-  function chooseIdentity(id: string) { invalidatePreparation(); setCredentialId(id); setPolicyId(''); setFound(null); setPolicyCursors([null]); setAttachmentCursors([null]) }
+  function chooseIdentity(id: string) { invalidatePreparation(); setCredentialId(id); setPolicyId(''); setChosen(null); setFound(null); setPolicyCursors([null]); setAttachmentCursors([null]) }
   const attached = new Set(relationships.data?.items.map(item => item.policy_id) ?? [])
   function chooseFound(detail: PolicyDetail) {
     const policy = detail.policy
     if (attached.has(policy.id)) return `Policy "${policy.name}" is already attached to this identity.`
-    invalidatePreparation(); setFound(policy); setChoiceFromFind(true); setPolicyId(policy.id); setFocusReview(value => value + 1)
+    invalidatePreparation(); setChosen(policy); setFound(policy); setChoiceFromFind(true); setPolicyId(policy.id); setFocusReview(value => value + 1)
     return `Policy "${policy.name}" found and selected. Review the attachment.`
   }
-  // A page change cancels an in-flight find so its late result cannot replace a choice made on the new page.
-  function pagePolicies(change: () => void) { finder.current?.cancel(); invalidatePreparation(); setPolicyId(''); setFound(null); change() }
-  const foundOffPage = found !== null && !policies.data?.items.some(item => item.id === found.id)
+  // A page change cancels an in-flight find so its late result cannot replace the retained choice; the choice itself stays.
+  function pagePolicies(change: () => void) { finder.current?.cancel(); invalidatePreparation(); change() }
+  const offPage = (policy: PolicySummary | null) => policy !== null && !attached.has(policy.id) && !policies.data?.items.some(item => item.id === policy.id)
+  const extraOptions = [found, chosen].filter((policy, index, all): policy is PolicySummary => offPage(policy) && all.findIndex(other => other?.id === policy?.id) === index)
+  function chooseFromPage(id: string) { invalidatePreparation(); setChoiceFromFind(false); setPolicyId(id); setChosen(policies.data?.items.find(item => item.id === id) ?? (id === found?.id ? found : chosen?.id === id ? chosen : null)) }
   const reviewPolicyName = review ? 'name' in review.policy ? review.policy.name : review.policy.policy_name : ''
   const reviewPolicyRevision = review ? 'revision' in review.policy ? review.policy.revision : review.policy.policy_revision : 0
   return <section className="policy-section" aria-labelledby="identity-policy-title"><div className="section-heading"><div><h2 id="identity-policy-title">Identity attachments</h2><p>Attach managed policies by stable credential and policy ID. Changes affect the identity's current effective permissions.</p></div><RefreshButton pending={relationships.isFetching} refresh={() => { void relationships.refetch() }} /></div>
-    <label className="policy-selector">Identity<select value={credentialId} onChange={event => chooseIdentity(event.target.value)}><option value="">Select identity</option>{identitySelector.items.map(identity => <option key={identity.credential_id} value={identity.credential_id}>{identity.s3_access_key}</option>)}</select></label>
+    <label className="policy-selector">Identity<select value={credentialId} onChange={event => chooseIdentity(event.target.value)}><option value="">Select identity (this page)</option>{identitySelector.items.map(identity => <option key={identity.credential_id} value={identity.credential_id}>{identity.s3_access_key}</option>)}</select></label>
     <IdentityFinder choose={identity => { identitySelector.retain(identity); chooseIdentity(identity.credential_id!) }} />
-    <IdentitySelectorPagination page={identitySelector.page} pending={identities.isFetching || identitySelector.selectedQuery.isFetching} canPrevious={identitySelector.canPrevious} canNext={identitySelector.canNext} previous={() => { invalidatePreparation(); identitySelector.previous() }} next={() => { invalidatePreparation(); identitySelector.next() }} />
+    <IdentitySelectorPagination selector={identitySelector} pending={identities.isFetching || identitySelector.selectedQuery.isFetching} previous={() => { invalidatePreparation(); identitySelector.previous() }} next={() => { invalidatePreparation(); identitySelector.next() }} />
     {identities.isError && <ErrorBanner error={new Error('Identity metadata unavailable')} retry={() => { void identities.refetch() }} />}
     {credentialId && identitySelector.selectedQuery.isError && <ErrorBanner error={new Error('Selected identity metadata unavailable')} retry={() => { void identitySelector.selectedQuery.refetch() }} />}
     {policies.isError && <ErrorBanner error={new Error('Managed policy metadata unavailable')} retry={() => { void policies.refetch() }} />}
     {relationships.isError && <ErrorBanner error={relationships.error} retry={() => { void relationships.refetch() }} />}
     {credentialId && <><ExactFinder key={credentialId} controlRef={finder} label="Find policy by exact name" pattern={policyNameInputPattern} maxLength={policyNameMaxLength} rule={policyNameRule} invalidText={policyNameInvalidText} notFoundText={policyNotFoundText} validate={isPolicyName} lookup={findPolicyByName} onFound={chooseFound} />
-      <div className="policy-attach-row"><label>Managed policy<select value={policyId} onChange={event => { invalidatePreparation(); setChoiceFromFind(false); setPolicyId(event.target.value) }}><option value="">Select policy (this page)</option>{found && foundOffPage && <option value={found.id}>{`${found.name} (found)`}</option>}{policies.data?.items.filter(policy => !attached.has(policy.id)).map(policy => <option key={policy.id} value={policy.id}>{policy.name}</option>)}</select></label><button ref={reviewButton} disabled={!policyId || pending} onClick={() => { void prepare('attach') }}><LinkIcon size={16} />Review attachment</button></div>
+      <div className="policy-attach-row"><label>Managed policy<select value={policyId} onChange={event => chooseFromPage(event.target.value)}><option value="">Select policy (this page)</option>{extraOptions.map(policy => <option key={policy.id} value={policy.id}>{`${policy.name} (${policy.id === policyId ? 'chosen' : 'found'})`}</option>)}{policies.data?.items.filter(policy => !attached.has(policy.id)).map(policy => <option key={policy.id} value={policy.id}>{policy.name}</option>)}</select></label><button ref={reviewButton} disabled={!policyId || pending} onClick={() => { void prepare('attach') }}><LinkIcon size={16} />Review attachment</button></div>
       <PickerPagingText plural="Policies" order="ordered by id (not by name)" page={policyCursors.length} pageSize={100} shown={policies.data?.items.length ?? 0} hasNext={Boolean(policies.data?.next_after_id)} loading={policies.isFetching || !policies.data} />
       <PickerPager noun="policy" page={policyCursors.length} previous={() => pagePolicies(() => setPolicyCursors(value => value.slice(0, -1)))} next={() => { const nextCursor = policies.data?.next_after_id; if (nextCursor) pagePolicies(() => setPolicyCursors(value => [...value, nextCursor])) }} canPrevious={policyCursors.length > 1} canNext={Boolean(policies.data?.next_after_id)} pending={policies.isFetching} />
       <DataTable rows={relationships.data?.items ?? []} loading={relationships.isPending} rowKey={row => row.policy_id} columns={[{ label: 'Policy', value: row => row.policy_name }, { label: 'Revision', value: row => row.policy_revision }, { label: 'Actions', value: row => <button className="icon-button" title="Detach policy" aria-label={`Detach ${row.policy_name}`} onClick={() => { void prepare('detach', row) }}><Unlink size={16} /></button> }]} /><Pagination label="Attachment" page={attachmentCursors.length} previous={() => { invalidatePreparation(); setAttachmentCursors(value => value.slice(0, -1)) }} next={() => { if (relationships.data?.next_after_id) { invalidatePreparation(); setAttachmentCursors(value => [...value, relationships.data!.next_after_id]) } }} canPrevious={attachmentCursors.length > 1} canNext={Boolean(relationships.data?.next_after_id)} pending={relationships.isFetching} /></>}
