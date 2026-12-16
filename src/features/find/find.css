@@ -150,3 +150,13 @@
 .policy-search-scope p {
   margin: 0;
 }
+
+.mapping-search-scope {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0;
+}
+
+.mapping-search-scope p {
+  margin: 0;
+}
