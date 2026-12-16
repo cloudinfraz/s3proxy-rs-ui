@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { expect, it } from 'vitest'
+import { isPolicySearchTerm, policyNameSearchDeclared, policySearchMaxLength } from '../features/policies/policy-search'
 
 // Contract-only re-pin to the served document f37b9d81 (backend spec 091 phase 1 plus PR 543 fixed-message errors; merge a7252bbf).
 // The prefix parameters are inline on each operation: assert per operation, never via a shared parameter.
@@ -98,17 +99,18 @@ it('publishes the paging envelope without counts: 100 default / 200 max and a nu
   expect(schemaOf('AdminIamRolePolicyPage').properties).not.toHaveProperty('max_page_size')
 })
 
-// Production-call guard (#239): the pin only declares the prefix parameters; a parameter may be sent only by the feature that mounts
-// its search UI. The identity prefixes belong to the S3 identities search (T015, #242) and only these files may name them: the
-// query option, the field table and the page tests' synthetic backend. `name_prefix` (policies, T013/T019-T021) stays blocked everywhere until its feature replaces this.
+// Production-call guard (#239): the pin declares the prefix parameters; each parameter may be named only at its own send point.
+// `name_prefix` only by the Managed policies page (T013 #240); the two identity parameters only by the S3 identities search (T015 #242):
+// the query option, the field table and the page tests' synthetic backend (a fixtures file, so it is not matched as a test by name).
+// Anything else, including other lists (T019-T021 add theirs when they merge), stays blocked.
 const NAME_PREFIX = /\bname_prefix\b/
 const IDENTITY_PREFIXES = /\b(?:s3_access_key_prefix|azure_account_prefix)\b/
-// The synthetic backend of the page tests (a fixtures file, so it is not matched as a test by name) answers such requests.
-const IDENTITY_SEARCH_FILES = new Set(['src/api/control.ts', 'src/features/identities/identity-search.ts', 'src/features/identities/IdentitiesPage.cleanup.fixtures.tsx'])
+export const NAME_PREFIX_SENDERS = ['src/features/policies/ManagedPolicies.tsx']
+export const IDENTITY_PREFIX_SENDERS = ['src/api/control.ts', 'src/features/identities/identity-search.ts', 'src/features/identities/IdentitiesPage.cleanup.fixtures.tsx']
 const isProduction = (path: string) =>
   /\.(?:ts|tsx|js|jsx|mjs)$/.test(path) && !/\.(?:test|spec|type-test)\.[a-z]+$/.test(path) && !/(?:^|\/)generated\//.test(path) && !path.endsWith('schema.d.ts')
-export function prefixSenders(files: { path: string, source: string }[]): string[] {
-  return files.filter(file => isProduction(file.path) && (NAME_PREFIX.test(file.source) || (IDENTITY_PREFIXES.test(file.source) && !IDENTITY_SEARCH_FILES.has(file.path)))).map(file => file.path)
+export function prefixSenders(files: { path: string, source: string }[], allowed: { name: readonly string[], identity: readonly string[] } = { name: [], identity: [] }): string[] {
+  return files.filter(file => isProduction(file.path) && ((NAME_PREFIX.test(file.source) && !allowed.name.includes(file.path)) || (IDENTITY_PREFIXES.test(file.source) && !allowed.identity.includes(file.path)))).map(file => file.path)
 }
 
 function sourceFiles(directory: string): { path: string, source: string }[] {
@@ -118,8 +120,9 @@ function sourceFiles(directory: string): { path: string, source: string }[] {
   })
 }
 
-it('no production source sends a prefix parameter outside its own feature (tests and generated files excluded)', () => {
-  expect(prefixSenders(sourceFiles(join(process.cwd(), 'src')))).toEqual([])
+const SEARCH_SENDERS = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS }
+it('only the listed search features send their own prefix parameter (tests and generated files excluded)', () => {
+  expect(prefixSenders(sourceFiles(join(process.cwd(), 'src')), SEARCH_SENDERS)).toEqual([])
 })
 
 it('guard blocks synthetic early enablement', () => {
@@ -135,10 +138,14 @@ it('guard blocks synthetic early enablement', () => {
   expect(prefixSenders(blocked)).toEqual(blocked.map(file => file.path))
 })
 
-it('guard allows the identity prefixes only in the identity search files', () => {
-  const source = `{ s3_access_key_prefix: term, azure_account_prefix: term }`
-  expect(prefixSenders([...IDENTITY_SEARCH_FILES].map(path => ({ path, source })))).toEqual([])
-  expect(prefixSenders([{ path: 'src/api/control.ts', source: `{ name_prefix: term }` }])).toEqual(['src/api/control.ts'])
+it('guard authorizes by parameter and send point', () => {
+  const identity = `{ s3_access_key_prefix: term, azure_account_prefix: term }`
+  const name = `{ name_prefix: term }`
+  const allowed = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS }
+  expect(prefixSenders([...IDENTITY_PREFIX_SENDERS.map(path => ({ path, source: identity })), ...NAME_PREFIX_SENDERS.map(path => ({ path, source: name }))], allowed)).toEqual([])
+  // Each parameter is blocked at the other feature's send points and everywhere else.
+  expect(prefixSenders([{ path: 'src/api/control.ts', source: name }, { path: NAME_PREFIX_SENDERS[0], source: identity }, { path: 'src/features/roles/RoleDialog.tsx', source: name }], allowed))
+    .toEqual(['src/api/control.ts', NAME_PREFIX_SENDERS[0], 'src/features/roles/RoleDialog.tsx'])
 })
 
 it('guard ignores tests, type tests and generated files but not renamed production files', () => {
@@ -157,4 +164,12 @@ it('declares the PR 543 credential status codes (contract only; no UI behaviour 
   expect(codes('deleteCredential')).toEqual(expect.arrayContaining(['404', '409']))
   expect(typeof operation('createCredential').description).toBe('string')
   expect(typeof operation('updateCredential').description).toBe('string')
+})
+
+it('the policy name search is declared exactly as the UI sends it (T013 #240)', () => {
+  const declared = param('listAdminPolicies', 'name_prefix')
+  expect(policyNameSearchDeclared).toBe(declared !== undefined)
+  expect(declared?.schema).toMatchObject({ type: 'string', minLength: 1, maxLength: policySearchMaxLength, pattern: '^[A-Za-z0-9_.-]{1,128}$' })
+  expect(declared?.required).toBe(false)
+  for (const sample of ['a', 'A_b.c-1', 'a'.repeat(128), '', 'a b', 'a/b', 'é', 'a'.repeat(129)]) expect(isPolicySearchTerm(sample), sample).toBe(new RegExp(declared!.schema.pattern).test(sample))
 })

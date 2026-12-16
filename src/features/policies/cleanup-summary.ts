@@ -49,8 +49,8 @@ export function summarizePolicies(items: readonly PolicySummary[]) {
   }
 }
 
-/** Shown after a successful managed policy create: lists are ordered by id, so the new policy may not be on page one. */
-export const createdPolicyNoticeText = (name: string) => `Policy ${name} created. The list is ordered by id, so the new policy may be on a later page. Its detail opened automatically.`
+/** Shown after a successful managed policy create: the list is ordered by id (by name while a search is active), so the new policy may not be on page one. */
+export const createdPolicyNoticeText = (name: string, order: 'id' | 'name' = 'id') => `Policy ${name} created. The list is ordered by ${order}, so the new policy may be on a later page. Its detail opened automatically.`
 
 /**
  * Server total of unattached policies (US4, FR-061, FR-066). Bounded: exact only when `truncated` is false;
