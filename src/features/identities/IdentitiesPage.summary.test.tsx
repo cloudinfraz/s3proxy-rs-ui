@@ -56,7 +56,7 @@ describe('identity cleanup page summary', () => {
     expect(deleteSelected(20)).toBeTruthy()
     const region = screen.getByText(LIMIT_REACHED).closest('[aria-live]')!
     expect(region.getAttribute('aria-live')).toBe('polite')
-    for (const control of [checkbox(keyOf(21)), checkbox(keyOf(1)), screen.getByRole('button', { name: 'Select listed candidates' })]) {
+    for (const control of [checkbox(keyOf(21)), checkbox(keyOf(1)), screen.getByRole('button', { name: 'Select listed candidates on this page' })]) {
       expect((control.getAttribute('aria-describedby') ?? '').split(' ')).toContain(region.id)
     }
     const limitId = checkbox(keyOf(21)).getAttribute('aria-describedby')!.split(' ').find(token => document.getElementById(token)?.textContent === 'Up to 20 per run')
@@ -89,7 +89,7 @@ describe('identity cleanup page summary', () => {
     expect(screen.getByText('0 cleanup candidates of 3 identities on this page')).toBeTruthy()
     expect(screen.getByText('Up to 20 per run')).toBeTruthy()
     expect(screen.getByText(HINT).textContent).not.toMatch(/\d/)
-    expect(screen.queryByRole('button', { name: 'Select listed candidates' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Select listed candidates on this page' })).toBeNull()
     expect(screen.queryByRole('columnheader', { name: 'Select' })).toBeNull()
   })
 
@@ -192,9 +192,9 @@ describe('identity cleanup page summary', () => {
     expect(checkbox(keyOf(21)).checked).toBe(false)
     const message = screen.getByText(LIMIT_REACHED)
     expect(message.closest('[aria-live]')!.getAttribute('aria-live')).toBe('polite')
-    for (const control of [checkbox(keyOf(21)), screen.getByRole('button', { name: 'Select listed candidates' })]) {
+    for (const control of [checkbox(keyOf(21)), screen.getByRole('button', { name: 'Select listed candidates on this page' })]) {
       const ids = (control.getAttribute('aria-describedby') ?? '').split(' ')
-      expect(ids).toHaveLength(2)
+      expect(ids).toHaveLength(control.tagName === 'BUTTON' ? 3 : 2) // the add button also points at its visible hint (FR-142)
       for (const token of ids) expect(document.getElementById(token)).toBeTruthy()
     }
   })

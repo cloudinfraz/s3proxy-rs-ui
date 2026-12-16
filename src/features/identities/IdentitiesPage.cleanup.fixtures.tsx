@@ -165,7 +165,7 @@ export const checkbox = (key: string) => screen.getByRole('checkbox', { name: `S
 export const queryCheckbox = (key: string) => screen.queryByRole('checkbox', { name: `Select ${key} for cleanup` })
 export const checkedKeys = () => screen.queryAllByRole('checkbox').filter(box => (box as HTMLInputElement).checked).map(box => box.getAttribute('aria-label')!.replace(/^Select (.*) for cleanup$/, '$1'))
 export const deleteSelected = (count: number) => screen.getByRole('button', { name: `Delete selected (${count})`, hidden: true }) as HTMLButtonElement
-export const selectListed = () => fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
+export const selectListed = () => fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates on this page' }))
 export const dialog = () => screen.queryByRole('alertdialog', { name: 'Delete obsolete identities' })
 export const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
 

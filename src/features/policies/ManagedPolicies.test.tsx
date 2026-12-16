@@ -69,7 +69,7 @@ describe('ManagedPolicies', () => {
     })
     renderView()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Select unattached' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Select unattached on this page' }))
     expect(screen.getByRole('checkbox', { name: 'Select ReadOnly for cleanup' })).toHaveProperty('checked', true)
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
     const dialog = screen.getByRole('alertdialog', { name: 'Delete unattached policies' })
@@ -353,7 +353,7 @@ describe('ManagedPolicies mutation lifecycle', () => {
     })
     renderView()
     await screen.findByText('Page 1')
-    const selectCleanup = await screen.findByRole('button', { name: 'Select unattached' })
+    const selectCleanup = await screen.findByRole('button', { name: 'Select unattached on this page' })
     fireEvent.click(selectCleanup)
     expect(screen.getByRole('button', { name: /Delete selected \(1\)/ })).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: 'Next policy page' }))

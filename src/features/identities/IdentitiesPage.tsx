@@ -8,7 +8,7 @@ import { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
 import { replacementIdentityDraft } from './payloads'
 import DirectMappingDetails from './DirectMappingDetails'
 import { batchOperationLimit } from '../operations/batch'
-import { cleanupDescription, IdentityCleanupDialog, IdentityCleanupPanel, IdentityCleanupResult, IdentityCleanupSelection, IdentityCleanupSummary } from './IdentityCleanup'
+import { cleanupDescription, cleanupHintId, IdentityCleanupDialog, IdentityCleanupPanel, IdentityCleanupResult, IdentityCleanupSelection, IdentityCleanupSummary } from './IdentityCleanup'
 import { IdentityConfirmDialog, IdentityCreateDialog, IdentityDetailsDialog, IdentityEditDialog } from './IdentityDialogs'
 import { IdentityPagination, IdentityTable } from './IdentityTable'
 import { useBackendChoice } from './use-backend-choice'
@@ -48,7 +48,7 @@ export default function IdentitiesPage() {
     <label className="identity-view-filter">View<select value={directMappingsOnly ? 'direct' : 'all'} onChange={event => { dismiss(); cleanup.reset(); cursors.reset(); setSearchParams(event.target.value === 'direct' ? { mode: 'direct' } : {}) }}><option value="all">All identities</option><option value="direct">Direct mappings</option></select></label>
     {!directMappingsOnly && rows && <IdentityCleanupSummary id={cleanupId} rows={rows.length} candidatesOnPage={pageCandidates.length} readinessOffPage={Boolean(readiness.data && !readinessFromPage && cleanup.candidates.some(identity => identity.credential_id === readiness.data?.credential_id))} hasNextPage={Boolean(page.data?.next_after_id)} limit={batchOperationLimit} limitReached={cleanup.limitReached} announcement={cleanup.announcement} />}
     {!directMappingsOnly && rows && (cleanup.candidates.length > 0 || cleanup.selected.length > 0) && <IdentityCleanupSelection selected={cleanup.selected} rows={rows} remove={cleanup.remove} clear={cleanup.clearSelection} disabled={pending} />}
-    {!directMappingsOnly && <IdentityCleanupPanel describedBy={described} candidates={cleanup.candidates} selectedCount={cleanup.selected.length} pending={pending} readinessCandidate={readiness.data && !readinessFromPage ? readiness.data.s3_access_key : undefined} selectListed={cleanup.selectListed} openDialog={cleanup.openDialog} />}
+    {!directMappingsOnly && <IdentityCleanupPanel hintId={cleanupHintId(cleanupId)} describedBy={described} candidates={cleanup.candidates} selectedCount={cleanup.selected.length} pending={pending} readinessCandidate={readiness.data && !readinessFromPage ? readiness.data.s3_access_key : undefined} selectListed={cleanup.selectListed} openDialog={cleanup.openDialog} />}
     {readiness.isError && <ErrorBanner error={new Error('The identity referenced by configuration readiness is no longer available.')} retry={() => { void readiness.refetch() }} />}
     <IdentityCleanupResult regionRef={cleanup.regionRef} result={cleanup.result} guidance={cleanup.guidance} failures={cleanup.failures} />
     {identities.isError && <ErrorBanner error={identities.error} retry={refresh} />}

@@ -3,12 +3,15 @@ import { DestructiveDialog } from '../../components/control'
 import { batchOperationLimit } from '../operations/batch'
 import { CleanupProgress, CleanupResult } from '../operations/cleanup-run'
 import { SelectedList } from '../operations/selected-list'
-import { identityLimitReachedText, identityNoCandidatesText, identityOtherPagesHint, identityPageSummaryText, readinessIncludedText, runLimitText } from '../policies/cleanup-summary'
+import { addPageHintText, identityLimitReachedText, identityNoCandidatesText, identityOtherPagesHint, identityPageSummaryText, readinessIncludedText, runLimitText } from '../policies/cleanup-summary'
 import { identityKey, type Identity } from './identity-view'
 import { blockedReason, identityReviewDescription, isCapped, type IdentityDeletionReview, type ReviewState } from './identity-review'
 
 /** Ids that tie the limit text and the polite notice to the selection controls. */
 export const cleanupDescription = (id: string) => `${id}-limit ${id}-notice`
+export const cleanupHintId = (id: string) => `${id}-hint`
+/** The readiness candidate is added with the page candidates although it may not be listed on the page. */
+export const readinessScopeExtra = ', plus the readiness candidate (which may not be on this page)'
 
 /** Page-scoped summary (All view only). Numbers come from the rows currently displayed; never from other pages. */
 export function IdentityCleanupSummary({ id, rows, candidatesOnPage, readinessOffPage, hasNextPage, limit, limitReached, announcement }: {
@@ -35,19 +38,21 @@ export function IdentityCleanupSummary({ id, rows, candidatesOnPage, readinessOf
   </>
 }
 
-export function IdentityCleanupPanel({ candidates, selectedCount, pending, readinessCandidate, describedBy, selectListed, openDialog }: {
+export function IdentityCleanupPanel({ hintId, candidates, selectedCount, pending, readinessCandidate, describedBy, selectListed, openDialog }: {
   candidates: readonly Identity[]
   selectedCount: number
   pending: boolean
   /** Access key of the readiness identity when it is not on the current page. */
   readinessCandidate?: string
+  /** Id of the visible hint tied to the add button. */
+  hintId: string
   describedBy?: string
   selectListed: () => void
   openDialog: () => void
 }) {
   // An off-page selection must stay deletable and removable even when this page has no candidates.
   if (candidates.length === 0 && selectedCount === 0) return null
-  return <section className="identity-cleanup" aria-label="Obsolete identity cleanup"><div><strong>Cleanup candidates</strong><p>Virtual identities with no mappings, plus the identity selected from configuration readiness. Deletion also removes any mappings and policy attachments shown below; other dependencies may block deletion.</p>{readinessCandidate && <p>Readiness candidate: <code>{readinessCandidate}</code></p>}</div><div className="page-actions">{candidates.length > 0 && <button type="button" aria-describedby={describedBy} onClick={selectListed}>Select listed candidates</button>}<button type="button" className="danger" disabled={selectedCount === 0 || pending} onClick={openDialog}>Delete selected ({selectedCount})</button></div></section>
+  return <section className="identity-cleanup" aria-label="Obsolete identity cleanup"><div><strong>Cleanup candidates</strong><p>Virtual identities with no mappings, plus the identity selected from configuration readiness. Deletion also removes any mappings and policy attachments shown below; other dependencies may block deletion.</p>{readinessCandidate && <p>Readiness candidate: <code>{readinessCandidate}</code></p>}{candidates.length > 0 && <p id={hintId} className="selection-hint">{addPageHintText('identities', batchOperationLimit, readinessCandidate ? readinessScopeExtra : '')}</p>}</div><div className="page-actions">{candidates.length > 0 && <button type="button" aria-describedby={`${hintId} ${describedBy ?? ''}`.trim()} onClick={selectListed}>Select listed candidates on this page</button>}<button type="button" className="danger" disabled={selectedCount === 0 || pending} onClick={openDialog}>Delete selected ({selectedCount})</button></div></section>
 }
 
 /** Selection list of the cleanup (FR-141): selection order, off-page marker, remove and clear. */

@@ -30,7 +30,7 @@ describe('identity cleanup characterization (old behavior, before US2 changes)',
       const panel = screen.getByRole('region', { name: 'Obsolete identity cleanup' })
       expect(within(panel).getByText('Cleanup candidates')).toBeTruthy()
       expect(panel.textContent).toContain('Virtual identities with no mappings, plus the identity selected from configuration readiness. Deletion also removes any mappings and policy attachments shown below; other dependencies may block deletion.')
-      expect(within(panel).getByRole('button', { name: 'Select listed candidates' })).toBeTruthy()
+      expect(within(panel).getByRole('button', { name: 'Select listed candidates on this page' })).toBeTruthy()
       expect(screen.getByRole('columnheader', { name: 'Select' })).toBeTruthy()
       expect(deleteSelected(0).disabled).toBe(true)
       expect(queryCheckbox('KEY001')).toBeTruthy()
@@ -145,7 +145,7 @@ describe('identity cleanup characterization (old behavior, before US2 changes)',
       await waitFor(() => expect(screen.queryByText('KEY001')).toBeNull())
       expect(screen.getByText('KEY021')).toBeTruthy()
       expect(checkedKeys()).toEqual([])
-      expect(screen.getByRole('button', { name: 'Select listed candidates' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Select listed candidates on this page' })).toBeTruthy()
       expect(deleteSelected(0).disabled).toBe(true)
     })
 
@@ -565,7 +565,7 @@ describe('T011: cross-page selection', () => {
     fireEvent.click(checkbox('KEY001'))
     next()
     await screen.findByText('KEY101')
-    expect(screen.queryByRole('button', { name: 'Select listed candidates' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Select listed candidates on this page' })).toBeNull()
     expect(deleteSelected(1).disabled).toBe(false)
     await confirmRun(1)
     await screen.findByText('1 deleted, 0 failed, 0 need verification.')
@@ -668,5 +668,39 @@ describe('T011: cross-page selection', () => {
     release()
     await screen.findByText('2 deleted, 0 failed, 0 need verification.')
     expect(backend.deletes()).toEqual(['KEY002', 'KEY001'])
+  })
+})
+
+describe('FR-142: the add button says what it does before and after the click', () => {
+  const notice = () => document.querySelector('.cleanup-notice')?.textContent ?? ''
+  const hint = 'Adds the unattached identities listed on this page'
+  it('is labelled "on this page" with a visible description tied to it by aria-describedby; no readiness exception without a readiness candidate', async () => {
+    backend.page(null, [identityRow(1), identityRow(2)], null)
+    renderPage()
+    await loaded()
+    const button = screen.getByRole('button', { name: 'Select listed candidates on this page' })
+    const text = screen.getByText(new RegExp(`^${hint}`))
+    expect(text.textContent).toBe(`${hint} to your selection. Your earlier selection, also from other pages, stays. Up to 20 per run.`)
+    expect(button.getAttribute('aria-describedby')!.split(' ')).toContain(text.id)
+  })
+
+  it('states the readiness-candidate exception honestly, before and after the click', async () => {
+    backend.page(null, [identityRow(1), active(2)], null)
+    backend.detail.set(id(900), identityRow(900, { virtual_bucket_count: 2 }))
+    renderPage(`/?finding=identity_no_enabled_mapping&credential_id=${id(900)}`)
+    await screen.findByText('Readiness candidate:')
+    const button = screen.getByRole('button', { name: 'Select listed candidates on this page' })
+    const text = screen.getByText(/^Adds the unattached identities listed on this page, plus the readiness candidate \(which may not be on this page\)/)
+    expect(button.getAttribute('aria-describedby')!.split(' ')).toContain(text.id)
+    selectListed()
+    expect(notice()).toBe('2 added from this page and the readiness candidate. 2 of 20 per run selected; no more candidates on this page and the readiness candidate. Your earlier selection stays.')
+  })
+
+  it('with nothing left on the page the message after the action still states the page scope', async () => {
+    backend.page(null, [identityRow(1), identityRow(2)], null)
+    renderPage()
+    await loaded()
+    selectListed()
+    expect(notice()).toBe('2 added from this page. 2 of 20 per run selected; no more candidates on this page. Your earlier selection stays.')
   })
 })

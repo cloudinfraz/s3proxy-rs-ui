@@ -98,10 +98,11 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId, scopeK
 
   /** Adds the not-yet-selected candidates of the displayed page, in page order, up to the remaining capacity. */
   function selectListed() {
+    const readinessOffPage = Boolean(data.readiness.data && !data.readinessFromPage && candidates.some(identity => identity.credential_id === data.readiness.data?.credential_id))
     setFailures([])
     setLimitReached(false)
     const { added, remainingOnPage } = selection.addFromPage(candidates)
-    setAnnouncement(addedToSelectionText(added, selection.count + added, batchOperationLimit, remainingOnPage))
+    setAnnouncement(addedToSelectionText(added, selection.count + added, batchOperationLimit, remainingOnPage, readinessOffPage ? 'this page and the readiness candidate' : 'this page'))
   }
 
   function closeReview() {

@@ -8,7 +8,7 @@ import { batchOperationLimit } from '../operations/batch'
 import { CleanupProgress, CleanupResult } from '../operations/cleanup-run'
 import { SelectedList } from '../operations/selected-list'
 import { useCursorHistory } from '../lifecycle/use-cursor-history'
-import { createdPolicyNoticeText, limitReachedText, noCandidatesText, otherPagesHint, pageSummaryText, runLimitText, serverCleanupCount, serverTotalText, summarizePolicies } from './cleanup-summary'
+import { addPageHintText, createdPolicyNoticeText, limitReachedText, noCandidatesText, otherPagesHint, pageSummaryText, runLimitText, serverCleanupCount, serverTotalText, summarizePolicies } from './cleanup-summary'
 import { policyCleanupCapability } from './policy-cleanup-capability'
 import { findPolicyByName, isPolicyName, policyNameInputPattern, policyNameInvalidText, policyNameMaxLength, policyNameRule, policyNotFoundText } from './policy-lookup'
 import { policyKeys, type PolicyDetail, type PolicySummary } from './policy-state'
@@ -50,6 +50,7 @@ export default function ManagedPolicies() {
   const nextCursor = policies.data?.next_after_id
   const limitId = useId()
   const noticeId = useId()
+  const hintId = useId()
   const summary = policies.data ? summarizePolicies(policies.data.items) : null
   const displayedIds = new Set((policies.data?.items ?? []).map(row => row.id))
   const described = `${limitId} ${noticeId}`
@@ -70,7 +71,7 @@ export default function ManagedPolicies() {
   }
 
   return <section className="policy-section" aria-labelledby="managed-policy-title">
-    <div className="section-heading"><div><h2 id="managed-policy-title">Managed policies</h2><p>Names are immutable after creation. Permission changes affect attached identities and active role sessions.</p></div><div className="page-actions"><RefreshButton pending={policies.isFetching || detail.isFetching || (filtered && serverCount.isFetching)} refresh={() => { void policies.refetch(); if (selectedId) void detail.refetch(); if (filtered && policyCleanupCapability.serverCount) void serverCount.refetch() }} />{cleanup.candidates.length > 0 && <button type="button" aria-describedby={described} onClick={cleanup.selectUnattached}>Select unattached</button>}<button className="danger" disabled={cleanup.selected.length === 0 || cleanup.pending} onClick={() => { setCreatedName(null); cleanup.openDialog() }}><Trash2 size={16} />Delete selected ({cleanup.selected.length})</button><button ref={createButton} className="primary" onClick={() => { setCreatedName(null); setOperation('create') }}><Plus size={16} />Create policy</button></div></div>
+    <div className="section-heading"><div><h2 id="managed-policy-title">Managed policies</h2><p>Names are immutable after creation. Permission changes affect attached identities and active role sessions.</p></div><div className="page-actions"><RefreshButton pending={policies.isFetching || detail.isFetching || (filtered && serverCount.isFetching)} refresh={() => { void policies.refetch(); if (selectedId) void detail.refetch(); if (filtered && policyCleanupCapability.serverCount) void serverCount.refetch() }} />{cleanup.candidates.length > 0 && <button type="button" aria-describedby={`${hintId} ${described}`} onClick={cleanup.selectUnattached}>Select unattached on this page</button>}<button className="danger" disabled={cleanup.selected.length === 0 || cleanup.pending} onClick={() => { setCreatedName(null); cleanup.openDialog() }}><Trash2 size={16} />Delete selected ({cleanup.selected.length})</button><button ref={createButton} className="primary" onClick={() => { setCreatedName(null); setOperation('create') }}><Plus size={16} />Create policy</button></div></div>
     <ExactFinder label="Find policy by exact name" pattern={policyNameInputPattern} maxLength={policyNameMaxLength} rule={policyNameRule} invalidText={policyNameInvalidText} notFoundText={policyNotFoundText} validate={isPolicyName} lookup={findPolicyByName} onFound={openFound} />
     {policyCleanupCapability.unattachedFilter && <div className="scope-switch" role="group" aria-label="Managed policy view"><button type="button" className={view === 'all' ? 'active' : ''} aria-pressed={view === 'all'} disabled={cleanup.pending} onClick={() => changeView('all')}>All</button><button type="button" className={view === 'unattached' ? 'active' : ''} aria-pressed={view === 'unattached'} disabled={cleanup.pending} onClick={() => changeView('unattached')}>Unattached only</button></div>}
     <div className="policy-create-notice" aria-live="polite" aria-atomic="true">{createdNotice && <p className="policy-notice">{createdNotice}</p>}</div>
@@ -81,6 +82,7 @@ export default function ManagedPolicies() {
       <p><strong>{pageSummaryText(summary.candidates, summary.total, 'policies')}</strong></p>
       <p>{`attached to identities: ${summary.attachedToIdentities}, attached to roles: ${summary.attachedToRoles}, built in: ${summary.builtIn}`}</p>
       <p id={limitId}>{runLimitText(batchOperationLimit)}</p>
+      {cleanup.candidates.length > 0 && <p id={hintId}>{addPageHintText('policies', batchOperationLimit)}</p>}
       {summary.candidates === 0 && <p>{noCandidatesText('policies')}</p>}
       {nextCursor && <p>{otherPagesHint('policies')}</p>}
     </div>}

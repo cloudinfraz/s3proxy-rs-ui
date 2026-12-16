@@ -68,7 +68,7 @@ test('readiness cleanup deletes selected obsolete identities with existing opera
   })
 
   await page.goto('/admin/ui/credentials')
-  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await page.getByRole('button', { name: 'Select listed candidates on this page' }).click()
   await expect(page.getByRole('checkbox', { name: 'Select obsolete-access for cleanup' })).toBeChecked()
   await page.getByRole('button', { name: 'Delete selected (1)' }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
@@ -445,7 +445,7 @@ test('MNC-I8: when every review is unavailable the dialog offers a report with n
   await page.route('**/admin/ui/identities/*', route => { requests.push(route.request().method()); return route.fulfill({ status: 204 }) })
 
   await page.goto('/admin/ui/credentials')
-  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await page.getByRole('button', { name: 'Select listed candidates on this page' }).click()
   await page.getByRole('button', { name: 'Delete selected (2)' }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
   await expect(dialog).toContainText('unavailable-1: review unavailable; will not be deleted')

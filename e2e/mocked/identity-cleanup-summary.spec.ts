@@ -31,9 +31,9 @@ test('summary, limit, partial-selection notice and announced refusal of the 21st
   const state = await mockIdentities(page, many, '00000000-0000-4000-8000-000000000999')
   await page.goto('/admin/ui/credentials')
   await expect(page.getByText('34 cleanup candidates of 34 identities on this page')).toBeVisible()
-  await expect(page.getByText('Up to 20 per run')).toBeVisible()
+  await expect(page.getByText('Up to 20 per run', { exact: true })).toBeVisible()
   await expect(page.getByText('Other pages may contain more cleanup candidates')).toBeVisible()
-  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await page.getByRole('button', { name: 'Select listed candidates on this page' }).click()
   await expect(page.getByRole('button', { name: 'Delete selected (20)' })).toBeVisible()
   await expect(page.getByText('20 added. 20 of 20 per run selected; 14 more on this page can be selected after this run.')).toBeVisible()
   await expect(page.getByText('20 selected, limit 20 per run')).toBeVisible()
@@ -53,7 +53,7 @@ test('a page without candidates says so; the Direct view shows no cleanup summar
   await expect(page.getByText('Other pages may contain more cleanup candidates')).toHaveCount(0)
   await expect(page.getByRole('checkbox')).toHaveCount(0)
   await page.locator('.identity-view-filter select').selectOption('direct')
-  await expect(page.getByText('Up to 20 per run')).toHaveCount(0)
+  await expect(page.getByText('Up to 20 per run', { exact: true })).toHaveCount(0)
   await expect(page.getByText(/on this page/)).toHaveCount(0)
   state.verify()
 })
@@ -62,7 +62,7 @@ test('WCAG 2.2: cleanup controls meet target size (2.5.8) and are not obscured w
   const state = await mockIdentities(page, Array.from({ length: 12 }, (_, index) => row(index + 1)))
   await page.goto('/admin/ui/credentials')
   await expect(page.getByText('12 cleanup candidates of 12 identities on this page')).toBeVisible()
-  const controls = [page.getByRole('button', { name: 'Select listed candidates' }), ...(await page.getByRole('checkbox').all())]
+  const controls = [page.getByRole('button', { name: 'Select listed candidates on this page' }), ...(await page.getByRole('checkbox').all())]
   const violations = await page.locator('main').evaluate(section => {
     const targets = [...section.querySelectorAll<HTMLElement>('button, input, select, a[href], [role="button"]')]
       .map(element => ({ label: element.getAttribute('aria-label') ?? element.textContent?.trim() ?? element.tagName, rect: element.getBoundingClientRect() }))
@@ -115,7 +115,7 @@ test('FR-035: keyboard focus stays on the confirm control while progress is held
     return route.fulfill({ status: 204 })
   })
   await page.goto('/admin/ui/credentials')
-  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await page.getByRole('button', { name: 'Select listed candidates on this page' }).click()
   const trigger = page.getByRole('button', { name: 'Delete selected (2)' })
   await trigger.focus()
   await page.keyboard.press('Enter')
@@ -154,7 +154,7 @@ test('FR-069: leaving the page while the reviews are loading sends no delete (id
   await page.route('**/admin/ui/identities/*', route => { log.push(`DELETE ${new URL(route.request().url()).pathname.split('/').at(-1)}`); return route.fulfill({ status: 204 }) })
   await page.goto('/admin/ui/')
   await navigateTo(page, 'S3 identities')
-  await page.getByRole('button', { name: 'Select listed candidates' }).click()
+  await page.getByRole('button', { name: 'Select listed candidates on this page' }).click()
   await page.getByRole('button', { name: 'Delete selected (3)' }).click()
   await expect.poll(() => log.slice().sort()).toEqual(['GET summary-01', 'GET summary-02', 'GET summary-03'])
   await page.goBack()

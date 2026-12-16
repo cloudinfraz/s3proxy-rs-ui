@@ -141,7 +141,7 @@ describe('IdentitiesPage', () => {
     vi.mocked(api).mockImplementation(async operationId => operationId === 'getAdminIdentityDeletionReview' ? { credential_id: obsolete.credential_id, virtual_bucket_count: 0, policy_attachment_count: 0, scoped_bucket_policy_count: 0, blocking_role_count: 0, active_sts_session_count: 0, truncated: false, count_limit: 10000, deletable: true, evaluated_at: '2026-12-14T10:00:00Z', impact_token: token } : undefined)
     render(<IdentitiesPage />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select listed candidates on this page' }))
     expect(screen.getByRole('checkbox', { name: 'Select OBSOLETE for cleanup' })).toHaveProperty('checked', true)
     expect(screen.queryByRole('checkbox', { name: 'Select ACTIVE for cleanup' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected (1)' }))
