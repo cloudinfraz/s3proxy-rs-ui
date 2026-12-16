@@ -495,13 +495,13 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           const roles = read.items.filter(policy => policy.role_attachment_count > 0).length
           const builtIn = read.items.filter(policy => policy.built_in).length
           await expect(page.getByText(`attached to identities: ${identities}, attached to roles: ${roles}, built in: ${builtIn}`)).toBeVisible()
-          await expect(page.getByText('Up to 20 per run')).toBeVisible()
+          await expect(page.getByText('Up to 20 per run', { exact: true })).toBeVisible()
           await expect(page.getByText('Other pages may contain more unattached policies')).toHaveCount(0)
           // Every selectable row is a run-owned fixture, so the bulk selector cannot select a foreign candidate.
           const labels = await page.getByRole('checkbox', { name: /^Select .+ for cleanup$/ }).evaluateAll(boxes => boxes.map(box => box.getAttribute('aria-label') ?? ''))
           const names = labels.map(label => label.replace(/^Select /, '').replace(/ for cleanup$/, ''))
           check(names.length === 7 && owned(names) && names.join() === candidates.join(), 'A1-policy-bulk-scope-owned')
-          await page.getByRole('button', { name: 'Select unattached' }).click()
+          await page.getByRole('button', { name: 'Select unattached on this page' }).click()
           await expect(page.getByRole('button', { name: 'Delete selected (7)' })).toBeVisible()
           await policyBox(1).uncheck()
           await policyBox(5).uncheck()
@@ -676,12 +676,12 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
           check(candidates.length === 6 && owned(candidates), 'A1-identity-candidates-owned')
           await page.getByRole('button', { name: 'Refresh' }).click()
           await expect(page.getByText(`6 cleanup candidates of ${read.items.length} identities on this page`)).toBeVisible()
-          await expect(page.getByText('Up to 20 per run')).toBeVisible()
+          await expect(page.getByText('Up to 20 per run', { exact: true })).toBeVisible()
           await expect(page.getByText('Other pages may contain more cleanup candidates')).toHaveCount(0)
           const labels = await page.getByRole('checkbox', { name: /^Select .+ for cleanup$/ }).evaluateAll(boxes => boxes.map(box => box.getAttribute('aria-label') ?? ''))
           const keys = labels.map(label => label.replace(/^Select /, '').replace(/ for cleanup$/, ''))
           check(keys.length === 6 && owned(keys), 'A1-identity-bulk-scope-owned')
-          await page.getByRole('button', { name: 'Select listed candidates' }).click()
+          await page.getByRole('button', { name: 'Select listed candidates on this page' }).click()
           await expect(identityTrigger(6)).toBeVisible()
           await identityBox('I1').uncheck()
           await identityBox('I5').uncheck()
@@ -690,7 +690,7 @@ for (const [viewport, device] of [['desktop', devices['Desktop Chrome']], ['mobi
 
         await step('A2-identity-view-transition', async () => {
           await page.locator('.identity-view-filter select').selectOption('direct')
-          await expect(page.getByText('Up to 20 per run')).toHaveCount(0)
+          await expect(page.getByText('Up to 20 per run', { exact: true })).toHaveCount(0)
           await page.locator('.identity-view-filter select').selectOption('all')
           await expect(identityTrigger(0)).toBeVisible()
           for (const alias of ['I2', 'I3', 'I4', 'I6']) await identityBox(alias).check()

@@ -6,7 +6,8 @@ import { invalidateControl } from '../../api/query-keys'
 import { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
 import { batchOperationLimit, runBoundedBatch } from '../operations/batch'
 import { useResultFocus } from '../operations/cleanup-run'
-import { isUnattachedPolicy, progressText, verificationGuidanceText } from './cleanup-summary'
+import { useCrossPageSelection } from '../operations/use-cross-page-selection'
+import { addedToSelectionText, isUnattachedPolicy, progressText, removedFromSelectionText, verificationGuidanceText } from './cleanup-summary'
 import { deletePolicyRequest, type PolicySummary } from './policy-state'
 
 /** The authoritative recheck found the policy attached or protected, so it was not deleted. */
@@ -14,15 +15,18 @@ class NoLongerCandidateError extends Error {}
 
 /**
  * Bounded batch deletion of unattached policies; each item is rechecked against authoritative counts.
+ * The selection is keyed by policy id, kept in selection order (at most `batchOperationLimit`) and survives page changes,
+ * refreshes and the return to page 1 after create (009 FR-140). It is cleared when `scopeKey` (the view) changes or the page is left.
+ * Items that are not on the displayed page are never read before the run: they are rechecked at run time (FR-144).
  * Runs on the page mutation lifecycle: leaving the page starts no further item and drops the late result.
  * `onRunFinished` runs once after a finished run, before the refetch (the filtered view restarts at its first page).
  */
-export function usePolicyCleanup(items: readonly PolicySummary[], { onRunFinished }: { onRunFinished?: () => void } = {}) {
+export function usePolicyCleanup(items: readonly PolicySummary[] | undefined, { onRunFinished, scopeKey, pageKey }: { onRunFinished?: () => void; scopeKey: string; pageKey: string }) {
   const client = useQueryClient()
   const mutation = useReviewedMutation<never>()
   const { pending } = mutation
   const { regionRef, focusResult } = useResultFocus()
-  const [selection, setSelection] = useState<Set<string>>(() => new Set())
+  const selection = useCrossPageSelection<PolicySummary>({ keyOf: policy => policy.id, scopeKey })
   /** The ordered policies the confirmation showed when it opened; display, run and recheck all use this one frozen set. Null = closed. */
   const [review, setReview] = useState<readonly PolicySummary[] | null>(null)
   const [progress, setProgress] = useState<{ index: number; total: number } | null>(null)
@@ -30,23 +34,34 @@ export function usePolicyCleanup(items: readonly PolicySummary[], { onRunFinishe
   const [needsVerification, setNeedsVerification] = useState(false)
   const [failures, setFailures] = useState<readonly string[]>([])
   const [limitReached, setLimitReached] = useState(false)
-  const candidates = items.filter(isUnattachedPolicy)
-  const selected = candidates.filter(policy => selection.has(policy.id))
-  // Ids that are no longer cleanup candidates on the displayed page are dropped, not remembered,
-  // so a returning id can never reclaim a slot and the selection never exceeds the limit.
-  if (selected.length !== selection.size) setSelection(new Set(selected.map(policy => policy.id)))
+  /** Polite status of the last selection change: what "Select unattached" added, or which policies left the selection. */
+  const [announcement, setAnnouncement] = useState<string | null>(null)
+  const [seen, setSeen] = useState<{ signature: string; pageKey: string; ids: ReadonlySet<string> } | null>(null)
+  const candidates = (items ?? []).filter(isUnattachedPolicy)
+  // A new read of the displayed page: a selected policy that is on it but no longer a candidate, or that was on this same
+  // page before the refresh and is gone, leaves the selection and is named (FR-144). Selected policies that are not on
+  // the displayed page (including everything on the page the operator just left) are kept and never read.
+  // Keyed by content (ids and candidate flags), not by array identity, so an equal re-read never re-runs it.
+  const candidateIds = new Set(candidates.map(policy => policy.id))
+  const signature = items ? `${pageKey}\n${items.map(policy => `${policy.id}:${candidateIds.has(policy.id) ? 1 : 0}`).join(',')}` : ''
+  if (items && signature !== seen?.signature) {
+    const displayed = new Set(items.map(policy => policy.id))
+    const before = seen?.pageKey === pageKey ? seen.ids : null
+    const removed = selection.prune(id => displayed.has(id) ? !candidateIds.has(id) : before?.has(id) ?? false)
+    setSeen({ signature, pageKey, ids: displayed })
+    if (removed.length > 0) setAnnouncement(removedFromSelectionText(removed.map(policy => policy.name)))
+  }
 
-  function toggle(policyId: string) {
+  function edited() {
     setResult(null)
     setNeedsVerification(false)
     setFailures([])
-    setLimitReached(!selection.has(policyId) && selected.length >= batchOperationLimit)
-    setSelection(current => {
-      const next = new Set(current)
-      if (next.has(policyId)) next.delete(policyId)
-      else if (candidates.filter(policy => current.has(policy.id)).length < batchOperationLimit) next.add(policyId)
-      return next
-    })
+    setAnnouncement(null)
+  }
+
+  function toggle(policy: PolicySummary) {
+    edited()
+    setLimitReached(selection.toggle(policy))
   }
 
   async function run() {
@@ -72,7 +87,7 @@ export function usePolicyCleanup(items: readonly PolicySummary[], { onRunFinishe
       onSuccess: async outcome => {
         setReview(null)
         setProgress(null)
-        setSelection(new Set(outcome.failed.map(item => item.key.id).concat(outcome.indeterminate.map(item => item.key.id))))
+        selection.retain(new Set(outcome.failed.map(item => item.key.id).concat(outcome.indeterminate.map(item => item.key.id))))
         const already = alreadyGone.size === 0 ? '' : `, ${alreadyGone.size} already deleted`
         setResult(`${outcome.succeeded.length - alreadyGone.size} deleted, ${outcome.failed.length} failed, ${outcome.indeterminate.length} need verification${already}.`)
         setNeedsVerification(outcome.indeterminate.length > 0)
@@ -91,12 +106,19 @@ export function usePolicyCleanup(items: readonly PolicySummary[], { onRunFinishe
   }
 
   return {
-    candidates, selected, selection, review, open: review !== null, pending, result, failures, limitReached, toggle, run, regionRef,
+    candidates, selected: selection.values, isSelected: selection.has, review, open: review !== null, pending, result, failures, limitReached, announcement, toggle, run, regionRef,
     guidance: needsVerification ? verificationGuidanceText : null,
     progressLabel: pending && progress ? progressText(progress.index, progress.total) : '',
-    openDialog: () => { if (selected.length > 0) setReview(Object.freeze([...selected])) },
+    openDialog: () => { if (selection.count > 0) { setAnnouncement(null); setReview(Object.freeze([...selection.values])) } },
     closeDialog: () => setReview(null),
-    selectUnattached: () => { setFailures([]); setLimitReached(false); setSelection(new Set(candidates.slice(0, batchOperationLimit).map(policy => policy.id))) },
-    clearSelection: () => { setLimitReached(false); setSelection(new Set()) },
+    /** Adds the not-yet-selected candidates of the displayed page, in page order, up to the remaining capacity. */
+    selectUnattached: () => {
+      setFailures([])
+      setLimitReached(false)
+      const { added, remainingOnPage } = selection.addFromPage(candidates)
+      setAnnouncement(addedToSelectionText(added, Math.min(batchOperationLimit, selection.count + added), batchOperationLimit, remainingOnPage))
+    },
+    remove: (policyId: string) => { edited(); setLimitReached(false); selection.remove(policyId) },
+    clearSelection: () => { edited(); setLimitReached(false); selection.clear() },
   }
 }
