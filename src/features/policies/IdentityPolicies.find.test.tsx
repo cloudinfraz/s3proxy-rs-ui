@@ -5,7 +5,8 @@
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
-import { configure, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, configure, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { focusManager } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
@@ -91,7 +92,7 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     find(wantedName)
     await waitFor(() => expect(status().textContent).toBe(FOUND))
     expect(policySelect().value).toBe(wanted.id)
-    expect(within(policySelect()).getByRole('option', { name: `${wantedName} (found)` })).toBeTruthy()
+    expect(within(policySelect()).getByRole('option', { name: `${wantedName} (chosen)` })).toBeTruthy()
     expect(reviewButton().disabled).toBe(false)
     await waitFor(() => expect(document.activeElement).toBe(reviewButton()))
     expect(screen.getByText('Policy option page 1')).toBeTruthy()
@@ -187,8 +188,21 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     find(wantedName)
     await waitFor(() => expect(status().textContent).toBe(ALREADY))
     expect(policySelect().value).toBe(summary(5).id)
-    expect(optionNames()).not.toContain(`${wantedName} (found)`)
+    expect(optionNames()).not.toContain(`${wantedName} (chosen)`)
     expect(api.mock.calls.filter(([id]) => id === 'listAdminIdentityPolicies')).toHaveLength(1)
+  })
+
+  it('a fresh review read that already lists the selected policy blocks the attach and opens no confirmation', async () => {
+    let fresh = false
+    setup({ override: (id, input) => id === 'listAdminIdentityPolicies' && fresh ? Promise.resolve({ credential_id: input!.parameters!.path!.credential_id, credential_revision: 9, impact_token: 'a'.repeat(64), items: [asAttachment(attachedOnPage1), asAttachment(wanted)], next_after_id: null, default_page_size: 100, max_page_size: 200 }) : undefined })
+    await chooseIdentity()
+    find(wantedName)
+    await waitFor(() => expect(status().textContent).toBe(FOUND))
+    fresh = true
+    fireEvent.click(reviewButton())
+    expect((await screen.findByRole('alert')).textContent).toContain('already attached')
+    expect(screen.queryByRole('dialog', { name: 'Confirm: attach policy' })).toBeNull()
+    expect(api.mock.calls.some(([id]) => id === 'attachReviewedAdminIdentityPolicy')).toBe(false)
   })
 
   it('US1-3: a missing name is reported as not found and the picker value and page stay', async () => {
@@ -245,7 +259,7 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     first.resolve(policyResponse())
     await settle()
     expect(policySelect().value).toBe(summary(5).id)
-    expect(optionNames()).not.toContain(`${wantedName} (found)`)
+    expect(optionNames()).not.toContain(`${wantedName} (chosen)`)
   })
 
   it('US1-7: changing the identity aborts a pending lookup, drops its result and clears the finder', async () => {
@@ -280,7 +294,7 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     late.resolve(phase === 'getPolicy' ? policyResponse() : policyDetail())
     await settle()
     expect(policySelect().value).toBe(manual.id)
-    expect(optionNames()).not.toContain(`${wantedName} (found)`)
+    expect(optionNames()).not.toContain(`${wantedName} (chosen)`)
     fireEvent.click(reviewButton())
     const dialog = await screen.findByRole('dialog', { name: 'Confirm: attach policy' })
     expect(dialog.textContent).toContain(manual.name)
@@ -290,16 +304,20 @@ describe('IdentityPolicies attach picker: find by exact name', () => {
     if (phase === 'getPolicy') expect(api.mock.calls.filter(([id]) => id === 'getAdminPolicy')).toHaveLength(0)
   })
 
-  it('clears the found choice when the option page changes (retention arrives with T008)', async () => {
+  it('keeps the found choice, visible as "(chosen)", when the option page changes, with at most one detail read (009 T008)', async () => {
     setup()
     await chooseIdentity()
     find(wantedName)
     await waitFor(() => expect(policySelect().value).toBe(wanted.id))
     fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
     await screen.findByRole('option', { name: 'policy-0101' })
-    expect(policySelect().value).toBe('')
-    expect(optionNames()).not.toContain(`${wantedName} (found)`)
-    expect(reviewButton().disabled).toBe(true)
+    expect(policySelect().value).toBe(wanted.id)
+    expect(optionNames()).toContain(`${wantedName} (chosen)`)
+    expect(reviewButton().disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Previous policy options page' }))
+    await screen.findByRole('option', { name: 'policy-0001' })
+    expect(policySelect().value).toBe(wanted.id)
+    expect(api.mock.calls.filter(([id]) => id === 'getAdminPolicy')).toHaveLength(1)
   })
 })
 
@@ -338,5 +356,51 @@ describe('IdentityPolicies attach picker: honest option paging', () => {
     expect(screen.queryByText(/^Policies \d/)).toBeNull()
     second.resolve(policyPage(cursorFor(2)!))
     expect(await screen.findByText('Policies 101–200, ordered by id (not by name). More on the next page.')).toBeTruthy()
+  })
+})
+
+describe('IdentityPolicies attach picker: kept choice (009 PR 3 review)', () => {
+  it('P2-1 (same class): a kept choice that the latest attachment page shows as attached is not offered, not reviewable and sends nothing', async () => {
+    let attachments = [asAttachment(attachedOnPage1)]
+    setup({ override: operationId => operationId === 'listAdminIdentityPolicies' ? Promise.resolve({ credential_id: identityA.credential_id, credential_revision: 9, impact_token: 'a'.repeat(64), items: attachments, next_after_id: null, default_page_size: 100, max_page_size: 200 }) : undefined })
+    await chooseIdentity()
+    find(wantedName)
+    await waitFor(() => expect(policySelect().value).toBe(wanted.id))
+    attachments = [asAttachment(attachedOnPage1), asAttachment(wanted)]
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(optionNames().some(name => name?.includes(wantedName))).toBe(false))
+    expect(policySelect().value).toBe('')
+    expect(reviewButton().disabled).toBe(true)
+    expect(api.mock.calls.some(([id]) => id === 'attachReviewedAdminIdentityPolicy')).toBe(false)
+  })
+
+  it('P2-2: the latest explicit choice of the same id wins over the earlier lookup (other revision), and the review and the request match', async () => {
+    const lookedUp = summary(5, { revision: 3 })
+    setup({ override: (operationId, input) => operationId === 'getPolicy' && input?.parameters?.path?.name === summary(5).name ? Promise.resolve(policyResponse(lookedUp)) : operationId === 'getAdminPolicy' && input?.parameters?.path?.policy_id === summary(5).id ? Promise.resolve(policyDetail(lookedUp)) : undefined })
+    await chooseIdentity()
+    find(summary(5).name)
+    await waitFor(() => expect(policySelect().value).toBe(summary(5).id))
+    fireEvent.change(policySelect(), { target: { value: '' } })
+    fireEvent.change(policySelect(), { target: { value: summary(5).id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Next policy options page' }))
+    await screen.findByRole('option', { name: 'policy-0101' })
+    fireEvent.click(reviewButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm: attach policy' })
+    expect(dialog.textContent).toContain(`${summary(5).name}Policy revision1`)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Attach policy' }))
+    await waitFor(() => expect(api.mock.calls.some(([id]) => id === 'attachReviewedAdminIdentityPolicy')).toBe(true))
+    expect((api.mock.calls.find(([id]) => id === 'attachReviewedAdminIdentityPolicy')![1]!.body as { policy: unknown }).policy).toEqual({ policy_id: summary(5).id, expected_policy_revision: 1 })
+  })
+
+  it('P2-3 (same class): when the options refresh fails the range and "More" hints are hidden and the choice is unchanged', async () => {
+    let fail = false
+    setup({ override: operationId => operationId === 'listAdminPolicies' && fail ? Promise.reject(new ApiError(500, 'boom')) : undefined })
+    await chooseIdentity()
+    fireEvent.change(policySelect(), { target: { value: summary(5).id } })
+    fail = true
+    act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
+    await screen.findByText('Managed policy metadata unavailable')
+    expect(screen.queryByText(RANGE_FIRST)).toBeNull()
+    expect(policySelect().value).toBe(summary(5).id)
   })
 })

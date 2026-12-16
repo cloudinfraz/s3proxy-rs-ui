@@ -282,6 +282,25 @@ test('UI070-02 failed deletion retains the identity and allows an explicit retry
   verify()
 })
 
+test('UI070-02b backend 409 on single delete shows the fixed in-use message and does not retry', async ({ page }) => {
+  const verify = await mockControlApi(page)
+  let attempts = 0
+  await page.route('**/admin/credentials/fixture-access', route => {
+    expect(route.request().method()).toBe('DELETE')
+    attempts += 1
+    return route.fulfill({ status: 409, json: { error: 'identity fixture-access is used by role synthetic-role-name' } })
+  })
+  await page.goto('/admin/ui/credentials')
+  await page.getByRole('button', { name: 'Delete fixture-access', exact: true }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete identity', exact: true })
+  await dialog.getByRole('button', { name: 'Delete fixture-access', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('This identity is still in use and cannot be deleted.')
+  await expect(dialog).not.toContainText('synthetic-role-name')
+  await expect(page.getByRole('button', { name: 'Edit fixture-access', exact: true, includeHidden: true })).toBeAttached()
+  expect(attempts).toBe(1)
+  verify()
+})
+
 test('UI070-03 logout rejects a late replacement secret response', async ({ page }) => {
   const verify = await mockControlApi(page)
   let release: () => void = () => {}

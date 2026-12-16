@@ -10,7 +10,7 @@ import type { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
 import { createIdentityPayload, updateIdentityPayload } from './payloads'
 import { createDirectMappingPayload, updateDirectMappingPayload } from './direct-mappings'
 import { isNonBlank, isValidCredentialId, mappingCreationPath, requestsVirtualIdentity } from './credential-mapping-workflow'
-import { IndeterminateIdentityError, identityFailure } from './identity-failures'
+import { IndeterminateIdentityError, identityDeleteFailure, identityFailure } from './identity-failures'
 import type { Identity, IdentityAction } from './identity-view'
 import type { BackendChoice } from './use-backend-choice'
 
@@ -166,7 +166,7 @@ export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, unm
       void invalidateControl(queryClient)
     }, {
       onSuccess: () => { if (target.kind !== 'replace') dismiss() },
-      toError: failureOf(operationName),
+      toError: target.kind === 'delete' ? identityDeleteFailure : failureOf(operationName),
       isConflict: () => false,
     })
   }

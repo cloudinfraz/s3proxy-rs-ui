@@ -31,7 +31,9 @@ export default function RoleDialog({ operation, initial, limits, close, changed 
   const { cursor } = policyCursors
   const policies = useQuery({ queryKey: [...controlKeys.list('policies'), 'role-options', cursor], enabled: operation === 'attach', queryFn: ({ signal }) => invokeOperation('listRolePolicyOptions', { parameters: { query: { limit: 100, after_id: cursor ?? undefined } }, signal }) })
   const [draft, setDraft] = useState(() => roleDraft(limits, initial))
-  // A policy found by exact name is the explicit choice even when it is not on the shown option page (009 T005).
+  // The policy chosen for attach (from a page or by exact name) stays the explicit choice while the operator pages the options (009 T005, T008).
+  const [chosen, setChosen] = useState<RolePolicy | null>(null)
+  // The policy last found by exact name stays offered (as before) even when the operator then picks another one.
   const [found, setFound] = useState<RolePolicy | null>(null)
   const finder = useRef<ExactFinderControl>(null)
   const identitySelector = useIdentitySelectorPage(null, operation === 'create' || operation === 'trust', draft.owner)
@@ -54,8 +56,8 @@ export default function RoleDialog({ operation, initial, limits, close, changed 
     loadPolicy: async (): Promise<RolePolicy | undefined> => {
       const options = await policies.refetch()
       if (options.isError) throw new Error('Policy selection is unavailable')
-      // The refreshed option page wins (fresh revision); a found policy off the page keeps the revision of its detail read.
-      return options.data?.items.find(item => item.id === draft.policy) ?? (found?.id === draft.policy ? found : undefined)
+      // The refreshed option page wins (fresh revision); a chosen policy off the page keeps the revision it was chosen with.
+      return options.data?.items.find(item => item.id === draft.policy) ?? (chosen?.id === draft.policy ? chosen : undefined)
     },
   })
   const { pending, error, review, retired } = workflow
@@ -69,7 +71,7 @@ export default function RoleDialog({ operation, initial, limits, close, changed 
     {operation === 'attach' && policies.isError && <ErrorBanner error={new Error('Policy metadata unavailable')} retry={() => { void policies.refetch() }} />}
     {retired ? <><p role="status">Retired {retired.count} session rows. Remaining: {retainedLabel(retired.detail.retained_sessions)}.</p><div className="dialog-actions"><button onClick={close}>Close</button>{retired.detail.retained_sessions.count > 0 && <button className="primary" onClick={workflow.reviewNextBatch}>Review next batch</button>}</div></>
       : review ? <><RoleReviewDetails operation={operation} draft={draft} review={review} />{!destructiveReview && <div className="dialog-actions"><button disabled={pending} onClick={workflow.discardReview}>Back</button><button className="primary" disabled={pending} onClick={() => { void workflow.persist() }}>{pending ? 'Applying...' : 'Confirm change'}</button></div>}</>
-        : <RoleForm operation={operation} draft={draft} update={update} addTrustPrincipal={addTrustPrincipal} found={found} setFound={setFound} finder={finder} attached={initial?.policies ?? []} limits={limits} identitySelector={identitySelector} policyOptions={policyOptions} policies={policies} policyCursors={policyCursors} pending={pending} ready={dependenciesReady} onSubmit={event => { void workflow.prepare(event) }} close={close} />}
+        : <RoleForm operation={operation} draft={draft} update={update} addTrustPrincipal={addTrustPrincipal} chosen={chosen} setChosen={setChosen} found={found} setFound={setFound} finder={finder} attached={initial?.policies ?? []} limits={limits} identitySelector={identitySelector} policyOptions={policyOptions} policies={policies} policyCursors={policyCursors} pending={pending} ready={dependenciesReady} onSubmit={event => { void workflow.prepare(event) }} close={close} />}
   </>
   if (destructiveReview) return <DestructiveDialog title={titles[operation]} description={impacts[operation]} confirmLabel={confirmLabel} pending={pending} onClose={workflow.discardReview} onConfirm={() => { void workflow.persist() }}>{content}</DestructiveDialog>
   return <Modal wide={operation === 'create' || operation === 'trust'} dirty={JSON.stringify(draft) !== initialDraft} title={review ? `Confirm: ${titles[operation]}` : titles[operation]} description={impacts[operation]} onClose={close} pending={pending}>{content}</Modal>

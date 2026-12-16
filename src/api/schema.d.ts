@@ -148,6 +148,7 @@ export interface paths {
         };
         get: operations["listCredentials"];
         put?: never;
+        /** @description Creates a credential, or replaces the stored credential when s3_access_key names an existing one (upsert: every stored field takes the submitted value and the response is 201; the write is audited as a credential create). All credentials of one azure_account share one versioning_enabled stance: an omitted versioning_enabled means false, and a value that differs from the other credentials of the account answers 409 without writing. Text fields longer than their stored limit (azure_account 255, credential_scope 100, s3_secret_key 255 characters) or containing U+0000 answer 400 before any database access. Error messages never echo submitted values. */
         post: operations["createCredential"];
         delete?: never;
         options?: never;
@@ -165,6 +166,7 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getCredential"];
+        /** @description An omitted versioning_enabled keeps the stored value. A resulting versioning_enabled that differs from the other credentials of the target azure_account answers 409 without writing. */
         put: operations["updateCredential"];
         post?: never;
         delete: operations["deleteCredential"];
@@ -525,6 +527,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Ordered by `id` ascending; `after_id` is an exclusive seek key. */
         get: operations["listBackendOptions"];
         put?: never;
         post?: never;
@@ -734,7 +737,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Returns identities in ascending `id` order (PostgreSQL uuid order, equal to lexicographic order of the canonical lowercase form). `after_id` is an exclusive seek key and need not identify an existing identity. Deleting rows does not shift later rows, and a traversal never returns the same id twice. Each page is evaluated independently (no cross-page snapshot): identities created with an id below the cursor, or whose `access_mode` changes behind the cursor, are not returned by the current traversal. `next_after_id` is the last returned id when more matching identities existed when the page was evaluated, and null otherwise. The optional `access_mode` filter is applied before `limit`. With `mapping_state=unmapped_virtual` only identity cleanup candidates are returned: identities with `access_mode` `virtual` and no virtual bucket mapping at all. An identity whose mappings are all disabled counts as mapped, the identity's own `enabled` flag does not matter, and direct identities are never candidates. This filter is also applied before `limit`, with the same order and cursor semantics; an identity that gains or loses a mapping behind the cursor is not revisited by the current traversal. It is not the readiness finding `identity_no_enabled_mapping`, which considers enabled mappings only. Combined with `access_mode=virtual` it is redundant and accepted; combined with `access_mode=direct` it is rejected with 400. An unknown, empty or repeated `mapping_state` value is rejected with 400. A filtered page answers 503 when it exceeds its 2 s statement deadline. */
+        /** @description Returns identities in ascending `id` order (PostgreSQL uuid order, equal to lexicographic order of the canonical lowercase form). `after_id` is an exclusive seek key and need not identify an existing identity. Deleting rows does not shift later rows, and a traversal never returns the same id twice. Each page is evaluated independently (no cross-page snapshot): identities created with an id below the cursor, or whose `access_mode` changes behind the cursor, are not returned by the current traversal. `next_after_id` is the last returned id when more matching identities existed when the page was evaluated, and null otherwise. The optional `access_mode` filter is applied before `limit`. With `mapping_state=unmapped_virtual` only identity cleanup candidates are returned: identities with `access_mode` `virtual` and no virtual bucket mapping at all. An identity whose mappings are all disabled counts as mapped, the identity's own `enabled` flag does not matter, and direct identities are never candidates. This filter is also applied before `limit`, with the same order and cursor semantics; an identity that gains or loses a mapping behind the cursor is not revisited by the current traversal. It is not the readiness finding `identity_no_enabled_mapping`, which considers enabled mappings only. Combined with `access_mode=virtual` it is redundant and accepted; combined with `access_mode=direct` it is rejected with 400. An unknown, empty or repeated `mapping_state` value is rejected with 400. A filtered page answers 503 when it exceeds its 2 s statement deadline. With `s3_access_key_prefix` or `azure_account_prefix` (at most one; both together are rejected with 400), only identities whose access key or Azure account starts with the value, compared case-insensitively for ASCII letters, are returned, ordered by the access key (stored upper case) or the lower-case Azure account (byte order) and then `id`; an exact match is first. The value must match the parameter pattern; an empty, repeated or invalid value is rejected with 400. The prefix is applied with `access_mode` and `mapping_state` before `limit`. With a prefix, `after_id` continues strictly after the row it identifies, in this order; that row must still exist, otherwise the request fails with 409 and the client restarts the search. The cursor is not bound to the prefix: restart the traversal when the prefix changes. If the row's Azure account changed between pages, rows may be skipped or repeated. No counts are returned. Without a prefix parameter the operation behaves exactly as before. A search page answers 503 when it exceeds its 2 s statement deadline; without a search index its work grows with the number of rows. */
         get: operations["listIdentityProjectionPage"];
         put?: never;
         post?: never;
@@ -785,7 +788,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Returns managed policies in ascending `id` order (PostgreSQL uuid order, equal to lexicographic order of the canonical lowercase form). `after_id` is an exclusive seek key and need not identify an existing policy. Deleting rows does not shift later rows, and a traversal never returns the same id twice. Each page is evaluated independently (no cross-page snapshot): policies created with an id below the cursor, or whose attachment state changes behind the cursor, are not returned by the current traversal. `next_after_id` is the last returned id when more matching policies existed when the page was evaluated, and null otherwise. With `attachment_state=unattached_deletable` only policies that are not built-in and have no identity and no role attachment are returned; the filter is applied before `limit`. An unknown, empty or repeated value is rejected with 400. */
+        /** @description Returns managed policies in ascending `id` order (PostgreSQL uuid order, equal to lexicographic order of the canonical lowercase form). `after_id` is an exclusive seek key and need not identify an existing policy. Deleting rows does not shift later rows, and a traversal never returns the same id twice. Each page is evaluated independently (no cross-page snapshot): policies created with an id below the cursor, or whose attachment state changes behind the cursor, are not returned by the current traversal. `next_after_id` is the last returned id when more matching policies existed when the page was evaluated, and null otherwise. With `attachment_state=unattached_deletable` only policies that are not built-in and have no identity and no role attachment are returned; the filter is applied before `limit`. An unknown, empty or repeated value is rejected with 400. With `name_prefix`, only policies whose name starts with the value, compared case-insensitively for ASCII letters, are returned, ordered by the lower-case name (byte order) and then `id`; an exact match is first. The value must match the parameter pattern; an empty, repeated or invalid value is rejected with 400. The prefix is applied with the other filters before `limit`. With it, `after_id` continues strictly after the row it identifies, in this order; that row must still exist, otherwise the request fails with 409 and the client restarts the search. The cursor is not bound to the prefix: restart the traversal when the prefix changes. No counts are returned. Without `name_prefix` the operation behaves exactly as before. A search page answers 503 when it exceeds its 2 s statement deadline; without a search index its work grows with the number of rows. */
         get: operations["listAdminPolicies"];
         put?: never;
         post: operations["createAdminPolicy"];
@@ -901,6 +904,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Ordered by `id` ascending; `after_id` is an exclusive seek key. This operation is the policy selector for both identity and role attach dialogs. With `name_prefix`, only policies whose name starts with the value, compared case-insensitively for ASCII letters, are returned, ordered by the lower-case name (byte order) and then `id`; an exact match is first. The value must match the parameter pattern; an empty, repeated or invalid value is rejected with 400. The prefix is applied with the other filters before `limit`. With it, `after_id` continues strictly after the row it identifies, in this order; that row must still exist, otherwise the request fails with 409 and the client restarts the search. The cursor is not bound to the prefix: restart the traversal when the prefix changes. No counts are returned. Without `name_prefix` the operation behaves exactly as before. A search page answers 503 when it exceeds its 2 s statement deadline; without a search index its work grows with the number of rows. */
         get: operations["listRolePolicyOptions"];
         put?: never;
         post?: never;
@@ -2748,6 +2752,7 @@ export interface operations {
             };
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["ControlError"];
             413: components["responses"]["ValidationRejected"];
             415: components["responses"]["ValidationRejected"];
             422: components["responses"]["ValidationRejected"];
@@ -2774,7 +2779,9 @@ export interface operations {
                     "application/json": components["schemas"]["CredentialDetail"];
                 };
             };
+            400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };
@@ -2800,6 +2807,7 @@ export interface operations {
             };
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["ControlError"];
             413: components["responses"]["ValidationRejected"];
             415: components["responses"]["ValidationRejected"];
             422: components["responses"]["ValidationRejected"];
@@ -2825,6 +2833,8 @@ export interface operations {
                 content?: never;
             };
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["ControlError"];
+            409: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };
@@ -3057,6 +3067,7 @@ export interface operations {
                 };
             };
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };
@@ -4081,6 +4092,8 @@ export interface operations {
                 limit?: number;
                 access_mode?: components["schemas"]["CredentialAccessMode"];
                 mapping_state?: components["schemas"]["IdentityMappingState"];
+                s3_access_key_prefix?: string;
+                azure_account_prefix?: string;
             };
             header?: never;
             path?: never;
@@ -4099,6 +4112,7 @@ export interface operations {
             };
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };
@@ -4156,6 +4170,8 @@ export interface operations {
                 after_id?: string;
                 limit?: number;
                 attachment_state?: components["schemas"]["AdminPolicyAttachmentState"];
+                /** @description Case-insensitive (ASCII) name prefix. With it, results are ordered by lower-case name, then id; see the operation description for the cursor rule. */
+                name_prefix?: string;
             };
             header?: never;
             path?: never;
@@ -4174,6 +4190,7 @@ export interface operations {
             };
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };
@@ -4429,6 +4446,8 @@ export interface operations {
             query?: {
                 after_id?: string;
                 limit?: number;
+                /** @description Case-insensitive (ASCII) name prefix. With it, results are ordered by lower-case name, then id; see the operation description for the cursor rule. */
+                name_prefix?: string;
             };
             header?: never;
             path?: never;
@@ -4447,6 +4466,7 @@ export interface operations {
             };
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };

@@ -18,8 +18,8 @@ export function arrayRows<Row>(response: Row[]): Row[] {
   return response
 }
 
-const identityPageSize = 100
-const backendOptionPageSize = 100
+export const identityPageSize = 100
+export const backendOptionPageSize = 100
 const readinessPageSize = 20
 
 export const controlQueries = {
