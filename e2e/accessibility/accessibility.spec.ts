@@ -2,12 +2,18 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { components } from '../../src/api/schema'
 import { accessibilityTags } from '../config/playwright.accessibility.config'
-import { mockControlApi, mockPolicyLookup } from '../mocked/control-fixtures'
+import { mockControlApi, mockPolicyLookup, policySummaryFixture } from '../mocked/control-fixtures'
 
 async function expectNoBlockingViolations(page: Page) {
   const results = await new AxeBuilder({ page }).withTags([...accessibilityTags]).analyze()
   const violations = results.violations.filter(violation => violation.impact === 'serious' || violation.impact === 'critical')
   expect(violations, violations.map(violation => `${violation.id}: ${violation.help}`).join('\n')).toEqual([])
+}
+
+/** Tabs (at most 6 times) until the control has focus: proves it is reachable by keyboard. */
+async function tabTo(page: Page, control: Locator) {
+  for (let step = 0; step < 6 && !(await control.evaluate(element => element === document.activeElement)); step += 1) await page.keyboard.press('Tab')
+  return control
 }
 
 /** WCAG 2.2 SC 2.4.11 (focus not obscured) and SC 2.5.8 (target size minimum 24 by 24 CSS px), checked explicitly. */
@@ -291,5 +297,35 @@ test('009 PR 2 finders (S3 identities, backend picker, direct bucket policies) a
   await bucketFinder.press('Enter')
   await expect(page.getByRole('dialog', { name: `Direct global bucket: ${bucket}` })).toBeVisible()
   await expectNoBlockingViolations(page)
+  verifyRequests()
+})
+
+test('policy name search field, results and messages are accessible (T013)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.route(url => url.pathname === '/admin/ui/policies', route => {
+    const query = new URL(route.request().url()).searchParams
+    const items = query.has('name_prefix') && query.get('name_prefix') !== 'none' ? [policySummaryFixture(1)] : []
+    return route.fulfill({ json: { items, next_after_id: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] })
+  })
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  const field = page.getByLabel('Search policies by name')
+  await field.focus()
+  await expectFocusVisibleAndTargetSize(field)
+  await expectFocusVisibleAndTargetSize(await tabTo(page, page.getByRole('button', { name: 'Search', exact: true })))
+  await field.fill('cleanup')
+  await field.press('Enter')
+  await expect(page.getByText('Policies whose name starts with "cleanup"', { exact: true })).toBeVisible()
+  await expect(page.locator('.policy-search [aria-live="polite"]')).toContainText('are listed')
+  await expectNoBlockingViolations(page)
+  await field.fill('bad term')
+  await field.press('Enter')
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await expectNoBlockingViolations(page)
+  await field.fill('none')
+  await field.press('Enter')
+  await expect(page.getByText('No policy name starts with "none".')).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await expectFocusVisibleAndTargetSize(await tabTo(page, page.getByRole('button', { name: 'Clear search' })))
   verifyRequests()
 })

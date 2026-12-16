@@ -16,6 +16,8 @@ export const policyKeys = {
   managedList: (afterId: string | null) => ['control', 'policy-workspace', 'managed', 'list', { afterId }] as const,
   /** "Unattached only" view (US4): its own key, never shared with `managedList`, which Identity policies also uses. */
   unattachedList: (afterId: string | null) => ['control', 'policy-workspace', 'managed', 'unattached', { afterId }] as const,
+  /** Name search (T013): its own key, carrying the committed term and the view, so a term change is a different list and cursor space. */
+  searchList: (term: string, unattached: boolean, afterId: string | null) => ['control', 'policy-workspace', 'managed', 'search', { term, unattached, afterId }] as const,
   cleanupSummary: ['control', 'policy-workspace', 'managed', 'cleanup-summary'] as const,
   managedDetail: (policyId: string) => ['control', 'policy-workspace', 'managed', 'detail', policyId] as const,
   identity: (credentialId: string, afterId: string | null) => ['control', 'policy-workspace', 'identity', credentialId, { afterId }] as const,

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { expect, it } from 'vitest'
+import { isPolicySearchTerm, policyNameSearchDeclared, policySearchMaxLength } from '../features/policies/policy-search'
 
 // Contract-only re-pin to the served document 01ee843f (backend spec 091 phase 2, PR 554; merge 86aea83f, validated build 7fe0277).
 // The prefix parameters are inline on each operation: assert per operation, never via a shared parameter.
@@ -98,13 +99,15 @@ it('publishes the paging envelope without counts: 100 default / 200 max and a nu
   expect(schemaOf('AdminIamRolePolicyPage').properties).not.toHaveProperty('max_page_size')
 })
 
-// Production-call guard (#239): the pin only declares the prefix parameters; no production code may send them yet.
-// Enabling them is the job of the feature that mounts the search UI, which then replaces this guard.
+// Production-call guard (#239): the pin declares the prefix parameters; only the features that mount a search UI may send them.
+// Each such file is listed in SEARCH_SENDERS when its task merges (T013 #240: Managed policies), and is authorized for name_prefix only.
+// The phase 2 parameters (role_name_prefix, virtual_bucket_name_prefix, bucket_prefix) and listBackendOptions name_prefix stay blocked until T019-T022.
 const PREFIX_PARAMETERS = /\b(?:name_prefix|s3_access_key_prefix|azure_account_prefix|role_name_prefix|virtual_bucket_name_prefix|bucket_prefix)\b/
+const NOT_AUTHORIZED_FOR_SEARCH_SENDERS = /\b(?:s3_access_key_prefix|azure_account_prefix|role_name_prefix|virtual_bucket_name_prefix|bucket_prefix)\b/
 const isProduction = (path: string) =>
   /\.(?:ts|tsx|js|jsx|mjs)$/.test(path) && !/\.(?:test|spec|type-test)\.[a-z]+$/.test(path) && !/(?:^|\/)generated\//.test(path) && !path.endsWith('schema.d.ts')
-export function prefixSenders(files: { path: string, source: string }[]): string[] {
-  return files.filter(file => isProduction(file.path) && PREFIX_PARAMETERS.test(file.source)).map(file => file.path)
+export function prefixSenders(files: { path: string, source: string }[], allowed: readonly string[] = []): string[] {
+  return files.filter(file => isProduction(file.path) && (allowed.includes(file.path) ? NOT_AUTHORIZED_FOR_SEARCH_SENDERS : PREFIX_PARAMETERS).test(file.source)).map(file => file.path)
 }
 
 function sourceFiles(directory: string): { path: string, source: string }[] {
@@ -114,8 +117,9 @@ function sourceFiles(directory: string): { path: string, source: string }[] {
   })
 }
 
-it('no production source sends a prefix parameter yet (tests and generated files excluded)', () => {
-  expect(prefixSenders(sourceFiles(join(process.cwd(), 'src')))).toEqual([])
+const SEARCH_SENDERS = ['src/features/policies/ManagedPolicies.tsx']
+it('only the listed search features send a prefix parameter (tests and generated files excluded)', () => {
+  expect(prefixSenders(sourceFiles(join(process.cwd(), 'src')), SEARCH_SENDERS)).toEqual([])
 })
 
 it('guard blocks synthetic early enablement', () => {
@@ -178,4 +182,16 @@ it('describes the phase 2 prefix behaviour on the four operations', () => {
 it('guard blocks production use of the four phase 2 parameters', () => {
   const blocked = ['role_name_prefix', 'virtual_bucket_name_prefix', 'bucket_prefix', 'name_prefix'].map(name => ({ path: `src/features/x/${name}.ts`, source: `const q = { limit: 100, ${name}: term }` }))
   expect(prefixSenders(blocked)).toEqual(blocked.map(file => file.path))
+  // An authorized search sender is authorized for name_prefix only, not for the phase 2 parameters.
+  const sender = 'src/features/policies/ManagedPolicies.tsx'
+  expect(prefixSenders([{ path: sender, source: '{ name_prefix: term }' }], [sender])).toEqual([])
+  for (const name of ['role_name_prefix', 'virtual_bucket_name_prefix', 'bucket_prefix']) expect(prefixSenders([{ path: sender, source: `{ ${name}: term }` }], [sender])).toEqual([sender])
+})
+
+it('the policy name search is declared exactly as the UI sends it (T013 #240)', () => {
+  const declared = param('listAdminPolicies', 'name_prefix')
+  expect(policyNameSearchDeclared).toBe(declared !== undefined)
+  expect(declared?.schema).toMatchObject({ type: 'string', minLength: 1, maxLength: policySearchMaxLength, pattern: '^[A-Za-z0-9_.-]{1,128}$' })
+  expect(declared?.required).toBe(false)
+  for (const sample of ['a', 'A_b.c-1', 'a'.repeat(128), '', 'a b', 'a/b', 'é', 'a'.repeat(129)]) expect(isPolicySearchTerm(sample), sample).toBe(new RegExp(declared!.schema.pattern).test(sample))
 })
