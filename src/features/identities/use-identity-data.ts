@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
 import { controlQueries } from '../../api/control'
 import { controlKeys } from '../../api/query-keys'
@@ -22,12 +22,23 @@ export function useIdentityData(view: IdentityViewMode, readinessIdentityId: str
   const cursors = useCursorHistory({ resetKey: search ? `${view}\u0000${searchKey}` : view })
   const unmappedOnly = view === 'unmapped'
   const prefix = search ? { param: identitySearchFields[search.field].param, term: search.term } : null
-  const page = useQuery({ ...controlQueries.identityPage(cursors.cursor, view === 'direct' ? 'direct' : null, unmappedOnly ? 'unmapped_virtual' : null, prefix), enabled: !searchInvalid })
+  const accessMode = view === 'direct' ? 'direct' : null
+  const mappingState = unmappedOnly ? 'unmapped_virtual' : null
+  const client = useQueryClient()
+  const observed = useQuery({ ...controlQueries.identityPage(cursors.cursor, accessMode, mappingState, prefix), enabled: !searchInvalid })
+  // An invalid term observes the ordinary list's cache entry only because the hook must be called: its data is masked and its
+  // refresh is a no-op, so no ordinary row can be listed, selected from, or re-read while the term is invalid.
+  const page = searchInvalid ? { ...observed, data: undefined, error: null, isError: false, isPending: false, isFetching: false, refetch: () => Promise.resolve(observed) } : observed
   // The cursor row of a prefix page vanished (409, contract): start again at page 1 once and say so. Page 1 has no cursor, so it cannot loop.
   const [restartedFor, setRestartedFor] = useState<string | null>(null)
+  const [restarts, setRestarts] = useState(0)
   const vanished = prefix !== null && cursors.cursor !== null && page.error instanceof ApiError && page.error.status === 409
   // Adjusting state during render (as the cursor history itself does): the next render has no cursor, so this runs once.
-  if (vanished) { cursors.reset(); setRestartedFor(`${view}\u0000${searchKey}`) }
+  if (vanished) { cursors.reset(); setRestartedFor(`${view}\u0000${searchKey}`); setRestarts(count => count + 1) }
+  // The production cache keeps the old first page fresh: read it again under this exact key, once per restart.
+  useEffect(() => {
+    if (restarts > 0) void client.refetchQueries({ queryKey: controlKeys.identityPage(null, accessMode, mappingState, prefix), exact: true, type: 'active' }, { cancelRefetch: false })
+  }, [restarts]) // eslint-disable-line react-hooks/exhaustive-deps
   const restarted = restartedFor === `${view}\u0000${searchKey}` && cursors.page === 1
   const identities = { ...page, data: page.data?.items }
   const readinessFromPage = identities.data?.find(identity => identity.credential_id === readinessIdentityId)

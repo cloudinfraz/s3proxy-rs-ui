@@ -58,7 +58,7 @@ export default function IdentitiesPage() {
   const foundOpen = foundId !== null && detailsKey === foundId
   const foundDetails = useQuery({ ...controlQueries.identity(foundId ?? ''), enabled: foundOpen })
   const detailsIdentity = foundOpen ? foundDetails.data ?? detailsIdentityOnPage : detailsIdentityOnPage
-  const refresh = () => { void identities.refetch(); if (foundOpen) void foundDetails.refetch(); if (unmappedOnly && identityCleanupCapability.serverCount) void serverCount.refetch() }
+  const refresh = () => { if (!searchInvalid) void identities.refetch(); if (foundOpen) void foundDetails.refetch(); if (unmappedOnly && identityCleanupCapability.serverCount) void serverCount.refetch() }
   const selectable = new Set(cleanup.candidates.map(identity => identity.s3_access_key))
   // One rule for the summary, the hint and the after-action message: the readiness identity counts only when it is an eligible candidate off this page.
   const readinessEligible = Boolean(readiness.data && !readinessFromPage && cleanup.candidates.some(identity => identity.credential_id === readiness.data?.credential_id))
@@ -80,7 +80,7 @@ export default function IdentitiesPage() {
     {searchOffered && <IdentitySearchControl field={searchControl.field} input={searchControl.input} status={searchStatus} invalid={searchInvalid} setField={searchControl.setField} setInput={searchControl.setInput} submit={searchControl.submit} clear={searchControl.clear} />}
     {!directMappingsOnly && <IdentityFinder choose={identity => { client.setQueryData(controlKeys.detail('identities', identity.credential_id!), identity); setFoundId(identity.credential_id); workflow.openDetails(identity) }} foundText={accessKey => `Identity "${accessKey}" opened.`} />}
     {!directMappingsOnly && rows && <IdentityCleanupSummary id={cleanupId} searching={searchTerm !== null} rows={rows.length} candidatesOnPage={pageCandidates.length} readinessOffPage={readinessEligible} total={total} hasNextPage={Boolean(page.data?.next_after_id)} limit={batchOperationLimit} limitReached={cleanup.limitReached} announcement={cleanup.announcement} />}
-    {!directMappingsOnly && rows && (cleanup.candidates.length > 0 || cleanup.selected.length > 0) && <IdentityCleanupSelection selected={cleanup.selected} rows={rows} remove={cleanup.remove} clear={cleanup.clearSelection} disabled={pending} />}
+    {!directMappingsOnly && (cleanup.candidates.length > 0 || cleanup.selected.length > 0) && <IdentityCleanupSelection selected={cleanup.selected} rows={rows ?? []} remove={cleanup.remove} clear={cleanup.clearSelection} disabled={pending} />}
     {!directMappingsOnly && <IdentityCleanupPanel readinessEligible={readinessEligible} hintId={cleanupHintId(cleanupId)} describedBy={described} candidates={cleanup.candidates} selectedCount={cleanup.selected.length} pending={pending} readinessCandidate={readiness.data && !readinessFromPage ? readiness.data.s3_access_key : undefined} selectListed={cleanup.selectListed} openDialog={cleanup.openDialog} />}
     {readiness.isError && <ErrorBanner error={new Error('The identity referenced by configuration readiness is no longer available.')} retry={() => { void readiness.refetch() }} />}
     <IdentityCleanupResult regionRef={cleanup.regionRef} result={cleanup.result} guidance={cleanup.guidance} failures={cleanup.failures} />

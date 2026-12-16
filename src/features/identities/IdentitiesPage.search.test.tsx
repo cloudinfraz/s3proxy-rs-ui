@@ -390,3 +390,74 @@ describe('keyboard and structure (FR-180)', () => {
     expect(Array.from(region.querySelectorAll('select, input, button')).map(element => element.tagName)).toEqual(['SELECT', 'INPUT', 'BUTTON'])
   })
 })
+
+describe('review round 1: invalid term, Selected list, vanished cursor with the production cache', () => {
+  const refresh = () => fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+
+  it('an invalid term isolates the ordinary list: no candidates to select, Refresh and Retry send no list request, the selection stays', async () => {
+    backend.page(null, [identityRow(1), identityRow(2)], null)
+    renderPage()
+    await loaded()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select KEY001 for cleanup' }))
+    type('KEY 1'); enter()
+    await waitFor(() => expect(status()).toContain('Not searched'))
+    expect(screen.queryByRole('button', { name: 'Select listed candidates on this page' })).toBeNull()
+    expect(screen.queryAllByRole('checkbox', { name: /for cleanup/ })).toEqual([])
+    expect(screen.queryByText('0 cleanup candidates of 0 identities on this page')).toBeNull()
+    const before = lists().length
+    refresh()
+    await sleep(100)
+    expect(lists()).toHaveLength(before)
+    // The selection survives and can still be removed or cleared.
+    expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Remove KEY001/ }))
+    expect(screen.queryByRole('button', { name: /Delete selected/ })).toBeNull()
+  })
+
+  it('keeps the Selected list with Remove and Clear while the search is pending and after it failed', async () => {
+    backend.page(null, [identityRow(1), identityRow(2)], null)
+    let fail: (() => void) | undefined
+    backend.search = () => new Promise((_, reject) => { fail = () => reject(new ApiError(400, 'bad')) })
+    renderPage()
+    await loaded()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select KEY001 for cleanup' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select KEY002 for cleanup' }))
+    type('ZZ'); enter()
+    await waitFor(() => expect(status()).toContain('Searching'))
+    expect(screen.getByRole('button', { name: /Remove KEY001/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Clear selection/ })).toBeTruthy()
+    expect(screen.getAllByText(/not on this page/i)).toHaveLength(2)
+    await act(async () => { fail?.() })
+    await waitFor(() => expect(status()).toContain('failed'))
+    expect(screen.getByRole('button', { name: /Remove KEY001/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Remove KEY001/ }))
+    expect(screen.getByRole('button', { name: 'Delete selected (1)' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Clear selection/ }))
+    expect(screen.queryByRole('button', { name: /Delete selected/ })).toBeNull()
+  })
+
+  it('a vanished cursor under the production 10 s cache reads page 1 again: new request, new rows, new cursor', async () => {
+    backend.page(null, [identityRow(1)], null)
+    let generation = 0
+    backend.search = query => {
+      if (query.after_id === id(21)) throw new ApiError(409, 'The resource changed.')
+      generation += 1
+      return generation === 1 ? { items: [identityRow(21)], next: id(21) } : { items: [identityRow(23)], next: id(23) }
+    }
+    renderPage('/', 10_000)
+    await loaded()
+    type('KEY'); enter()
+    await screen.findByText(key(21))
+    await next()
+    await waitFor(() => expect(status()).toContain('changed while paging'))
+    await screen.findByText(key(23))
+    expect(screen.queryByText(key(21))).toBeNull()
+    expect(searches()).toEqual([
+      { limit: 100, s3_access_key_prefix: 'KEY' },
+      { limit: 100, s3_access_key_prefix: 'KEY', after_id: id(21) },
+      { limit: 100, s3_access_key_prefix: 'KEY' },
+    ])
+    await next()
+    await waitFor(() => expect(searches().at(-1)).toEqual({ limit: 100, s3_access_key_prefix: 'KEY', after_id: id(23) }))
+  })
+})

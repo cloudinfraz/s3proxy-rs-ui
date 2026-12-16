@@ -232,9 +232,9 @@ test('US5-5: a search keeps the cleanup selection, composes with the Direct and 
   await page.locator('.identity-view-filter select').selectOption('unmapped')
   // A view change is a scope change: the selection is cleared, as before, and the term composes with the view.
   await expect(page.getByRole('button', { name: 'Delete selected (0)' })).toBeVisible()
-  const unmapped = state.lists.filter(params => params.get('mapping_state') === 'unmapped_virtual' && params.has('s3_access_key_prefix'))
-  expect(unmapped.length).toBeGreaterThan(0)
-  expect(names(unmapped[0])).toEqual(['limit', 'mapping_state', 's3_access_key_prefix'])
+  const unmappedSearches = () => state.lists.filter(params => params.get('mapping_state') === 'unmapped_virtual' && params.has('s3_access_key_prefix'))
+  await expect.poll(() => unmappedSearches().length).toBeGreaterThan(0)
+  expect(names(unmappedSearches()[0])).toEqual(['limit', 'mapping_state', 's3_access_key_prefix'])
   await page.locator('.identity-view-filter select').selectOption('direct')
   await expect.poll(() => state.lists.some(params => params.get('access_mode') === 'direct' && params.get('s3_access_key_prefix') === 'SUM')).toBe(true)
   await page.locator('.identity-view-filter select').selectOption('all')
