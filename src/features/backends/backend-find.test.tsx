@@ -65,7 +65,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0))
 function deferred<Value>() { let resolve!: (value: Value) => void; const promise = new Promise<Value>(resolvePromise => { resolve = resolvePromise }); return { promise, resolve } }
 function find(name: string) {
   fireEvent.change(finder(), { target: { value: name } })
-  fireEvent.submit(finder().closest('form')!)
+  fireEvent.click(within(finder().closest('.exact-finder') as HTMLElement).getByRole('button', { name: 'Find' }))
 }
 async function ready() { await screen.findByRole('option', { name: 'backend-001' }) }
 const listRequests = () => api.mock.calls.filter(([id]) => id === 'listBackendOptions').map(([, input]) => input?.parameters?.query)

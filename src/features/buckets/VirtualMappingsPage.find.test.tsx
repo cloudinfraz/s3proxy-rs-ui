@@ -53,7 +53,7 @@ const finder = () => screen.getByLabelText(FINDER) as HTMLInputElement
 const status = () => finder().closest('.exact-finder')!.querySelector('[aria-live]')!
 function find(name: string) {
   fireEvent.change(finder(), { target: { value: name } })
-  fireEvent.submit(finder().closest('form')!)
+  fireEvent.click(within(finder().closest('.exact-finder') as HTMLElement).getByRole('button', { name: 'Find' }))
 }
 async function open() {
   await screen.findByText('0 rows')

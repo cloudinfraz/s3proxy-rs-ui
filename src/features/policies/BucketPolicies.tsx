@@ -6,25 +6,31 @@ import type { Schema } from '../../api/control'
 import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
 import { DataTable, DestructiveDialog, DialogFlow, ErrorBanner, Modal, RefreshButton } from '../../components/control'
+import { ExactFinder } from '../find/exact-finder'
 import { completionGuard } from '../operations/state'
+import { bucketPolicyFinderProps } from './bucket-policy-lookup'
 import { bucketPolicyRequest, formatPolicyDocument, policyKeys, scopeLabel, validationRequest, type BucketPolicyDetail, type PolicyScope } from './policy-state'
 
 type ScopeKind = PolicyScope['kind']
 type BucketPolicyReview = { authoritative: BucketPolicyDetail; request: Schema['ReviewBucketPolicyMutationRequest'] }
 
 export default function BucketPolicies() {
+  const client = useQueryClient()
   const fallbackFocus = useRef<HTMLHeadingElement>(null)
   const [kind, setKind] = useState<ScopeKind>('direct')
   const [cursors, setCursors] = useState<Array<string | null>>([null])
   const cursor = cursors[cursors.length - 1]
   const list = useQuery({ queryKey: policyKeys.bucketList(kind, cursor), queryFn: ({ signal }) => invokeOperation('listAdminBucketPolicies', { parameters: { query: { limit: 100, scope_kind: kind, after_key: cursor ?? undefined } }, signal }) })
   const [scope, setScope] = useState<PolicyScope | null>(null)
-  const detail = useQuery({ queryKey: scope ? policyKeys.bucketDetail(scope) : policyKeys.bucketList(kind, 'detail-disabled'), enabled: scope !== null, queryFn: ({ signal }) => getBucketPolicy(scope!, signal) })
+  // A detail read by the exact finder is fresh: opening it must not read it a second time (only while that scope is open).
+  const [seeded, setSeeded] = useState<PolicyScope | null>(null)
+  const detail = useQuery({ queryKey: scope ? policyKeys.bucketDetail(scope) : policyKeys.bucketList(kind, 'detail-disabled'), enabled: scope !== null, staleTime: scope && seeded && scope === seeded ? Infinity : 0, queryFn: ({ signal }) => getBucketPolicy(scope!, signal) })
   const [operation, setOperation] = useState<'edit' | 'delete' | null>(null)
   const rows = list.data?.items ?? []
   return <section className="policy-section" aria-labelledby="bucket-policy-title"><div className="section-heading"><div><h2 ref={fallbackFocus} tabIndex={-1} id="bucket-policy-title">Bucket policies</h2><p>Direct global and credential-scoped virtual policies are separate authorization scopes.</p></div><RefreshButton pending={list.isFetching || detail.isFetching} refresh={() => { void list.refetch(); if (scope) void detail.refetch() }} /></div>
     <div className="scope-switch" role="group" aria-label="Bucket policy scope"><button className={kind === 'direct' ? 'active' : ''} aria-pressed={kind === 'direct'} onClick={() => { setKind('direct'); setCursors([null]); setScope(null) }}>Direct global</button><button className={kind === 'virtual' ? 'active' : ''} aria-pressed={kind === 'virtual'} onClick={() => { setKind('virtual'); setCursors([null]); setScope(null) }}>Virtual scoped</button></div>
     <p className="policy-notice">{kind === 'direct' ? 'Direct policies authorize the global S3 bucket name.' : 'Virtual policies are isolated by stable virtual bucket and owning credential IDs.'} No action here changes Azure containers, blobs, or routing.</p>
+    {kind === 'direct' && <ExactFinder {...bucketPolicyFinderProps} onFound={(found, bucket) => { client.setQueryData(policyKeys.bucketDetail(found.policy.scope), found); setSeeded(found.policy.scope); setScope(found.policy.scope); return `Direct bucket policy for "${bucket}" opened.` }} />}
     {list.isError && <ErrorBanner error={list.error} retry={() => { void list.refetch() }} />}
     <DataTable rows={rows} loading={list.isPending} rowKey={row => row.scope.kind === 'direct' ? `direct:${row.scope.bucket}` : `virtual:${row.scope.bucket_id}`} columns={[{ label: 'Scope', value: row => scopeLabel(row.scope) }, { label: 'Revision', value: row => row.revision }, { label: 'Updated', value: row => new Date(row.updated_at).toLocaleString() }, { label: 'Actions', value: row => <button className="icon-button" title="View bucket policy" aria-label={`View ${scopeLabel(row.scope)}`} onClick={() => setScope(row.scope)}><Eye size={16} /></button> }]} />
     <div className="policy-pagination"><button className="icon-button" aria-label="Previous bucket policy page" title="Previous page" disabled={cursors.length === 1 || list.isFetching} onClick={() => setCursors(value => value.slice(0, -1))}><ChevronLeft size={16} /></button><span>Page {cursors.length}</span><button className="icon-button" aria-label="Next bucket policy page" title="Next page" disabled={!list.data?.next_after_key || list.isFetching} onClick={() => { if (list.data?.next_after_key) setCursors(value => [...value, list.data!.next_after_key]) }}><ChevronRight size={16} /></button></div>

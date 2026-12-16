@@ -1,7 +1,7 @@
 // Shared synthetic setup of the Bucket policies page tests (009 T006). Real React Query, mocked requests.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render } from '@testing-library/react'
-import { vi, type Mock } from 'vitest'
+import type { Mock } from 'vitest'
 import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
 import type { Schema } from '../../api/control'
