@@ -117,12 +117,59 @@ describe('CSRF token rotation by a second tab (identity cleanup page)', () => {
     expect(deletions().map(entry => entry.token)).toEqual(['csrf-0', 'csrf-0', server.current, server.current])
   })
 
-  it('(6) 409, 404 and network failures are shown as before and never replayed or followed by a session read', async () => {
-    server.mutationHandler = () => new Response(JSON.stringify({ Code: 'Conflict' }), { status: 409, headers: { 'content-type': 'application/json' } })
+  it.each([
+    ['409', () => json({ Code: 'Conflict' }, 409), '0 deleted, 1 failed, 0 need verification.', 'KEY001: changed since review, not deleted'],
+    ['404', () => json({ Code: 'NotFound' }, 404), '1 deleted, 0 failed, 0 need verification.', null],
+    ['500', () => json({}, 500), '0 deleted, 1 failed, 0 need verification.', 'KEY001: deletion failed'],
+    ['network error', () => { throw new TypeError('offline') }, '0 deleted, 0 failed, 1 need verification.', 'KEY001: deletion outcome needs verification'],
+  ])('(6) %s is shown as before and never replayed or followed by a session read', async (_name, outcome, result, failure) => {
+    server.rotateFromOtherTab()
+    setCsrfToken(server.current)
+    server.mutationHandler = outcome
     await runCleanup(['KEY001'])
-    await waitFor(() => expect(deletions()).toHaveLength(1))
-    await new Promise(resolve => setTimeout(resolve, 50))
+    await screen.findByText(result)
+    if (failure) await screen.findByText(failure)
     expect(deletions()).toHaveLength(1)
-    expect(server.sessionReads().length).toBe(0)
+    expect(server.sessionReads()).toHaveLength(0)
+  })
+
+  it('replay keeps the same request: method, path, body with the review token, content type', async () => {
+    server.rotateFromOtherTab()
+    await runCleanup(['KEY001'])
+    await screen.findByText('1 deleted, 0 failed, 0 need verification.')
+    const [first, replay] = deletions()
+    expect(replay).toMatchObject({ method: 'DELETE', path: first.path, body: JSON.stringify({ expected_impact_token: 'a'.repeat(64) }), contentType: 'application/json' })
+    expect(replay.body).toBe(first.body)
+    expect(replay.token).not.toBe(first.token)
+  })
+
+  it('leaving the page during the session read sends no replay and no later item', async () => {
+    server.rotateFromOtherTab()
+    server.sessionDelay = 150
+    const view = await runCleanup(['KEY001', 'KEY002', 'KEY003']).then(() => undefined)
+    await waitFor(() => expect(server.sessionReads()).toHaveLength(1))
+    cleanup()
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(deletions()).toHaveLength(1)
+    expect(view).toBeUndefined()
+  })
+
+  it('leaving the page after the first item finished sends nothing further', async () => {
+    server.rotateFromOtherTab()
+    setCsrfToken(server.current)
+    let held: () => void = () => {}
+    const gate = new Promise<void>(resolve => { held = resolve })
+    const original = server.fetch
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await original(input, init)
+      if ((init?.method ?? 'GET') === 'DELETE') await gate
+      return response
+    }))
+    await runCleanup(['KEY001', 'KEY002', 'KEY003'])
+    await waitFor(() => expect(deletions()).toHaveLength(1))
+    cleanup()
+    held()
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(deletions()).toHaveLength(1)
   })
 })

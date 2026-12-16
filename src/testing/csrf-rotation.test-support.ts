@@ -6,7 +6,7 @@
 export const csrfRejectionXml = '<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Invalid CSRF token</Message><RequestId>synthetic</RequestId></Error>'
 export const otherForbiddenXml = '<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>synthetic</RequestId></Error>'
 
-export type LoggedRequest = { method: string; path: string; token: string | null }
+export type LoggedRequest = { method: string; path: string; token: string | null; body: string | null; contentType: string | null }
 
 export class RotatingSessionServer {
   private rotations = 0
@@ -34,7 +34,7 @@ export class RotatingSessionServer {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
     const method = (init.method ?? 'GET').toUpperCase()
     const token = new Headers(init.headers).get('x-csrf-token')
-    const entry: LoggedRequest = { method, path: url.pathname + url.search, token }
+    const entry: LoggedRequest = { method, path: url.pathname + url.search, token, body: typeof init.body === 'string' ? init.body : null, contentType: new Headers(init.headers).get('content-type') }
     this.log.push(entry)
     if (method === 'GET' && url.pathname === '/admin/session') {
       if (this.sessionDelay) await new Promise(resolve => setTimeout(resolve, this.sessionDelay))

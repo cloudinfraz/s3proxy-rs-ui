@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { Dialog } from '@radix-ui/themes'
 import { Activity, Box, CircleGauge, Clock, Database, FileKey, KeyRound, LogOut, Menu, ScrollText, ServerCog, ShieldCheck, X } from 'lucide-react'
-import { ApiError, setCsrfToken, setProtectedForbiddenHandler } from '../../api/client'
+import { ApiError, invalidateSession, setCsrfToken, setProtectedForbiddenHandler } from '../../api/client'
 import { logout } from '../../api/operations'
 import { controlQueries } from '../../api/control'
 import { controlKeys } from '../../api/query-keys'
@@ -70,6 +70,8 @@ export default function Shell() {
 
   async function signOut() {
     terminated.current = true
+    // Every queued write belongs to the session that is ending: nothing pending may be sent from here on.
+    invalidateSession()
     setSigningOut(true)
     setMenuOpen(false)
     try { await logout() }

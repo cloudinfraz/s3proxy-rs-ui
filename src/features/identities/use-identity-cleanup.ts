@@ -154,7 +154,7 @@ export function useIdentityCleanup({ mutation, data, readinessIdentityId, scopeK
       if (reason === 'unavailable') throw new ReviewUnavailableError('Review is not available')
       if (state.kind !== 'ready' || reason) throw new NotDeletableError(reason === 'iam-role' ? 'iam-role' : 'too-many')
       try {
-        await invokeOperation('deleteReviewedAdminIdentity', { parameters: { path: { credential_id: state.review.credential_id } }, body: { expected_impact_token: state.review.impact_token } })
+        await invokeOperation('deleteReviewedAdminIdentity', { parameters: { path: { credential_id: state.review.credential_id } }, body: { expected_impact_token: state.review.impact_token }, isCurrent })
       } catch (cause) {
         if (cause instanceof ApiError && cause.status === 404) return
         if (cause instanceof ApiError && cause.status === 409) throw new ChangedSinceReviewError('Identity changed since review')

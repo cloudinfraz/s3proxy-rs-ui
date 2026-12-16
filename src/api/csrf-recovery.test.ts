@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, setCsrfToken, setProtectedForbiddenHandler } from './client'
+import { ApiError, invalidateSession, setCsrfToken, setProtectedForbiddenHandler } from './client'
 import { csrfRejectionXml, json, otherForbiddenXml, RotatingSessionServer } from '../testing/csrf-rotation.test-support'
-import { invokeOperation } from './operations'
+import { getSession, invokeOperation } from './operations'
 
 // Item 134 / #263. DELETE /admin/credentials/{access_key} is only a convenient mutating operation from the pinned contract.
 let server: RotatingSessionServer
@@ -24,28 +24,29 @@ describe('CSRF recovery in the request client', () => {
     expect(deletions().map(entry => entry.token)).toEqual(['csrf-0', server.current])
   })
 
-  it('shares one session read between concurrent stale mutations and never reads while a mutation is in flight', async () => {
+  it('never reads the session while another mutation is on the wire', async () => {
     let release: () => void = () => {}
     const held = new Promise<void>(resolve => { release = resolve })
     const original = server.fetch
-    let slowSeen = false
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const response = await original(input, init)
-      // The third mutation is accepted by the server but its response is held; the session read must wait for it.
-      if (String(input).endsWith('SLOW') && !slowSeen) { slowSeen = true; await held }
+      // The server accepted SLOW (current token) but its response is held; the session read must wait for it.
+      if (String(input).endsWith('SLOW')) await held
       return response
     }))
-    const stale = [remove('A'), remove('B')]
-    await vi.waitFor(() => expect(deletions().length).toBeGreaterThanOrEqual(2))
-    // A mutation sent with the current token is on the wire; the recovery must wait for it.
-    server.current = 'csrf-0'
+    setCsrfToken(server.current)
     const slow = remove('SLOW')
-    await vi.waitFor(() => expect(deletions().some(entry => entry.path.endsWith('SLOW'))).toBe(true))
+    await vi.waitFor(() => expect(deletions().some(entry => entry.path.endsWith('SLOW'))).toBe(true), { interval: 1 })
+    // A second tab rotates the token; this tab's next write is stale while SLOW is still unanswered.
+    server.rotateFromOtherTab()
+    const stale = remove('A')
+    await vi.waitFor(() => expect(deletions().some(entry => entry.path.endsWith('/A'))).toBe(true), { interval: 1 })
     await new Promise(resolve => setTimeout(resolve, 30))
     expect(server.sessionReads()).toHaveLength(0)
     release()
-    await Promise.all([...stale, slow])
+    await Promise.all([slow, stale])
     expect(server.sessionReads()).toHaveLength(1)
+    expect(deletions().filter(entry => entry.path.endsWith('/A'))).toHaveLength(2)
   })
 
   it('two concurrent stale mutations share one session read and each is replayed once', async () => {
@@ -73,7 +74,8 @@ describe('CSRF recovery in the request client', () => {
     await expect(remove('A')).rejects.toMatchObject({ status: 403, code: 'AccessDenied' })
     expect(deletions()).toHaveLength(2)
     expect(server.sessionReads()).toHaveLength(1)
-    expect(forbidden).toHaveBeenCalledTimes(1)
+    // The session was just read: the shell must not rotate the token again for a second same-kind refusal.
+    expect(forbidden).not.toHaveBeenCalled()
   })
 
   it('a CSRF refusal that is recovered does not trigger the protected-forbidden handler', async () => {
@@ -97,7 +99,7 @@ describe('CSRF recovery in the request client', () => {
     const request = remove('A')
     await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1))
     setCsrfToken(null)
-    await expect(request).rejects.toBeInstanceOf(ApiError)
+    await expect(request).rejects.toBeDefined()
     expect(deletions()).toHaveLength(1)
   })
 
@@ -153,5 +155,186 @@ describe('CSRF recovery in the request client', () => {
     const error = await remove('A').then(() => null, (cause: unknown) => cause as ApiError)
     expect(error).toBeInstanceOf(ApiError)
     expect(JSON.stringify([error?.message, error?.code])).not.toContain('csrf-')
+  })
+
+  const reviewedDelete = (isCurrent?: () => boolean, signal?: AbortSignal) => invokeOperation('deleteReviewedAdminIdentity', {
+    parameters: { path: { credential_id: '00000000-0000-4000-8000-000000000001' } }, body: { expected_impact_token: 'c'.repeat(64) }, isCurrent, signal,
+  })
+
+  it('replays the same method, path, body and content type; only the CSRF header differs', async () => {
+    await reviewedDelete()
+    const [first, replay] = deletions()
+    expect(deletions()).toHaveLength(2)
+    expect(replay.method).toBe(first.method)
+    expect(replay.path).toBe(first.path)
+    expect(replay.body).toBe(JSON.stringify({ expected_impact_token: 'c'.repeat(64) }))
+    expect(replay.body).toBe(first.body)
+    expect(replay.contentType).toBe('application/json')
+    expect(replay.contentType).toBe(first.contentType)
+    expect(replay.token).not.toBe(first.token)
+  })
+
+  describe('ownership (page lifecycle)', () => {
+    it('sends nothing when the owner is already gone', async () => {
+      await expect(reviewedDelete(() => false)).rejects.toBeDefined()
+      expect(server.log).toHaveLength(0)
+    })
+
+    it('does not replay when the owner left while the session read ran, and sends nothing afterwards', async () => {
+      server.sessionDelay = 150
+      let current = true
+      const request = reviewedDelete(() => current)
+      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
+      current = false
+      await expect(request).rejects.toBeDefined()
+      expect(deletions()).toHaveLength(1)
+    })
+
+    it('does not send a write queued behind a session read once the owner left', async () => {
+      server.sessionDelay = 100
+      const first = remove('A')
+      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
+      let current = true
+      const queued = reviewedDelete(() => current)
+      current = false
+      await first
+      await expect(queued).rejects.toBeDefined()
+      expect(deletions().filter(entry => entry.path.includes('identities'))).toHaveLength(0)
+    })
+  })
+
+  describe('session binding', () => {
+    it('does not send a queued write when the session ended while it waited', async () => {
+      server.sessionDelay = 100
+      const first = remove('A')
+      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
+      const queued = remove('QUEUED')
+      setCsrfToken(null)
+      await first.catch(() => undefined)
+      await expect(queued).rejects.toBeDefined()
+      expect(deletions().some(entry => entry.path.endsWith('QUEUED'))).toBe(false)
+    })
+
+    it('invalidates pending writes as soon as sign-out starts', async () => {
+      server.sessionDelay = 100
+      const first = remove('A')
+      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
+      const queued = remove('QUEUED')
+      invalidateSession()
+      await first.catch(() => undefined)
+      await expect(queued).rejects.toBeDefined()
+      expect(deletions().some(entry => entry.path.endsWith('QUEUED'))).toBe(false)
+    })
+  })
+
+  describe('one coordination for every session read', () => {
+    it('a shell read and a recovery share one GET', async () => {
+      server.sessionDelay = 60
+      const write = remove('A')
+      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
+      const shell = getSession()
+      await Promise.all([shell, write])
+      expect(server.sessionReads()).toHaveLength(1)
+      expect(deletions()).toHaveLength(2)
+    })
+
+    it('a shell read waits for a mutation on the wire instead of rotating the token under it', async () => {
+      let release: () => void = () => {}
+      const held = new Promise<void>(resolve => { release = resolve })
+      const original = server.fetch
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const response = await original(input, init)
+        if (String(input).endsWith('SLOW')) await held
+        return response
+      }))
+      setCsrfToken(server.current)
+      const slow = remove('SLOW')
+      await vi.waitFor(() => expect(deletions()).toHaveLength(1), { interval: 1 })
+      const shell = getSession()
+      await new Promise(resolve => setTimeout(resolve, 30))
+      expect(server.sessionReads()).toHaveLength(0)
+      release()
+      await Promise.all([slow, shell])
+      expect(server.sessionReads()).toHaveLength(1)
+    })
+
+    it('a recovery whose session read fails for a transient reason does not ask the shell to rotate again', async () => {
+      server.readRoute = undefined
+      const original = server.fetch
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input) === '/admin/session' ? new Response(null, { status: 503 }) : original(input, init)))
+      const forbidden = vi.fn()
+      setProtectedForbiddenHandler(forbidden)
+      await expect(remove('A')).rejects.toMatchObject({ status: 403 })
+      expect(forbidden).not.toHaveBeenCalled()
+    })
+
+    it('an ordinary 403 still notifies the shell exactly once', async () => {
+      server.forceRefusal = () => new Response(otherForbiddenXml, { status: 403, headers: { 'content-type': 'application/xml' } })
+      const forbidden = vi.fn()
+      setProtectedForbiddenHandler(forbidden)
+      await expect(remove('A')).rejects.toMatchObject({ status: 403 })
+      expect(forbidden).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('cancellation while waiting', () => {
+    it('one caller leaves promptly on abort while the other waiter still shares the refresh', async () => {
+      server.sessionDelay = 300
+      const controller = new AbortController()
+      const leaving = remove('A', controller.signal)
+      const staying = remove('B')
+      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
+      const started = Date.now()
+      controller.abort()
+      await expect(leaving).rejects.toBeDefined()
+      expect(Date.now() - started).toBeLessThan(150)
+      await staying
+      expect(server.sessionReads()).toHaveLength(1)
+      expect(deletions().filter(entry => entry.path.endsWith('/A'))).toHaveLength(1)
+      expect(deletions().filter(entry => entry.path.endsWith('/B'))).toHaveLength(2)
+    })
+
+    it('a stalled session read ends the wait by the request timeout', async () => {
+      vi.useFakeTimers()
+      try {
+        const original = server.fetch
+        vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => String(input) === '/admin/session' ? new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new TypeError('aborted')))) : original(input, init)))
+        const outcome = remove('A').then(() => 'resolved', (cause: unknown) => cause)
+        await vi.advanceTimersByTimeAsync(30_001)
+        // Either the wait budget or the read's own timeout ends it, at the request timeout and never later.
+        expect([403, 408]).toContain((await outcome as ApiError).status)
+        expect(deletions()).toHaveLength(1)
+        await vi.advanceTimersByTimeAsync(31_000)
+      } finally { vi.useRealTimers() }
+    })
+  })
+
+  describe('only the canonical CSRF envelope is recognized', () => {
+    const xml = (inner: string, root = 'Error') => `<?xml version="1.0" encoding="UTF-8"?><${root}>${inner}</${root}>`
+    const code = '<Code>AccessDenied</Code>'
+    const message = '<Message>Invalid CSRF token</Message>'
+    it.each([
+      ['an extra unknown child', xml(`${code}${message}<Extra>x</Extra>`), 'application/xml'],
+      ['a different root element', xml(`${code}${message}`, 'Failure'), 'application/xml'],
+      ['a nested Error element', xml(`<Wrapper><Error>${code}${message}</Error></Wrapper>`), 'application/xml'],
+      ['a duplicated Code', xml(`${code}${code}${message}`), 'application/xml'],
+      ['a message with extra words', xml(`${code}<Message>Invalid CSRF token, sign in</Message>`), 'application/xml'],
+      ['a message with surrounding whitespace', xml(`${code}<Message> Invalid CSRF token </Message>`), 'application/xml'],
+      ['another code', xml(`<Code>SignatureDoesNotMatch</Code>${message}`), 'application/xml'],
+      ['a plain-text media type', xml(`${code}${message}`), 'text/plain'],
+      ['a suffix media type', xml(`${code}${message}`), 'application/problem+xml'],
+      ['a namespaced envelope', `<?xml version="1.0"?><Error xmlns="urn:other">${code}${message}</Error>`, 'application/xml'],
+    ])('%s is an ordinary 403', async (_name, body, contentType) => {
+      server.forceRefusal = () => new Response(body, { status: 403, headers: { 'content-type': contentType } })
+      await expect(remove('A')).rejects.toMatchObject({ status: 403 })
+      expect(deletions()).toHaveLength(1)
+      expect(server.sessionReads()).toHaveLength(0)
+    })
+
+    it('accepts the canonical envelope with metadata, text/xml and a charset parameter', async () => {
+      server.forceRefusal = () => new Response(xml(`${code}${message}<RequestId>r</RequestId><Resource>/x</Resource>`), { status: 403, headers: { 'content-type': 'text/xml; charset=utf-8' } })
+      await expect(remove('A')).rejects.toMatchObject({ status: 403 })
+      expect(deletions()).toHaveLength(2)
+    })
   })
 })

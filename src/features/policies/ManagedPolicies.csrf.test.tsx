@@ -46,4 +46,39 @@ describe('policy cleanup with a token rotated by a second tab', () => {
     expect(server.sessionReads()).toHaveLength(1)
     expect(deletions().map(entry => entry.token)).toEqual(['csrf-0', server.current, server.current, server.current])
   })
+
+  it('leaving the page during the session read sends no replay and no later item', async () => {
+    server.sessionDelay = 150
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(<QueryClientProvider client={client}><ManagedPolicies /></QueryClientProvider>)
+    await screen.findAllByText('SyntheticCandidate1')
+    fireEvent.click(screen.getByRole('button', { name: 'Select unattached on this page' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete selected (3)' }))
+    const open = await screen.findByRole('alertdialog', { name: 'Delete unattached policies' })
+    const confirm = within(open).getByRole('button', { name: 'Delete 3 policies' }) as HTMLButtonElement
+    await waitFor(() => expect(confirm.disabled).toBe(false))
+    fireEvent.click(confirm)
+    await waitFor(() => expect(server.sessionReads()).toHaveLength(1))
+    cleanup()
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(deletions()).toHaveLength(1)
+  })
+
+  it('replay keeps method, path, body (review token) and content type', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(<QueryClientProvider client={client}><ManagedPolicies /></QueryClientProvider>)
+    await screen.findAllByText('SyntheticCandidate1')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select SyntheticCandidate1 for cleanup' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete selected (1)' }))
+    const open = await screen.findByRole('alertdialog', { name: 'Delete unattached policies' })
+    const confirm = within(open).getByRole('button', { name: 'Delete 1 policies' }) as HTMLButtonElement
+    await waitFor(() => expect(confirm.disabled).toBe(false))
+    fireEvent.click(confirm)
+    await screen.findByText('1 deleted, 0 failed, 0 need verification.')
+    const [first, replay] = deletions()
+    expect(replay).toMatchObject({ method: 'DELETE', path: first.path, contentType: 'application/json' })
+    expect(replay.body).toBe(first.body)
+    expect(JSON.parse(replay.body ?? '{}')).toHaveProperty('expected_impact_token')
+    expect(replay.token).not.toBe(first.token)
+  })
 })

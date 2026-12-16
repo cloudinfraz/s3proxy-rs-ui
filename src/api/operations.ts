@@ -1,4 +1,4 @@
-import { ApiError, requestTransport, setCsrfToken, setSessionTokenReader } from './client'
+import { ApiError, coordinatedSessionRead, requestTransport, setCsrfToken, setSessionReader } from './client'
 import { operationMetadata, type OperationId } from './generated/operations'
 import { responseValidators } from './generated/validators.js'
 import type { operations as OpenApiOperations } from './schema'
@@ -33,6 +33,8 @@ type OperationResult<Id extends OperationId> = [JsonResult<SuccessResponse<Id>>]
 
 export type OperationInput<Id extends OperationId> = ParameterInput<Id> & BodyInput<Id> & {
   signal?: AbortSignal
+  /** Ownership gate for writes: re-checked after any queueing and right before every send, replay included. */
+  isCurrent?: () => boolean
 }
 
 function records(value: unknown): Record<string, unknown> {
@@ -72,7 +74,7 @@ export async function invokeOperation<Id extends OperationId>(
   const path = operationPath(metadata.path, input.parameters) + operationQuery(input.parameters)
   const init: RequestInit = { method: metadata.method, signal: input.signal }
   if ('body' in input && input.body !== undefined) init.body = JSON.stringify(input.body)
-  const response = await requestTransport(path, init, metadata.responseBudget)
+  const response = await requestTransport(path, init, metadata.responseBudget, input.isCurrent)
   const success = metadata.successes.find(candidate => candidate.status === response.status)
   if (!success) throw invalidResponse()
   if (success.kind === 'empty') {
@@ -97,10 +99,17 @@ export async function login(apiKey: string): Promise<LoginResponse> {
   return parseSessionCredentials(await invokeOperation('login', { body: { api_key: apiKey } }))
 }
 
+/** A session read shared with every other reader; the epoch lets the caller install the token only in the session it was read in. */
+// The read is shared, so no single caller's signal may cancel it; callers check their own signal afterwards.
+export async function readSessionWithEpoch(_signal?: AbortSignal): Promise<{ session: SessionResponse; epoch: number }> {
+  const { value, epoch } = await coordinatedSessionRead()
+  const session = value as SessionResponse
+  if (!session.authenticated) return { session: { authenticated: false, csrf_token: '', expires_at: '' }, epoch }
+  return { session: { authenticated: true, ...parseSessionCredentials(session) }, epoch }
+}
+
 export async function getSession(signal?: AbortSignal): Promise<SessionResponse> {
-  const value = await invokeOperation('getSession', { signal })
-  if (!value.authenticated) return { authenticated: false, csrf_token: '', expires_at: '' }
-  return { authenticated: true, ...parseSessionCredentials(value) }
+  return (await readSessionWithEpoch(signal)).session
 }
 
 export async function logout() {
@@ -108,8 +117,5 @@ export async function logout() {
   setCsrfToken(null)
 }
 
-// Lets the client recover from a stale CSRF token by re-reading the session (see requestTransport).
-setSessionTokenReader(async () => {
-  const session = await getSession()
-  return session.authenticated ? session.csrf_token : null
-})
+// The client re-reads the session through this single coordinated path (see coordinatedSessionRead).
+setSessionReader(() => invokeOperation('getSession', {}))

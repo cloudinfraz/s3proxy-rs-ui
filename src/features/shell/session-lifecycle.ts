@@ -1,5 +1,5 @@
-import { ApiError, setCsrfToken } from '../../api/client'
-import { getSession } from '../../api/operations'
+import { ApiError, installSessionToken } from '../../api/client'
+import { readSessionWithEpoch } from '../../api/operations'
 
 export type SessionValue = {
   authenticated: boolean
@@ -8,9 +8,9 @@ export type SessionValue = {
 }
 
 export async function readSession({ signal, isTerminated }: { signal: AbortSignal; isTerminated: () => boolean }) {
-  const value = await getSession(signal)
+  const { session: value, epoch } = await readSessionWithEpoch(signal)
   if (!value.authenticated) throw new ApiError(403, 'Sign in again.')
-  if (!signal.aborted && !isTerminated()) setCsrfToken(value.csrf_token)
+  if (!signal.aborted && !isTerminated()) installSessionToken(value.csrf_token, epoch)
   return { authenticated: value.authenticated, expires_at: value.expires_at }
 }
 

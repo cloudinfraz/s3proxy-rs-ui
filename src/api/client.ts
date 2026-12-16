@@ -55,6 +55,18 @@ export function setCsrfToken(token: string | null) {
   csrfToken = token
 }
 
+/** Ends the current session for every pending write at once (sign-out has started); nothing queued may be sent afterwards. */
+export function invalidateSession() {
+  sessionEpoch += 1
+}
+
+/** Installs a token read from the session endpoint only while the session it was read in is still current. */
+export function installSessionToken(token: string, readEpoch: number) {
+  if (readEpoch !== sessionEpoch) return false
+  csrfToken = token
+  return true
+}
+
 export function hasCsrfToken() {
   return csrfToken !== null
 }
@@ -76,19 +88,25 @@ function interceptApiError(error: ApiError, context: ApiErrorContext) {
 }
 
 /**
- * The backend refuses a stale browser CSRF token before any handler runs with an S3-style XML error:
- * Code AccessDenied, Message "Invalid CSRF token". Only that exact body is recognized; anything that
- * cannot be parsed, or says anything else, is an ordinary 403.
+ * The backend refuses a stale browser CSRF token before any handler runs with its canonical S3-style error:
+ * media type application/xml (or text/xml), root <Error> with exactly one <Code>AccessDenied</Code> and one
+ * <Message>Invalid CSRF token</Message> as direct children (plus the usual RequestId/Resource/HostId
+ * metadata). Anything else, however similar, is an ordinary 403.
  */
+const envelopeMetadata = new Set(['RequestId', 'Resource', 'HostId'])
 function isCsrfRejectionBody(response: Response, body: string): boolean {
   if (response.status !== 403 || typeof DOMParser === 'undefined') return false
-  const contentType = response.headers.get('content-type') ?? ''
-  if (!contentType.includes('xml') && !body.trimStart().startsWith('<?xml')) return false
+  const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  if (mediaType !== 'application/xml' && mediaType !== 'text/xml') return false
   try {
     const document = new DOMParser().parseFromString(body, 'application/xml')
-    if (document.querySelector('parsererror')) return false
-    return document.querySelector('Code')?.textContent?.trim() === 'AccessDenied'
-      && document.querySelector('Message')?.textContent?.trim() === 'Invalid CSRF token'
+    const root = document.documentElement
+    if (document.querySelector('parsererror') || root.localName !== 'Error' || root.namespaceURI) return false
+    const children = Array.from(root.children)
+    if (children.some(child => child.namespaceURI || (!['Code', 'Message'].includes(child.localName) && !envelopeMetadata.has(child.localName)))) return false
+    const codes = children.filter(child => child.localName === 'Code')
+    const messages = children.filter(child => child.localName === 'Message')
+    return codes.length === 1 && messages.length === 1 && codes[0].textContent === 'AccessDenied' && messages[0].textContent === 'Invalid CSRF token'
   } catch {
     return false
   }
@@ -214,84 +232,121 @@ function abortReason(signal: AbortSignal) {
   return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
 }
 
-/** Reads the current session and returns its CSRF token, or null when the session is not authenticated. */
-export type SessionTokenReader = () => Promise<string | null>
-let sessionTokenReader: SessionTokenReader | null = null
+/** The raw session read; registered by the operations module so the client needs no import of it. */
+export type SessionReader = () => Promise<{ authenticated: boolean; csrf_token?: string }>
+let sessionReader: SessionReader | null = null
 
-export function setSessionTokenReader(reader: SessionTokenReader | null) {
-  sessionTokenReader = reader
+export function setSessionReader(reader: SessionReader | null) {
+  sessionReader = reader
 }
 
-// Single-flight CSRF recovery. A session read rotates the token, so it never runs while another
-// mutation is on the wire; new mutations wait behind a pending recovery and use the new token.
+/** Rejects promptly when the caller cancels or the budget runs out; the shared work itself continues for other waiters. */
+export function cancellable<T>(work: Promise<T>, signal: AbortSignal | undefined, timeoutMilliseconds: number | null = null): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) { reject(abortReason(signal)); return }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onAbort = () => { finish(); reject(abortReason(signal!)) }
+    const finish = () => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort) }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    if (timeoutMilliseconds !== null) {
+      timer = setTimeout(() => { finish(); reject(new ApiError(408, 'The control service request timed out. Retry the request.')) }, timeoutMilliseconds)
+    }
+    work.then(value => { finish(); resolve(value) }, (cause: unknown) => { finish(); reject(cause) })
+  })
+}
+
+// One coordination for every session read (the shell's, the recovery's): a read rotates the CSRF token, so
+// reads are single-flight and never overlap a mutation on the wire; mutations wait behind a pending read.
 let inFlightMutations = 0
-type Recovery = { started: boolean; begin: () => void; done: Promise<void> }
-let recovery: Recovery | null = null
+type SessionReadResult = { value: Awaited<ReturnType<SessionReader>>; epoch: number }
+type SessionRead = { started: boolean; run: () => void; done: Promise<SessionReadResult> }
+let sessionRead: SessionRead | null = null
 
-function startRecoveryWhenIdle() {
-  if (recovery && !recovery.started && inFlightMutations === 0) {
-    recovery.started = true
-    recovery.begin()
+function startSessionReadWhenIdle() {
+  if (sessionRead && !sessionRead.started && inFlightMutations === 0) {
+    sessionRead.started = true
+    sessionRead.run()
   }
 }
 
-function recoverCsrfToken(): Promise<void> {
-  if (!recovery) {
-    let begin = () => {}
-    const ready = new Promise<void>(resolve => { begin = resolve })
-    const current: Recovery = { started: false, begin, done: Promise.resolve() }
-    current.done = ready.then(async () => {
-      const epoch = sessionEpoch
-      const token = await sessionTokenReader?.()
-      // Install only when the session this recovery started in is still the current one.
-      if (!token || epoch !== sessionEpoch || csrfToken === null) throw new Error('csrf recovery abandoned')
-      csrfToken = token
-    }).finally(() => { if (recovery === current) recovery = null })
-    recovery = current
+export function coordinatedSessionRead() {
+  if (!sessionRead) {
+    let resolve: (result: SessionReadResult) => void = () => {}
+    let reject: (cause: unknown) => void = () => {}
+    const done = new Promise<SessionReadResult>((onValue, onError) => { resolve = onValue; reject = onError })
+    const current: SessionRead = {
+      started: false,
+      done,
+      run: () => {
+        const epoch = sessionEpoch
+        // Started synchronously when no mutation is on the wire, so the request leaves in the caller's turn.
+        const finish = () => { if (sessionRead === current) sessionRead = null }
+        try {
+          if (!sessionReader) throw new Error('No session reader is registered')
+          sessionReader().then(value => { finish(); resolve({ value, epoch }) }, (cause: unknown) => { finish(); reject(cause) })
+        } catch (cause) { finish(); reject(cause) }
+      },
+    }
+    sessionRead = current
   }
-  startRecoveryWhenIdle()
-  return recovery.done
+  startSessionReadWhenIdle()
+  return sessionRead.done
 }
 
-export async function requestTransport(path: string, init: RequestInit = {}, budget: ResponseBudget = 'object'): Promise<TransportResponse> {
+const abandoned = () => new DOMException('The request was abandoned.', 'AbortError')
+
+export async function requestTransport(path: string, init: RequestInit = {}, budget: ResponseBudget = 'object', isCurrent?: () => boolean): Promise<TransportResponse> {
   const method = (init.method ?? 'GET').toUpperCase()
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
-  if (!mutating || path === '/admin/session/login' || !sessionTokenReader) return attemptTransport(path, init, budget, false)
-  const callerSignal = init.signal
-  while (recovery) await recovery.done.catch(() => undefined)
+  if (!mutating || path === '/admin/session/login') return attemptTransport(path, init, budget, 'plain')
+  const callerSignal = init.signal ?? undefined
+  // Registered against the session it was issued in; checked after every wait and right before every send.
   const epoch = sessionEpoch
+  async function acquire() {
+    while (sessionRead) await cancellable(sessionRead.done.then(() => undefined, () => undefined), callerSignal, requestTimeoutMilliseconds)
+    if (epoch !== sessionEpoch || isCurrent?.() === false) throw abandoned()
+    inFlightMutations += 1
+  }
+  const release = () => { inFlightMutations -= 1; startSessionReadWhenIdle() }
+  await acquire()
   let rejection: ApiError
-  inFlightMutations += 1
   try {
-    return await attemptTransport(path, init, budget, true)
+    return await attemptTransport(path, init, budget, 'first')
   } catch (cause) {
     if (!(cause instanceof ApiError) || !csrfRejections.has(cause)) throw cause
     rejection = cause
   } finally {
-    inFlightMutations -= 1
-    startRecoveryWhenIdle()
+    release()
   }
-  // One recovery, one replay of the same request; any failure here is the normal 403 path.
-  const recovered = await recoverCsrfToken().then(() => true, () => false)
-  if (!recovered || epoch !== sessionEpoch || callerSignal?.aborted) {
-    if (callerSignal?.aborted) throw abortReason(callerSignal)
-    throw settleError(rejection, { path, method })
-  }
-  inFlightMutations += 1
+  // One shared session read, one replay of the same request. A cancelled or timed-out wait leaves promptly.
+  const context = { path, method }
+  let failure: unknown = null
   try {
-    return await attemptTransport(path, init, budget, false)
+    const { value, epoch: readEpoch } = await cancellable(coordinatedSessionRead(), callerSignal, requestTimeoutMilliseconds)
+    if (!value.authenticated || typeof value.csrf_token !== 'string' || value.csrf_token === '') failure = new ApiError(403, 'Sign in again.')
+    else installSessionToken(value.csrf_token, readEpoch)
+  } catch (cause) {
+    if (callerSignal?.aborted || (cause instanceof ApiError && cause.status === 408 && cause.kind === 'response')) throw cause
+    failure = cause
+  }
+  if (failure !== null) {
+    // The session itself was refused: let the shell verify it. Any other read failure must not trigger another rotation.
+    throw settleError(rejection, context, failure instanceof ApiError && failure.status === 403)
+  }
+  await acquire()
+  try {
+    return await attemptTransport(path, init, budget, 'replay')
   } finally {
-    inFlightMutations -= 1
-    startRecoveryWhenIdle()
+    release()
   }
 }
 
-function settleError(error: ApiError, context: ApiErrorContext) {
-  if (error.status === 403 && context.path !== '/admin/session' && context.path !== '/admin/session/login') protectedForbiddenHandler?.()
+function settleError(error: ApiError, context: ApiErrorContext, notifyShell = true) {
+  if (notifyShell && error.status === 403 && context.path !== '/admin/session' && context.path !== '/admin/session/login') protectedForbiddenHandler?.()
   return interceptApiError(error, context)
 }
 
-async function attemptTransport(path: string, init: RequestInit, budget: ResponseBudget, deferCsrf: boolean): Promise<TransportResponse> {
+async function attemptTransport(path: string, init: RequestInit, budget: ResponseBudget, mode: 'plain' | 'first' | 'replay'): Promise<TransportResponse> {
   const method = (init.method ?? 'GET').toUpperCase()
   const context = { path, method }
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
@@ -328,8 +383,9 @@ async function attemptTransport(path: string, init: RequestInit, budget: Respons
     })
     if (!response.ok) {
       const error = await toApiError(response)
-      if (deferCsrf && csrfRejections.has(error)) throw error
-      throw settleError(error, context)
+      if (mode === 'first' && csrfRejections.has(error)) throw error
+      // A second CSRF refusal right after a fresh session read is a plain failure: the shell must not rotate the token again.
+      throw settleError(error, context, !(mode === 'replay' && csrfRejections.has(error)))
     }
     if (response.status === 204) return { status: response.status, value: undefined }
     const contentType = response.headers.get('content-type') ?? ''

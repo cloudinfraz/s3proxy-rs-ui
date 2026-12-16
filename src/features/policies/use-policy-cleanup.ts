@@ -82,7 +82,7 @@ export function usePolicyCleanup(items: readonly PolicySummary[] | undefined, { 
       // The read may have answered after the operator left: never start a delete for an abandoned run.
       if (!isCurrent()) throw new Error('Cleanup was abandoned')
       if (!authoritative.policy.deletable || authoritative.policy.credential_attachment_count !== 0 || authoritative.policy.role_attachment_count !== 0) throw new NoLongerCandidateError('Policy is no longer an unattached cleanup candidate')
-      await invokeOperation('deleteReviewedAdminPolicy', { parameters: { path: { policy_id: policy.id } }, body: deletePolicyRequest(authoritative) })
+      await invokeOperation('deleteReviewedAdminPolicy', { parameters: { path: { policy_id: policy.id } }, body: deletePolicyRequest(authoritative), isCurrent })
     }, (index, total) => { if (isCurrent()) setProgress({ index, total }) }), {
       onSuccess: async outcome => {
         setReview(null)
