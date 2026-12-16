@@ -258,7 +258,7 @@ test('UI076-01 expiry checks the authoritative session before clearing protected
   verify()
 })
 
-test('UI076-01 visibility and forbidden checks share one request and retain drafts during an outage', async ({ page }) => {
+test('UI076-01 a write waits for the visibility check, then its forbidden check retains drafts during an outage', async ({ page }) => {
   const verify = await mockControlApi(page)
   let reads = 0
   let release: () => void = () => {}
@@ -266,10 +266,11 @@ test('UI076-01 visibility and forbidden checks share one request and retain draf
   await page.route('**/admin/session', async route => {
     reads += 1
     if (reads === 1) return route.fulfill({ json: { authenticated: true, csrf_token: 'synthetic-visibility-csrf', expires_at: '2099-01-01T00:00:00Z' } })
-    await held
+    if (reads === 2) await held
     return route.fulfill({ status: 503 })
   })
-  await page.route('**/admin/credentials/fixture-access', route => route.fulfill({ status: 403 }))
+  const writes: string[] = []
+  await page.route('**/admin/credentials/fixture-access', route => { writes.push(route.request().method()); return route.fulfill({ status: 403 }) })
   await page.goto('/admin/ui/credentials?mode=direct')
   await page.getByRole('button', { name: 'Edit fixture-access', exact: true }).click()
   await page.getByLabel('Azure account', { exact: true }).fill('visibilitydraft')
@@ -281,13 +282,18 @@ test('UI076-01 visibility and forbidden checks share one request and retain draf
   })
   await expect.poll(() => reads).toBe(2)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('HTTP 403')
+  // A write is never sent while a session read is on the wire: it waits for the held visibility check.
+  await page.waitForTimeout(300)
+  expect(writes).toEqual([])
   const response = page.waitForResponse(reply => reply.url().endsWith('/admin/session') && reply.status() === 503)
   release()
   await response
+  await expect(page.getByRole('alert')).toContainText('HTTP 403')
+  expect(writes).toEqual(['PUT'])
   await expect(page.getByLabel('Azure account', { exact: true })).toHaveValue('visibilitydraft')
   await expect(page).not.toHaveURL(/\/login$/)
-  expect(reads).toBe(2)
+  // The visibility check, then one forbidden check after the write's 403 (not a second token rotation in a row).
+  await expect.poll(() => reads).toBe(3)
   verify()
 })
 

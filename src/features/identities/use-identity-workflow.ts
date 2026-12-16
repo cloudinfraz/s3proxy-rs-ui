@@ -1,3 +1,4 @@
+import { runOwned } from '../../write-ownership'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router'
@@ -99,14 +100,14 @@ export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, unm
     }
     setFormError(null)
     const token = credential.begin()
-    await mutation.submit(() => invokeOperation('createCredential', {
+    await mutation.submit((_, isCurrent) => runOwned(isCurrent, () => invokeOperation('createCredential', {
       body: (directMappingsOnly ? createDirectMappingPayload : createIdentityPayload)({
         azureAccount: String(form.get('azure_account')),
         accessMode: String(form.get('access_mode')) as Schema['CredentialAccessMode'],
         versioningEnabled: form.get('versioning_enabled') === 'on',
         defaultBackendId: backendId,
       }),
-    }), {
+    })), {
       onSuccess: async result => {
         if (!isNonBlank(result.s3_access_key) || !isNonBlank(result.s3_secret_key)) throw new Error('The server did not return one-time credentials')
         if (virtualMappingWorkflow.current && (result.access_mode !== 'virtual' || !isValidCredentialId(result.credential_id))) throw new Error('The server did not return a virtual identity for bucket routing')
@@ -130,9 +131,9 @@ export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, unm
     const operationName = target.kind === 'rotate' ? 'Secret rotation' : target.kind === 'replace' ? 'Identity replacement' : target.kind === 'delete' ? 'Identity delete' : 'Identity update'
     if (target.kind === 'rotate') {
       const token = credential.begin()
-      await mutation.submit(() => {
+      await mutation.submit((_, isCurrent) => {
         if (!target.identity.credential_id) throw new Error('Identity has no stable identifier')
-        return invokeOperation('rotateCredentialSecret', { parameters: { path: { credential_id: target.identity.credential_id } } })
+        return runOwned(isCurrent, () => invokeOperation('rotateCredentialSecret', { parameters: { path: { credential_id: target.identity.credential_id! } } }))
       }, {
         onSuccess: result => {
           if (result.credential_id !== target.identity.credential_id || result.s3_access_key !== target.identity.s3_access_key || !isNonBlank(result.s3_secret_key)) throw new Error('The server returned invalid rotated credentials')
@@ -146,7 +147,7 @@ export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, unm
       return
     }
     const form = target.kind === 'edit' ? new FormData(event?.currentTarget) : null
-    await mutation.submit(async () => {
+    await mutation.submit(async (_, isCurrent) => {
       if (target.kind === 'edit' && form) {
         const input = {
           identity: target.identity,
@@ -155,12 +156,12 @@ export function useIdentityWorkflow({ mutation, backend, directMappingsOnly, unm
           versioningEnabled: form.get('versioning_enabled') === 'on',
           defaultBackendId: backendOptions.some(option => option.id === selectedBackendId && !option.disabled) ? selectedBackendId : '',
         }
-        await invokeOperation('updateCredential', {
+        await runOwned(isCurrent, () => invokeOperation('updateCredential', {
           parameters: { path: { access_key: target.identity.s3_access_key } },
           body: directMappingsOnly ? updateDirectMappingPayload(input) : updateIdentityPayload(input),
-        })
+        }))
       } else if (target.kind === 'delete') {
-        await invokeOperation('deleteCredential', { parameters: { path: { access_key: target.identity.s3_access_key } } })
+        await runOwned(isCurrent, () => invokeOperation('deleteCredential', { parameters: { path: { access_key: target.identity.s3_access_key } } }))
       }
       // The write reached the server: refresh even if the user has since left this dialog.
       void invalidateControl(queryClient)

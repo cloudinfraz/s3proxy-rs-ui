@@ -47,7 +47,7 @@ describe('session lifecycle', () => {
     if (outcome === 'abort') controller.abort()
     else terminated = true
     release(Response.json(session))
-    await pending
+    await pending.catch(() => undefined) // a cancelled reader leaves promptly (it rejects)
     expect(hasCsrfToken()).toBe(false)
   })
 

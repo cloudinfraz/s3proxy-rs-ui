@@ -7,7 +7,9 @@ import { getSession, invokeOperation } from './operations'
 
 // Item 134 / #263. DELETE /admin/credentials/{access_key} is only a convenient mutating operation from the pinned contract.
 let server: RotatingSessionServer
-const remove = (key: string, signal?: AbortSignal) => invokeOperation('deleteCredential', { parameters: { path: { access_key: key } }, signal })
+// A write replays only when its caller supplied the ownership gate, as the page hooks do.
+const remove = (key: string, signal?: AbortSignal, isCurrent: () => boolean = () => true) => runOwned(isCurrent, () => invokeOperation('deleteCredential', { parameters: { path: { access_key: key } }, signal }))
+const removeUngated = (key: string) => invokeOperation('deleteCredential', { parameters: { path: { access_key: key } } })
 const deletions = () => server.log.filter(entry => entry.method === 'DELETE')
 
 beforeEach(() => {
@@ -70,15 +72,27 @@ describe('CSRF recovery in the request client', () => {
     expect(deletions().filter(entry => entry.token === server.current)).toHaveLength(2)
   })
 
-  it('a write issued while the session read is running is recovered through the same single read', async () => {
+  it('a write issued while the session read is on the wire waits for it and then sends once with the new token', async () => {
     server.sessionDelay = 100
     const first = remove('A')
     await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
     const late = remove('B')
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(deletions().some(entry => entry.path.endsWith('/B'))).toBe(false)
     await Promise.all([first, late])
     expect(server.sessionReads()).toHaveLength(1)
     const lateSends = deletions().filter(entry => entry.path.endsWith('/B'))
-    expect(lateSends[lateSends.length - 1].token).toBe(server.current)
+    expect(lateSends).toHaveLength(1)
+    expect(lateSends[0].token).toBe(server.current)
+  })
+
+  it('a write without an ownership gate is sent once and never replayed (ordinary 403 path)', async () => {
+    const forbidden = vi.fn()
+    setProtectedForbiddenHandler(forbidden)
+    await expect(removeUngated('A')).rejects.toMatchObject({ status: 403 })
+    expect(deletions()).toHaveLength(1)
+    expect(server.sessionReads()).toHaveLength(0)
+    expect(forbidden).toHaveBeenCalledTimes(1)
   })
 
   it('a write issued while a read is still waiting for the wire to clear waits and uses the new token', async () => {
@@ -379,6 +393,97 @@ describe('CSRF recovery in the request client', () => {
       server.forceRefusal = () => new Response(xml(`${code}${message}<RequestId>r</RequestId><Resource>/x</Resource>`), { status: 403, headers: { 'content-type': 'text/xml; charset=utf-8' } })
       await expect(remove('A')).rejects.toMatchObject({ status: 403 })
       expect(deletions()).toHaveLength(2)
+    })
+  })
+
+  describe('a replaced login session', () => {
+    it('discards the old session read and never replays into the new session', async () => {
+      server.sessionDelay = 100
+      const request = remove('A')
+      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
+      // Another login replaced the session while the read was on the wire.
+      setCsrfToken('other-login-token')
+      await expect(request).rejects.toBeDefined()
+      expect(deletions()).toHaveLength(1)
+      // The old read's token was not installed over the new session's token.
+      server.current = 'other-login-token'
+      await remove('NEXT')
+      expect(deletions().filter(entry => entry.path.endsWith('NEXT'))[0].token).toBe('other-login-token')
+    })
+  })
+
+  describe('one deadline and cleanup of abandoned reads', () => {
+    it('a write that waited behind a read has only the rest of its 30 s for the send', async () => {
+      vi.useFakeTimers()
+      try {
+        server.sessionDelay = 25_000
+        const original = server.fetch
+        vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => (init?.method ?? 'GET') === 'DELETE'
+          ? new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new TypeError('aborted'))))
+          : original(input, init)))
+        const shell = getSession()
+        const write = remove('A').then(() => 'resolved', (cause: unknown) => cause)
+        await vi.advanceTimersByTimeAsync(25_000)
+        await shell
+        await vi.advanceTimersByTimeAsync(4_999)
+        let settled = false
+        void write.then(() => { settled = true })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(settled).toBe(false)
+        await vi.advanceTimersByTimeAsync(2)
+        expect(await write).toMatchObject({ status: 408 })
+      } finally { vi.useRealTimers() }
+    })
+
+    it('a cancelled shell reader aborts the shared read when nobody else waits', async () => {
+      server.sessionDelay = 200
+      const seen: AbortSignal[] = []
+      const original = server.fetch
+      vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => { if (init?.signal) seen.push(init.signal); return original(input, init) }))
+      const controller = new AbortController()
+      const reader = getSession(controller.signal)
+      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
+      controller.abort()
+      await expect(reader).rejects.toBeDefined()
+      expect(seen.some(signal => signal.aborted)).toBe(true)
+    })
+
+    it('a pending read whose only waiter left is dropped and held writes go on without a session read', async () => {
+      const release = holdResponses()
+      setCsrfToken(server.current)
+      const hold = remove('HOLD')
+      await vi.waitFor(() => expect(deletions()).toHaveLength(1), { interval: 1 })
+      server.rotateFromOtherTab()
+      const controller = new AbortController()
+      const stale = remove('A', controller.signal)
+      await vi.waitFor(() => expect(deletions()).toHaveLength(2), { interval: 1 })
+      const queued = remove('Q')
+      server.current = server.log[0].token ?? ''
+      controller.abort()
+      await expect(stale).rejects.toBeDefined()
+      release()
+      await Promise.all([hold, queued])
+      expect(server.sessionReads()).toHaveLength(0)
+      expect(deletions().filter(entry => entry.path.endsWith('/Q'))).toHaveLength(1)
+    })
+  })
+
+  describe('structurally explicit CSRF refusal', () => {
+    const wrap = (body: string) => `<?xml version="1.0" encoding="UTF-8"?>${body}`
+    const ok = '<Code>AccessDenied</Code><Message>Invalid CSRF token</Message>'
+    it.each([
+      ['an attribute on the envelope', wrap(`<Error a="1">${ok}</Error>`)],
+      ['a DOCTYPE', `<?xml version="1.0"?><!DOCTYPE Error [<!ENTITY x "y">]><Error>${ok}</Error>`],
+      ['a duplicated Message', wrap(`<Error>${ok}<Message>Invalid CSRF token</Message></Error>`)],
+      ['text between the elements', wrap(`<Error>stray${ok}</Error>`)],
+      ['a nested element inside Message', wrap('<Error><Code>AccessDenied</Code><Message><b>Invalid CSRF token</b></Message></Error>')],
+      ['a CDATA message', wrap('<Error><Code>AccessDenied</Code><Message><![CDATA[Invalid CSRF token]]></Message></Error>')],
+      ['a duplicated RequestId', wrap(`<Error>${ok}<RequestId>1</RequestId><RequestId>2</RequestId></Error>`)],
+    ])('%s is an ordinary 403', async (_name, body) => {
+      server.forceRefusal = () => new Response(body, { status: 403, headers: { 'content-type': 'application/xml' } })
+      await expect(remove('A')).rejects.toMatchObject({ status: 403 })
+      expect(deletions()).toHaveLength(1)
+      expect(server.sessionReads()).toHaveLength(0)
     })
   })
 })

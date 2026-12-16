@@ -8,9 +8,11 @@ export type SessionValue = {
 }
 
 export async function readSession({ signal, isTerminated }: { signal: AbortSignal; isTerminated: () => boolean }) {
-  const { session: value, epoch } = await readSessionWithEpoch(signal)
+  // The token is installed by the shared read itself, before any held write is released.
+  const { session: value } = await readSessionWithEpoch(signal, (session, epoch) => {
+    if (session.authenticated && !signal.aborted && !isTerminated()) installSessionToken(session.csrf_token, epoch)
+  })
   if (!value.authenticated) throw new ApiError(403, 'Sign in again.')
-  if (!signal.aborted && !isTerminated()) installSessionToken(value.csrf_token, epoch)
   return { authenticated: value.authenticated, expires_at: value.expires_at }
 }
 

@@ -172,4 +172,32 @@ describe('CSRF token rotation by a second tab (identity cleanup page)', () => {
     await new Promise(resolve => setTimeout(resolve, 200))
     expect(deletions()).toHaveLength(1)
   })
+
+  describe('single identity delete (opted-in write)', () => {
+    it('stale token: one session read, one replay of the same DELETE, the dialog closes', async () => {
+      server.rotateFromOtherTab()
+      renderPage()
+      const open = await screen.findByRole('button', { name: 'Delete KEY001' })
+      fireEvent.click(open)
+      const dialog = await screen.findByRole('alertdialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete KEY001' }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      expect(deletions().map(entry => entry.path)).toEqual(['/admin/credentials/KEY001', '/admin/credentials/KEY001'])
+      expect(server.sessionReads()).toHaveLength(1)
+      expect(deletions()[1].token).toBe(server.current)
+    })
+
+    it('leaving the page during the session read sends no replay', async () => {
+      server.rotateFromOtherTab()
+      server.sessionDelay = 150
+      renderPage()
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete KEY001' }))
+      const dialog = await screen.findByRole('alertdialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete KEY001' }))
+      await waitFor(() => expect(server.sessionReads()).toHaveLength(1))
+      cleanup()
+      await new Promise(resolve => setTimeout(resolve, 400))
+      expect(deletions()).toHaveLength(1)
+    })
+  })
 })

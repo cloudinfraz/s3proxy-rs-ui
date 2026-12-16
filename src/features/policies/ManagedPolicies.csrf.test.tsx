@@ -81,4 +81,33 @@ describe('policy cleanup with a token rotated by a second tab', () => {
     expect(JSON.parse(replay.body ?? '{}')).toHaveProperty('expected_impact_token')
     expect(replay.token).not.toBe(first.token)
   })
+
+  describe('single policy delete (opted-in write)', () => {
+    async function reachConfirm() {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+      render(<QueryClientProvider client={client}><ManagedPolicies /></QueryClientProvider>)
+      fireEvent.click(await screen.findByRole('button', { name: 'View SyntheticCandidate1' }))
+      await waitFor(() => expect((screen.getByRole('button', { name: /Delete policy/ }) as HTMLButtonElement).disabled).toBe(false))
+      fireEvent.click(screen.getByRole('button', { name: /Delete policy/ }))
+      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete SyntheticCandidate1' })).getByRole('button', { name: 'Review change' }))
+      return await screen.findByRole('button', { name: 'Delete SyntheticCandidate1' })
+    }
+
+    it('stale token: one session read and one replay with the same review token', async () => {
+      fireEvent.click(await reachConfirm())
+      await waitFor(() => expect(deletions()).toHaveLength(2))
+      expect(deletions()[1]).toMatchObject({ path: deletions()[0].path, body: deletions()[0].body })
+      expect(deletions()[1].token).toBe(server.current)
+      expect(server.sessionReads()).toHaveLength(1)
+    })
+
+    it('leaving the page during the session read sends no replay', async () => {
+      server.sessionDelay = 150
+      fireEvent.click(await reachConfirm())
+      await waitFor(() => expect(server.sessionReads()).toHaveLength(1))
+      cleanup()
+      await new Promise(resolve => setTimeout(resolve, 400))
+      expect(deletions()).toHaveLength(1)
+    })
+  })
 })

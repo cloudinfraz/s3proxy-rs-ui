@@ -1,3 +1,4 @@
+import { runOwned } from '../../write-ownership'
 import { useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
@@ -84,21 +85,21 @@ export function usePolicyWorkflow({ operation, initial, draftName, description, 
     })
   }
 
-  async function save(reviewed: Readonly<PolicyReview>): Promise<PolicyDetail | null> {
+  async function save(reviewed: Readonly<PolicyReview>, isCurrent: () => boolean): Promise<PolicyDetail | null> {
     if (operation === 'create') return invokeOperation('createAdminPolicy', { body: reviewed.request as Schema['AdminPolicyCreateRequest'] })
     if (!reviewed.authoritative) throw new Error('Policy review is unavailable')
     const input = { parameters: { path: { policy_id: reviewed.authoritative.policy.id } }, body: reviewed.request as Schema['ReviewPolicyUpdateRequest'] | Schema['ReviewPolicyDeleteRequest'] }
     const response = operation === 'edit'
-      ? await invokeOperation('updateReviewedAdminPolicy', { ...input, body: input.body as Schema['ReviewPolicyUpdateRequest'] })
-      : await invokeOperation('deleteReviewedAdminPolicy', { ...input, body: input.body as Schema['ReviewPolicyDeleteRequest'] })
+      ? await runOwned(isCurrent, () => invokeOperation('updateReviewedAdminPolicy', { ...input, body: input.body as Schema['ReviewPolicyUpdateRequest'] }))
+      : await runOwned(isCurrent, () => invokeOperation('deleteReviewedAdminPolicy', { ...input, body: input.body as Schema['ReviewPolicyDeleteRequest'] }))
     return response.detail
   }
 
   async function persist() {
     if (!review || pending) return
-    await mutation.submit(async reviewed => {
+    await mutation.submit(async (reviewed, isCurrent) => {
       if (!reviewed) throw new Error('Policy review is unavailable')
-      try { return await save(reviewed) } catch (cause) {
+      try { return await save(reviewed, isCurrent) } catch (cause) {
         if (isApiConflict(cause)) await invalidateControl(client)
         throw cause
       }

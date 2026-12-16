@@ -48,12 +48,13 @@ const safeCodes = new Set([
   'SlowDown',
 ])
 
-// Incremented whenever the session token is cleared (sign-out, termination), so a pending CSRF recovery
-// can tell the session it started in has ended and must not replay.
+// Identifies the login session. Every explicit set or clear of the token (login, sign-out, termination) starts a
+// different session; only installSessionToken refreshes the token inside the same one. A pending write or read
+// result that belongs to an earlier epoch is discarded.
 let sessionEpoch = 0
 
 export function setCsrfToken(token: string | null) {
-  if (token === null) sessionEpoch += 1
+  sessionEpoch += 1
   csrfToken = token
 }
 
@@ -90,25 +91,31 @@ function interceptApiError(error: ApiError, context: ApiErrorContext) {
 }
 
 /**
- * The backend refuses a stale browser CSRF token before any handler runs with its canonical S3-style error:
- * media type application/xml (or text/xml), root <Error> with exactly one <Code>AccessDenied</Code> and one
- * <Message>Invalid CSRF token</Message> as direct children (plus the usual RequestId/Resource/HostId
- * metadata). Anything else, however similar, is an ordinary 403.
+ * The backend refuses a stale browser CSRF token before any handler runs with its standard S3-style error. It is
+ * recognized only when explicit in structure: media type application/xml or text/xml; no DOCTYPE or entity;
+ * a root <Error> without attributes or namespace whose element children are exactly one <Code>AccessDenied</Code>
+ * and one <Message>Invalid CSRF token</Message> (each a single text node) plus at most one each of RequestId,
+ * Resource and HostId; no other elements and no text between them. Anything else is an ordinary 403.
  */
 const envelopeMetadata = new Set(['RequestId', 'Resource', 'HostId'])
 function isCsrfRejectionBody(response: Response, body: string): boolean {
   if (response.status !== 403 || typeof DOMParser === 'undefined') return false
   const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
   if (mediaType !== 'application/xml' && mediaType !== 'text/xml') return false
+  if (/<!(?:DOCTYPE|ENTITY|\[CDATA\[)/i.test(body)) return false
   try {
     const document = new DOMParser().parseFromString(body, 'application/xml')
     const root = document.documentElement
-    if (document.querySelector('parsererror') || root.localName !== 'Error' || root.namespaceURI) return false
-    const children = Array.from(root.children)
-    if (children.some(child => child.namespaceURI || (!['Code', 'Message'].includes(child.localName) && !envelopeMetadata.has(child.localName)))) return false
-    const codes = children.filter(child => child.localName === 'Code')
-    const messages = children.filter(child => child.localName === 'Message')
-    return codes.length === 1 && messages.length === 1 && codes[0].textContent === 'AccessDenied' && messages[0].textContent === 'Invalid CSRF token'
+    if (document.querySelector('parsererror') || root.localName !== 'Error' || root.namespaceURI || root.attributes.length > 0) return false
+    if (Array.from(root.childNodes).some(node => node.nodeType === 3 ? (node.textContent ?? '').trim() !== '' : node.nodeType !== 1)) return false
+    const seen = new Map<string, string>()
+    for (const child of Array.from(root.children)) {
+      const name = child.localName
+      const plain = !child.namespaceURI && child.attributes.length === 0 && child.children.length === 0
+      if (!plain || seen.has(name) || (name !== 'Code' && name !== 'Message' && !envelopeMetadata.has(name))) return false
+      seen.set(name, child.textContent ?? '')
+    }
+    return seen.get('Code') === 'AccessDenied' && seen.get('Message') === 'Invalid CSRF token'
   } catch {
     return false
   }
@@ -235,15 +242,15 @@ function abortReason(signal: AbortSignal) {
 }
 
 /** The raw session read; registered by the operations module so the client needs no import of it. */
-export type SessionReader = () => Promise<{ authenticated: boolean; csrf_token?: string }>
+export type SessionReader = (signal: AbortSignal) => Promise<{ authenticated: boolean; csrf_token?: string }>
 let sessionReader: SessionReader | null = null
 
 export function setSessionReader(reader: SessionReader | null) {
   sessionReader = reader
 }
 
-/** Rejects promptly when the caller cancels or the budget runs out; the shared work itself continues for other waiters. */
-export function cancellable<T>(work: Promise<T>, signal: AbortSignal | undefined, timeoutMilliseconds: number | null = null): Promise<T> {
+/** Rejects promptly on abort or when the deadline passes; the shared work itself is left to its other waiters. */
+function cancellable<T>(work: Promise<T>, signal: AbortSignal | undefined, timeoutMilliseconds: number | null): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) { reject(abortReason(signal)); return }
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -257,42 +264,66 @@ export function cancellable<T>(work: Promise<T>, signal: AbortSignal | undefined
   })
 }
 
-// One coordination for every session read (the shell's, the recovery's): a read rotates the CSRF token, so
-// reads are single-flight and never overlap a mutation on the wire; mutations wait behind a pending read.
-let inFlightMutations = 0
+// One exclusion for every session read (the shell's, the recovery's) against every write: a read rotates the CSRF
+// token, so it never starts while a write is on the wire and no write starts while a read is pending or running.
+// Reads are single-flight and cancelled when no caller is left waiting for them.
+let writesOnTheWire = 0
 type SessionReadResult = { value: Awaited<ReturnType<SessionReader>>; epoch: number }
-type SessionRead = { started: boolean; run: () => void; done: Promise<SessionReadResult> }
+type SessionRead = { installers: Set<(value: SessionReadResult['value'], epoch: number) => void>; started: boolean; waiters: number; controller: AbortController; run: () => void; release: () => void; done: Promise<SessionReadResult>; gone: Promise<void> }
 let sessionRead: SessionRead | null = null
 
 function startSessionReadWhenIdle() {
-  if (sessionRead && !sessionRead.started && inFlightMutations === 0) {
+  if (sessionRead && !sessionRead.started && writesOnTheWire === 0) {
     sessionRead.started = true
     sessionRead.run()
   }
 }
 
-export function coordinatedSessionRead() {
+/** Joins (or starts) the shared session read. Each caller waits on its own signal and optional budget. */
+export function coordinatedSessionRead(
+  signal?: AbortSignal,
+  timeoutMilliseconds: number | null = null,
+  install?: (value: SessionReadResult['value'], epoch: number) => void,
+): Promise<SessionReadResult> {
   if (!sessionRead) {
     let resolve: (result: SessionReadResult) => void = () => {}
     let reject: (cause: unknown) => void = () => {}
+    let release: () => void = () => {}
     const done = new Promise<SessionReadResult>((onValue, onError) => { resolve = onValue; reject = onError })
+    const gone = new Promise<void>(onGone => { release = onGone })
+    done.catch(() => undefined)
+    const controller = new AbortController()
     const current: SessionRead = {
-      started: false,
-      done,
+      installers: new Set(), started: false, waiters: 0, controller, done, gone, release: () => release(),
       run: () => {
         const epoch = sessionEpoch
-        // Started synchronously when no mutation is on the wire, so the request leaves in the caller's turn.
-        const finish = () => { if (sessionRead === current) sessionRead = null }
+        const finish = () => { if (sessionRead === current) sessionRead = null; release() }
         try {
           if (!sessionReader) throw new Error('No session reader is registered')
-          sessionReader().then(value => { finish(); resolve({ value, epoch }) }, (cause: unknown) => { finish(); reject(cause) })
+          sessionReader(controller.signal).then(value => {
+            // Waiting callers install the token of this very read before any held write is released, so no write
+            // can start with the previous token.
+            for (const installer of current.installers) { try { installer(value, epoch) } catch { continue } }
+            finish()
+            resolve({ value, epoch })
+          }, (cause: unknown) => { finish(); reject(cause) })
         } catch (cause) { finish(); reject(cause) }
       },
     }
     sessionRead = current
   }
+  const joined = sessionRead
+  joined.waiters += 1
+  if (install) joined.installers.add(install)
   startSessionReadWhenIdle()
-  return sessionRead.done
+  return cancellable(joined.done, signal, timeoutMilliseconds).finally(() => {
+    if (install) joined.installers.delete(install)
+    joined.waiters -= 1
+    if (joined.waiters > 0 || sessionRead !== joined) return
+    // No valid caller is left: stop the request, or drop a read that never started, and let waiting writes go on.
+    if (joined.started) joined.controller.abort()
+    else { sessionRead = null; joined.release() }
+  })
 }
 
 const abandoned = () => new DOMException('The request was abandoned.', 'AbortError')
@@ -301,35 +332,44 @@ export async function requestTransport(path: string, init: RequestInit = {}, bud
   const isCurrent = currentOwnership()
   const method = (init.method ?? 'GET').toUpperCase()
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
-  if (!mutating || path === '/admin/session/login') return attemptTransport(path, init, budget, 'plain')
+  if (!mutating || path === '/admin/session/login') return attemptTransport(path, init, budget, 'plain', requestTimeoutMilliseconds)
+  // Only a write whose caller supplied its ownership gate may be replayed; every other write is sent once, as before.
+  const replayable = isCurrent !== undefined
   const callerSignal = init.signal ?? undefined
-  // Registered against the session it was issued in; checked after every wait and right before every send.
   const epoch = sessionEpoch
+  // One deadline covers every wait and send phase of this request.
+  const deadline = Date.now() + requestTimeoutMilliseconds
+  const remaining = () => Math.max(1, deadline - Date.now())
+  // Logout ends the session and must never queue behind a read whose result it is about to invalidate.
+  const exempt = method === 'DELETE' && path === '/admin/session'
   async function acquire() {
-    // A read that is still waiting for the wire to clear holds new writes back; one already running does not (a write it
-    // outruns is simply recovered by the replay path).
-    while (sessionRead && !sessionRead.started) await cancellable(sessionRead.done.then(() => undefined, () => undefined), callerSignal, requestTimeoutMilliseconds)
+    while (sessionRead && !exempt) await cancellable(sessionRead.gone, callerSignal, remaining())
+    // The final send boundary: cancellation, page ownership and the original session, checked with no await before the send.
+    if (callerSignal?.aborted) throw abortReason(callerSignal)
     if (epoch !== sessionEpoch || isCurrent?.() === false) throw abandoned()
-    inFlightMutations += 1
+    writesOnTheWire += 1
   }
-  const release = () => { inFlightMutations -= 1; startSessionReadWhenIdle() }
+  const release = () => { writesOnTheWire -= 1; startSessionReadWhenIdle() }
   await acquire()
   let rejection: ApiError
   try {
-    return await attemptTransport(path, init, budget, 'first')
+    return await attemptTransport(path, init, budget, replayable ? 'first' : 'plain', remaining())
   } catch (cause) {
-    if (!(cause instanceof ApiError) || !csrfRejections.has(cause)) throw cause
+    if (!replayable || !(cause instanceof ApiError) || !csrfRejections.has(cause)) throw cause
     rejection = cause
   } finally {
     release()
   }
-  // One shared session read, one replay of the same request. A cancelled or timed-out wait leaves promptly.
+  // One shared session read, then one replay of the same request, only once a token of this very session is installed.
   const context = { path, method }
   let failure: unknown = null
+  let installed = false
   try {
-    const { value, epoch: readEpoch } = await cancellable(coordinatedSessionRead(), callerSignal, requestTimeoutMilliseconds)
+    const { value } = await coordinatedSessionRead(callerSignal, remaining(), (read, startedIn) => {
+      // Only a read that started in this write's own login session may refresh its token.
+      if (startedIn === epoch && read.authenticated && typeof read.csrf_token === 'string' && read.csrf_token !== '') installed = installSessionToken(read.csrf_token, startedIn)
+    })
     if (!value.authenticated || typeof value.csrf_token !== 'string' || value.csrf_token === '') failure = new ApiError(403, 'Sign in again.')
-    else installSessionToken(value.csrf_token, readEpoch)
   } catch (cause) {
     if (callerSignal?.aborted || (cause instanceof ApiError && cause.status === 408 && cause.kind === 'response')) throw cause
     failure = cause
@@ -338,9 +378,11 @@ export async function requestTransport(path: string, init: RequestInit = {}, bud
     // The session itself was refused: let the shell verify it. Any other read failure must not trigger another rotation.
     throw settleError(rejection, context, failure instanceof ApiError && failure.status === 403)
   }
+  // A read that started in, or finished in, another login session says nothing about this one: discard it.
+  if (!installed) throw abandoned()
   await acquire()
   try {
-    return await attemptTransport(path, init, budget, 'replay')
+    return await attemptTransport(path, init, budget, 'replay', remaining())
   } finally {
     release()
   }
@@ -351,7 +393,7 @@ function settleError(error: ApiError, context: ApiErrorContext, notifyShell = tr
   return interceptApiError(error, context)
 }
 
-async function attemptTransport(path: string, init: RequestInit, budget: ResponseBudget, mode: 'plain' | 'first' | 'replay'): Promise<TransportResponse> {
+async function attemptTransport(path: string, init: RequestInit, budget: ResponseBudget, mode: 'plain' | 'first' | 'replay', timeoutMilliseconds: number): Promise<TransportResponse> {
   const method = (init.method ?? 'GET').toUpperCase()
   const context = { path, method }
   const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
@@ -373,7 +415,7 @@ async function attemptTransport(path: string, init: RequestInit, budget: Respons
   const timeout = setTimeout(() => {
     timedOut = true
     controller.abort(new DOMException('The control service request timed out.', 'TimeoutError'))
-  }, requestTimeoutMilliseconds)
+  }, timeoutMilliseconds)
   try {
     const response = await fetch(path, {
       ...init,

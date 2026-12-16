@@ -98,12 +98,13 @@ export async function login(apiKey: string): Promise<LoginResponse> {
 }
 
 /** A session read shared with every other reader; the epoch lets the caller install the token only in the session it was read in. */
-// The read is shared, so no single caller's signal may cancel it; callers check their own signal afterwards.
-export async function readSessionWithEpoch(_signal?: AbortSignal): Promise<{ session: SessionResponse; epoch: number }> {
-  const { value, epoch } = await coordinatedSessionRead()
-  const session = value as SessionResponse
-  if (!session.authenticated) return { session: { authenticated: false, csrf_token: '', expires_at: '' }, epoch }
-  return { session: { authenticated: true, ...parseSessionCredentials(session) }, epoch }
+export async function readSessionWithEpoch(signal?: AbortSignal, install?: (session: SessionResponse, epoch: number) => void): Promise<{ session: SessionResponse; epoch: number }> {
+  const parse = (value: Awaited<ReturnType<typeof coordinatedSessionRead>>['value']): SessionResponse => {
+    const session = value as SessionResponse
+    return session.authenticated ? { authenticated: true, ...parseSessionCredentials(session) } : { authenticated: false, csrf_token: '', expires_at: '' }
+  }
+  const { value, epoch } = await coordinatedSessionRead(signal, null, install && ((read, startedIn) => install(parse(read), startedIn)))
+  return { session: parse(value), epoch }
 }
 
 export async function getSession(signal?: AbortSignal): Promise<SessionResponse> {
@@ -116,4 +117,4 @@ export async function logout() {
 }
 
 // The client re-reads the session through this single coordinated path (see coordinatedSessionRead).
-setSessionReader(() => invokeOperation('getSession', {}))
+setSessionReader(signal => invokeOperation('getSession', { signal }))
