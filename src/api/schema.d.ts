@@ -148,6 +148,7 @@ export interface paths {
         };
         get: operations["listCredentials"];
         put?: never;
+        /** @description Creates a credential, or replaces the stored credential when s3_access_key names an existing one (upsert: every stored field takes the submitted value and the response is 201; the write is audited as a credential create). All credentials of one azure_account share one versioning_enabled stance: an omitted versioning_enabled means false, and a value that differs from the other credentials of the account answers 409 without writing. Text fields longer than their stored limit (azure_account 255, credential_scope 100, s3_secret_key 255 characters) or containing U+0000 answer 400 before any database access. Error messages never echo submitted values. */
         post: operations["createCredential"];
         delete?: never;
         options?: never;
@@ -165,6 +166,7 @@ export interface paths {
             cookie?: never;
         };
         get: operations["getCredential"];
+        /** @description An omitted versioning_enabled keeps the stored value. A resulting versioning_enabled that differs from the other credentials of the target azure_account answers 409 without writing. */
         put: operations["updateCredential"];
         post?: never;
         delete: operations["deleteCredential"];
@@ -2750,6 +2752,7 @@ export interface operations {
             };
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["ControlError"];
             413: components["responses"]["ValidationRejected"];
             415: components["responses"]["ValidationRejected"];
             422: components["responses"]["ValidationRejected"];
@@ -2776,6 +2779,7 @@ export interface operations {
                     "application/json": components["schemas"]["CredentialDetail"];
                 };
             };
+            400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
@@ -2803,6 +2807,7 @@ export interface operations {
             };
             400: components["responses"]["ControlError"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["ControlError"];
             413: components["responses"]["ValidationRejected"];
             415: components["responses"]["ValidationRejected"];
             422: components["responses"]["ValidationRejected"];
@@ -2828,6 +2833,8 @@ export interface operations {
                 content?: never;
             };
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["ControlError"];
+            409: components["responses"]["ControlError"];
             default: components["responses"]["ControlError"];
         };
     };

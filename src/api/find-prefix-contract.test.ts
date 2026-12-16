@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { expect, it } from 'vitest'
 
-// Contract-only re-pin to the served document of backend spec 091 phase 1 (PR #548, merge e3b3d371).
+// Contract-only re-pin to the served document f37b9d81 (backend spec 091 phase 1 plus PR 543 fixed-message errors; merge a7252bbf).
 // The prefix parameters are inline on each operation: assert per operation, never via a shared parameter.
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const raw = readFileSync(new URL('../../contracts/admin-openapi.json', import.meta.url))
@@ -19,9 +19,9 @@ function param(id: string, name: string): Json | undefined {
   return (operation(id).parameters as Json[]).find(item => item.name === name)
 }
 
-it('pins the served OpenAPI document of backend spec 091 phase 1 (e3b3d371)', () => {
-  expect(pin.backend_revision).toBe('e3b3d371db5eb8510b50c8bcee938453d84355cd')
-  expect(pin.openapi_sha256).toBe('dc821fdbd074e541e88095e5cf08acab271d0972b2c29e2cdc8cf0a0fbefacae')
+it('pins the served OpenAPI document of backend spec 091 phase 1 plus PR 543 (a7252bbf)', () => {
+  expect(pin.backend_revision).toBe('a7252bbfc0e29709f24f3ea1ac256efc7270ebcc')
+  expect(pin.openapi_sha256).toBe('f37b9d81c16c8328886550686e1b6c58c1c571b678e52ecbebc044acdec1872a')
   expect(createHash('sha256').update(raw).digest('hex')).toBe(pin.openapi_sha256)
 })
 
@@ -136,4 +136,14 @@ it('guard ignores tests, type tests and generated files but not renamed producti
   expect(prefixSenders(ignored.map(path => ({ path, source })))).toEqual([])
   expect(prefixSenders([{ path: 'src/features/find/picker.fixtures.ts', source }])).toEqual(['src/features/find/picker.fixtures.ts'])
   expect(prefixSenders([{ path: 'src/features/a/noprefix.ts', source: `{ limit: 100, after_id: cursor, mapping_state: 'unmapped_virtual' }` }])).toEqual([])
+})
+
+it('declares the PR 543 credential status codes (contract only; no UI behaviour is wired to them)', () => {
+  const codes = (id: string) => Object.keys(operation(id).responses as Json)
+  expect(codes('createCredential')).toContain('409')
+  expect(codes('updateCredential')).toContain('409')
+  expect(codes('getCredential')).toContain('400')
+  expect(codes('deleteCredential')).toEqual(expect.arrayContaining(['404', '409']))
+  expect(typeof operation('createCredential').description).toBe('string')
+  expect(typeof operation('updateCredential').description).toBe('string')
 })
