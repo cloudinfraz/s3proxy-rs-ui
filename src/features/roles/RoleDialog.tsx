@@ -6,7 +6,7 @@ import { DestructiveDialog, ErrorBanner, Modal } from '../../components/control'
 import type { ExactFinderControl } from '../find/exact-finder'
 import { useIdentitySelectorPage } from '../identities/identity-selector'
 import { useCursorHistory } from '../lifecycle/use-cursor-history'
-import { retainedLabel, roleDraft, type RoleDetail, type RoleDraft, type RoleLimits, type RoleOperation, type RolePolicy } from './role-state'
+import { appendTrustPrincipal, retainedLabel, roleDraft, type RoleDetail, type RoleDraft, type RoleLimits, type RoleOperation, type RolePolicy } from './role-state'
 import RoleForm from './RoleForm'
 import RoleReviewDetails from './RoleReviewDetails'
 import { useRoleWorkflow } from './use-role-workflow'
@@ -38,6 +38,8 @@ export default function RoleDialog({ operation, initial, limits, close, changed 
   const identities = identitySelector.query
   const [initialDraft] = useState(() => JSON.stringify(draft))
   const update = <Field extends keyof RoleDraft>(field: Field, value: RoleDraft[Field]) => setDraft(current => ({ ...current, [field]: value }))
+  // Async principal lookups append through a functional update: they never write a captured, older draft over a newer one.
+  const addTrustPrincipal = (statementId: string, principal: string) => setDraft(current => { const trust = appendTrustPrincipal(current.trust, statementId, principal); return trust === current.trust ? current : { ...current, trust } })
   const needsIdentities = operation === 'create' || operation === 'trust'
   const selectedOwnerReady = !draft.owner || identitySelector.items.some(owner => owner.credential_id === draft.owner)
   const dependenciesReady = Boolean((!needsIdentities || (identities.data && !identities.isError && !identitySelector.selectedQuery.isFetching && selectedOwnerReady)) && (operation !== 'attach' || (policies.data && !policies.isError)))
@@ -67,7 +69,7 @@ export default function RoleDialog({ operation, initial, limits, close, changed 
     {operation === 'attach' && policies.isError && <ErrorBanner error={new Error('Policy metadata unavailable')} retry={() => { void policies.refetch() }} />}
     {retired ? <><p role="status">Retired {retired.count} session rows. Remaining: {retainedLabel(retired.detail.retained_sessions)}.</p><div className="dialog-actions"><button onClick={close}>Close</button>{retired.detail.retained_sessions.count > 0 && <button className="primary" onClick={workflow.reviewNextBatch}>Review next batch</button>}</div></>
       : review ? <><RoleReviewDetails operation={operation} draft={draft} review={review} />{!destructiveReview && <div className="dialog-actions"><button disabled={pending} onClick={workflow.discardReview}>Back</button><button className="primary" disabled={pending} onClick={() => { void workflow.persist() }}>{pending ? 'Applying...' : 'Confirm change'}</button></div>}</>
-        : <RoleForm operation={operation} draft={draft} update={update} found={found} setFound={setFound} finder={finder} attached={initial?.policies ?? []} limits={limits} identitySelector={identitySelector} policyOptions={policyOptions} policies={policies} policyCursors={policyCursors} pending={pending} ready={dependenciesReady} onSubmit={event => { void workflow.prepare(event) }} close={close} />}
+        : <RoleForm operation={operation} draft={draft} update={update} addTrustPrincipal={addTrustPrincipal} found={found} setFound={setFound} finder={finder} attached={initial?.policies ?? []} limits={limits} identitySelector={identitySelector} policyOptions={policyOptions} policies={policies} policyCursors={policyCursors} pending={pending} ready={dependenciesReady} onSubmit={event => { void workflow.prepare(event) }} close={close} />}
   </>
   if (destructiveReview) return <DestructiveDialog title={titles[operation]} description={impacts[operation]} confirmLabel={confirmLabel} pending={pending} onClose={workflow.discardReview} onConfirm={() => { void workflow.persist() }}>{content}</DestructiveDialog>
   return <Modal wide={operation === 'create' || operation === 'trust'} dirty={JSON.stringify(draft) !== initialDraft} title={review ? `Confirm: ${titles[operation]}` : titles[operation]} description={impacts[operation]} onClose={close} pending={pending}>{content}</Modal>

@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { invokeOperation } from '../../api/operations'
-import { type TrustStatement } from './role-state'
+import { appendTrustPrincipal, type TrustStatement } from './role-state'
 import TrustEditor from './TrustEditor'
 
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
@@ -27,7 +27,7 @@ function Host({ initialAccount = account }: { initialAccount?: string }) {
   const [statements, setStatements] = useState(start)
   const [acct, setAcct] = useState(initialAccount)
   draft = statements
-  return <><input aria-label="Account" value={acct} onChange={event => setAcct(event.target.value)} /><TrustEditor account={acct} statements={statements} identities={[]} change={setStatements} /></>
+  return <><input aria-label="Account" value={acct} onChange={event => setAcct(event.target.value)} /><TrustEditor account={acct} statements={statements} identities={[]} change={setStatements} addPrincipal={(id, value) => setStatements(current => appendTrustPrincipal(current, id, value))} /></>
 }
 
 function pendingLookups() {
@@ -95,5 +95,67 @@ describe('trust principal lookup ownership', () => {
     expect(signals[0].aborted).toBe(true)
     await settleAll()
     expect(draft.every(statement => statement.principals.length === 0)).toBe(true)
+  })
+})
+
+describe('concurrent principal appends never lose a selection (pure, in memory)', () => {
+  const idOf = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const principalOf = (n: number) => `arn:aws:iam::${account}:user/s3proxy/${idOf(n)}`
+
+  it('appendTrustPrincipal applied to the current draft keeps every earlier append, ignores unknown ids and duplicates', () => {
+    const step1 = appendTrustPrincipal(start, 'a', principalOf(1))
+    const step2 = appendTrustPrincipal(step1, 'b', principalOf(2))
+    const step3 = appendTrustPrincipal(step2, 'a', principalOf(3))
+    expect(step3.map(statement => statement.principals)).toEqual([[principalOf(1), principalOf(3)], [principalOf(2)]])
+    expect(appendTrustPrincipal(step3, 'gone', principalOf(4))).toBe(step3)
+    expect(appendTrustPrincipal(step3, 'a', principalOf(1))).toBe(step3)
+    expect(start.every(statement => statement.principals.length === 0)).toBe(true)
+  })
+
+  it('two lookups for two statements that complete in the same batch both keep their result', async () => {
+    api.mockImplementation(async (operationId, input) => {
+      const key = input?.parameters?.path?.access_key
+      if (operationId === 'getCredential') return { s3_access_key: key, credential_id: key === 'AKIAONE' ? idOf(1) : idOf(2) }
+      if (operationId === 'getIdentityProjection') {
+        await new Promise<void>(resolve => { release.push(resolve) })
+        return { ...identity, credential_id: input?.parameters?.path?.credential_id, s3_access_key: input?.parameters?.path?.credential_id === idOf(1) ? 'AKIAONE' : 'AKIATWO' }
+      }
+      throw new Error(`unexpected ${operationId}`)
+    })
+    render(<Host />)
+    for (const [n, key] of [[1, 'AKIAONE'], [2, 'AKIATWO']] as const) {
+      fireEvent.change(finderFor(n), { target: { value: key } })
+      fireEvent.click(within(finderFor(n).closest('.exact-finder') as HTMLElement).getByRole('button', { name: 'Find' }))
+    }
+    await waitFor(() => expect(release).toHaveLength(2))
+    release.forEach(resolve => resolve())
+    await waitFor(() => expect(draft.map(statement => statement.principals)).toEqual([[principalOf(1)], [principalOf(2)]]))
+  })
+
+  it('a later append to a statement keeps the results of an earlier batch', async () => {
+    api.mockImplementation(async (operationId, input) => {
+      const key = input?.parameters?.path?.access_key
+      if (operationId === 'getCredential') return { s3_access_key: key, credential_id: key === 'AKIAONE' ? idOf(1) : idOf(2) }
+      if (operationId === 'getIdentityProjection') {
+        await new Promise<void>(resolve => { release.push(resolve) })
+        return { ...identity, credential_id: input?.parameters?.path?.credential_id, s3_access_key: input?.parameters?.path?.credential_id === idOf(1) ? 'AKIAONE' : 'AKIATWO' }
+      }
+      throw new Error(`unexpected ${operationId}`)
+    })
+    render(<Host />)
+    // The second submit of one finder supersedes the first (US1-7), so use the two statements' finders for the batch and
+    // add a third append to statement 1 afterwards: the earlier results must still be there.
+    for (const [n, key] of [[1, 'AKIAONE'], [2, 'AKIATWO']] as const) {
+      fireEvent.change(finderFor(n), { target: { value: key } })
+      fireEvent.click(within(finderFor(n).closest('.exact-finder') as HTMLElement).getByRole('button', { name: 'Find' }))
+    }
+    await waitFor(() => expect(release).toHaveLength(2))
+    release.forEach(resolve => resolve())
+    await waitFor(() => expect(draft[0].principals).toEqual([principalOf(1)]))
+    fireEvent.change(finderFor(1), { target: { value: 'AKIATWO' } })
+    fireEvent.click(within(finderFor(1).closest('.exact-finder') as HTMLElement).getByRole('button', { name: 'Find' }))
+    await waitFor(() => expect(release).toHaveLength(3))
+    release[2]()
+    await waitFor(() => expect(draft.map(statement => statement.principals)).toEqual([[principalOf(1), principalOf(2)], [principalOf(2)]]))
   })
 })

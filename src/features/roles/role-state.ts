@@ -28,6 +28,16 @@ export function emptyStatement(): TrustStatement {
   return { id: `trust-statement-${statementSequence}`, effect: 'Allow', principals: [], conditions: [] }
 }
 
+/**
+ * Appends a principal to the statement with this stable id. Pure and meant for a functional state update, so it always
+ * works on the current draft: an unknown id (the statement was removed) and an existing principal leave the draft as is.
+ */
+export function appendTrustPrincipal(trust: TrustStatement[], statementId: string, principal: string): TrustStatement[] {
+  const owner = trust.find(statement => statement.id === statementId)
+  if (!owner || owner.principals.includes(principal)) return trust
+  return trust.map(statement => statement.id === statementId ? { ...statement, principals: [...statement.principals, principal] } : statement)
+}
+
 export function roleDraft(limits: RoleLimits, detail?: RoleDetail): RoleDraft {
   return {
     account: detail?.role.account_id ?? '', path: detail?.role.role_path ?? '/',

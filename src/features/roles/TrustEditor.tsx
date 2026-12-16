@@ -5,9 +5,11 @@ import { lookupKeyInvalidText } from '../find/lookup-key'
 import { identityFinderProps, noIdentityText } from '../identities/identity-lookup'
 import { conditionOperators, emptyStatement, type TrustStatement } from './role-state'
 
-export default function TrustEditor({ account, statements, identities, change }: {
+export default function TrustEditor({ account, statements, identities, change, addPrincipal }: {
   account: string; statements: TrustStatement[]; identities: Schema['IdentityProjection'][]
   change: (statements: TrustStatement[]) => void
+  /** Appends to the statement with this id on the CURRENT draft (a functional update owned by the draft's component). */
+  addPrincipal: (statementId: string, principal: string) => void
 }) {
   function update(index: number, patch: Partial<TrustStatement>) {
     change(statements.map((statement, position) => position === index ? { ...statement, ...patch } : statement))
@@ -27,7 +29,7 @@ export default function TrustEditor({ account, statements, identities, change }:
       const principal = `${prefix}${identity.credential_id}`
       const owner = statements.find(current => current.id === statement.id)
       if (!owner) return `Identity "${accessKey}" was not added: the statement was removed.`
-      if (!owner.principals.includes(principal)) change(statements.map(current => current.id === statement.id ? { ...current, principals: [...current.principals, principal] } : current))
+      addPrincipal(statement.id, principal)
       return `Identity "${accessKey}" added as a principal of statement ${index + 1}.`
     }} />
     {statement.conditions.map((condition, conditionIndex) => {

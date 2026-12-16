@@ -16,7 +16,7 @@ describe('TrustEditor', () => {
   it('updates principals, effect, and condition values without mutating its input', () => {
     const statements = [{ id: 's1', effect: 'Allow' as const, principals: [], conditions: [] }]
     const change = vi.fn()
-    const { rerender } = render(<TrustEditor account="123456789012" statements={statements} identities={identities} change={change} />)
+    const { rerender } = render(<TrustEditor account="123456789012" statements={statements} identities={identities} change={change} addPrincipal={vi.fn()} />)
     const principal = screen.getByRole('option', { name: 'OWNER_KEY' }) as HTMLOptionElement
     principal.selected = true
     fireEvent.change(screen.getByLabelText('Statement 1 principals'))
@@ -25,7 +25,7 @@ describe('TrustEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add condition' }))
     const withCondition = [{ ...statements[0], conditions: [{ operator: 'StringEquals', key: 'sts:ExternalId', value: '' }] }]
     expect(change).toHaveBeenLastCalledWith(withCondition)
-    rerender(<TrustEditor account="123456789012" statements={withCondition} identities={identities} change={change} />)
+    rerender(<TrustEditor account="123456789012" statements={withCondition} identities={identities} change={change} addPrincipal={vi.fn()} />)
     fireEvent.change(screen.getByLabelText('New value'), { target: { value: 'tenant-secret' } })
     expect(change).toHaveBeenLastCalledWith([{ ...withCondition[0], conditions: [{ ...withCondition[0].conditions[0], value: 'tenant-secret' }] }])
     expect(statements[0].conditions).toEqual([])
@@ -34,11 +34,11 @@ describe('TrustEditor', () => {
   it('adds and removes statements while preserving the one-statement minimum', () => {
     const first = { id: 's1', effect: 'Allow' as const, principals: [], conditions: [] }
     const change = vi.fn()
-    const { rerender } = render(<TrustEditor account="123456789012" statements={[first]} identities={identities} change={change} />)
+    const { rerender } = render(<TrustEditor account="123456789012" statements={[first]} identities={identities} change={change} addPrincipal={vi.fn()} />)
     expect((screen.getByRole('button', { name: 'Remove statement 1' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Add statement' }))
     expect(change).toHaveBeenCalledWith([first, { id: expect.any(String), effect: 'Allow', principals: [], conditions: [] }])
-    rerender(<TrustEditor account="123456789012" statements={[first, { ...first, id: 's2' }]} identities={identities} change={change} />)
+    rerender(<TrustEditor account="123456789012" statements={[first, { ...first, id: 's2' }]} identities={identities} change={change} addPrincipal={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Remove statement 2' }))
     expect(change).toHaveBeenLastCalledWith([first])
   })
@@ -50,7 +50,7 @@ describe('TrustEditor', () => {
       conditions: [{ operator: 'StringLike', key: 'sts:ExternalId', value: 'secret' }],
     }]
     const change = vi.fn()
-    const { rerender } = render(<TrustEditor account="123456789012" statements={statements} identities={identities} change={change} />)
+    const { rerender } = render(<TrustEditor account="123456789012" statements={statements} identities={identities} change={change} addPrincipal={vi.fn()} />)
 
     fireEvent.change(screen.getByLabelText('Effect'), { target: { value: 'Deny' } })
     expect(change).toHaveBeenLastCalledWith([{ ...statements[0], effect: 'Deny' }])
@@ -58,7 +58,7 @@ describe('TrustEditor', () => {
     fireEvent.change(screen.getByLabelText('Condition key'), { target: { value: 'aws:SecureTransport' } })
     const secureTransport = [{ ...statements[0], conditions: [{ operator: 'Bool', key: 'aws:SecureTransport', value: '' }] }]
     expect(change).toHaveBeenLastCalledWith(secureTransport)
-    rerender(<TrustEditor account="123456789012" statements={secureTransport} identities={identities} change={change} />)
+    rerender(<TrustEditor account="123456789012" statements={secureTransport} identities={identities} change={change} addPrincipal={vi.fn()} />)
 
     fireEvent.change(screen.getByLabelText('New value'), { target: { value: 'true' } })
     expect(change).toHaveBeenLastCalledWith([{ ...secureTransport[0], conditions: [{ ...secureTransport[0].conditions[0], value: 'true' }] }])
@@ -75,7 +75,7 @@ describe('TrustEditor', () => {
       conditions: [{ operator: 'StringEquals', key: 'sts:SourceIdentity', value: '' }],
     }]
     const change = vi.fn()
-    render(<TrustEditor account="123456789012" statements={statements} identities={[{ ...identities[0], enabled: false }]} change={change} />)
+    render(<TrustEditor account="123456789012" statements={statements} identities={[{ ...identities[0], enabled: false }]} change={change} addPrincipal={vi.fn()} />)
 
     expect(screen.getByRole('option', { name: 'OWNER_KEY (disabled)' })).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Operator'), { target: { value: 'StringLike' } })
@@ -90,7 +90,7 @@ describe('TrustEditor across identity pages', () => {
   it('keeps an already selected principal that is not on the current identity page', () => {
     const statements = [{ id: 's1', effect: 'Allow' as const, principals: [offPage], conditions: [] }]
     const change = vi.fn()
-    render(<TrustEditor account="123456789012" statements={statements} identities={identities} change={change} />)
+    render(<TrustEditor account="123456789012" statements={statements} identities={identities} change={change} addPrincipal={vi.fn()} />)
     const select = screen.getByLabelText('Statement 1 principals') as HTMLSelectElement
     expect(Array.from(select.selectedOptions, option => option.value)).toEqual([offPage])
     const principal = screen.getByRole('option', { name: 'OWNER_KEY' }) as HTMLOptionElement
