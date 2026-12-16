@@ -37,3 +37,15 @@ export async function findPolicyByName(name: string, signal: AbortSignal): Promi
   if (detail?.policy?.id !== found.id || detail.policy.name !== name) throw invalidResponse()
   return detail
 }
+
+/** The finder props every policy picker shares (the rule, the invalid text, the validation and the lookup). */
+export const policyFinderProps = {
+  label: 'Find policy by exact name',
+  pattern: policyNameInputPattern,
+  maxLength: policyNameMaxLength,
+  rule: policyNameRule,
+  invalidText: policyNameInvalidText,
+  notFoundText: policyNotFoundText,
+  validate: isPolicyName,
+  lookup: findPolicyByName,
+} as const
