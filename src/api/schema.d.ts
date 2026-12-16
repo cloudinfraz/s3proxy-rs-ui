@@ -654,6 +654,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/ui/identities/cleanup-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Counts the identities that `listIdentityProjectionPage` returns with `mapping_state=unmapped_virtual` (same predicate as `mapping_state=unmapped_virtual`: `access_mode` `virtual` and no virtual bucket mapping, enabled or disabled; the identity's own `enabled` flag does not matter; direct identities are never counted), in one read-only statement. The count is exact up to and capped at `count_limit` (10000); `truncated` is true when more than 10000 candidates exist. It equals a full filtered traversal only when no writes happen in between; the count and each page are separate statements, not one snapshot. It is not the readiness count `identity_no_enabled_mapping`, which considers enabled mappings only. `evaluated_at` is the database time of the counting statement. Any query parameter is rejected with 400. Answers 503 when PostgreSQL is not configured or the count exceeds its 2 s statement deadline. The response holds no identity data. */
+        get: operations["getAdminIdentityCleanupSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/ui/identities/{credential_id}": {
         parameters: {
             query?: never;
@@ -717,7 +734,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Returns identities in ascending `id` order (PostgreSQL uuid order, equal to lexicographic order of the canonical lowercase form). `after_id` is an exclusive seek key and need not identify an existing identity. Deleting rows does not shift later rows, and a traversal never returns the same id twice. Each page is evaluated independently (no cross-page snapshot): identities created with an id below the cursor, or whose `access_mode` changes behind the cursor, are not returned by the current traversal. `next_after_id` is the last returned id when more matching identities existed when the page was evaluated, and null otherwise. The optional `access_mode` filter is applied before `limit`. */
+        /** @description Returns identities in ascending `id` order (PostgreSQL uuid order, equal to lexicographic order of the canonical lowercase form). `after_id` is an exclusive seek key and need not identify an existing identity. Deleting rows does not shift later rows, and a traversal never returns the same id twice. Each page is evaluated independently (no cross-page snapshot): identities created with an id below the cursor, or whose `access_mode` changes behind the cursor, are not returned by the current traversal. `next_after_id` is the last returned id when more matching identities existed when the page was evaluated, and null otherwise. The optional `access_mode` filter is applied before `limit`. With `mapping_state=unmapped_virtual` only identity cleanup candidates are returned: identities with `access_mode` `virtual` and no virtual bucket mapping at all. An identity whose mappings are all disabled counts as mapped, the identity's own `enabled` flag does not matter, and direct identities are never candidates. This filter is also applied before `limit`, with the same order and cursor semantics; an identity that gains or loses a mapping behind the cursor is not revisited by the current traversal. It is not the readiness finding `identity_no_enabled_mapping`, which considers enabled mappings only. Combined with `access_mode=virtual` it is redundant and accepted; combined with `access_mode=direct` it is rejected with 400. An unknown, empty or repeated `mapping_state` value is rejected with 400. A filtered page answers 503 when it exceeds its 2 s statement deadline. */
         get: operations["listIdentityProjectionPage"];
         put?: never;
         post?: never;
@@ -1265,6 +1282,16 @@ export interface components {
             /** Format: uuid */
             next_after_id: string | null;
         };
+        /** @description Bounded count of identity cleanup candidates. unmapped_virtual_count is exact up to and capped at `count_limit` (10000); `truncated` is true when more than 10000 candidates exist, and the count then means at least 10000. */
+        AdminIdentityCleanupSummary: {
+            /** @constant */
+            count_limit: 10000;
+            /** Format: date-time */
+            evaluated_at: string;
+            truncated: boolean;
+            /** Format: int64 */
+            unmapped_virtual_count: number;
+        };
         /** @description Counts-only review of an identity deletion. Every count is exact up to count_limit (10000) and capped at it; when truncated is true a count equal to count_limit means at least 10000. truncated is true when any count exceeded the limit. deletable is false when an IAM role uses the identity as resource credential or when a count other than active_sts_session_count is truncated (such identities are too large for a reviewed delete). active_sts_session_count is informational and not part of impact_token. The response holds no lists and is at most 1 KiB. */
         AdminIdentityDeletionReview: {
             /** Format: int64 */
@@ -1755,6 +1782,11 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /**
+         * @description listIdentityProjectionPage cleanup filter. unmapped_virtual: access_mode virtual and no virtual bucket mapping at all (enabled or disabled); the identity's own enabled flag does not matter; direct identities never match.
+         * @enum {string}
+         */
+        IdentityMappingState: "unmapped_virtual";
         IdentityProjection: {
             access_mode: components["schemas"]["CredentialAccessMode"];
             azure_account: string;
@@ -3845,6 +3877,30 @@ export interface operations {
             default: components["responses"]["ControlError"];
         };
     };
+    getAdminIdentityCleanupSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded identity cleanup count */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminIdentityCleanupSummary"];
+                };
+            };
+            400: components["responses"]["ControlError"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["ControlError"];
+            default: components["responses"]["ControlError"];
+        };
+    };
     getIdentityProjection: {
         parameters: {
             query?: never;
@@ -4024,6 +4080,7 @@ export interface operations {
                 after_id?: string;
                 limit?: number;
                 access_mode?: components["schemas"]["CredentialAccessMode"];
+                mapping_state?: components["schemas"]["IdentityMappingState"];
             };
             header?: never;
             path?: never;

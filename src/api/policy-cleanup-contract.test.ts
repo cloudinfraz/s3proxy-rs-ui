@@ -1,22 +1,14 @@
-import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { responseValidators } from './generated/validators'
 import { policyCleanupCapability } from '../features/policies/policy-cleanup-capability'
 
-// Contract-only re-pin to the served document of backend build 203c993 (spec 088 US4 backend).
+// Spec 088 US4 declarations; the revision and hash pin lives in identity-cleanup-contract.test.ts.
 // US4 (#190, #191) mounts the filter and the count on Managed policies; the audit page is not mounted yet (#206).
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const raw = readFileSync(new URL('../../contracts/admin-openapi.json', import.meta.url))
 const contract = JSON.parse(raw.toString('utf8')) as Json
-const pin = JSON.parse(readFileSync(new URL('../../contracts/backend-contract.json', import.meta.url), 'utf8')) as Json
-
-it('pins the served OpenAPI document of backend build 203c993', () => {
-  expect(pin.backend_revision).toBe('203c9932a1a8574fd6cf646e3a050a945bd2b2e2')
-  expect(pin.openapi_sha256).toBe('7b27798f262bea3bf425ebdd31c9c8e3187c50e2f1b624cf1ca3d01e12dbcd48')
-  expect(createHash('sha256').update(raw).digest('hex')).toBe(pin.openapi_sha256)
-})
 
 it('declares the policy cleanup summary, the unattached filter and the audit page', () => {
   expect(contract.paths['/admin/ui/policies/cleanup-summary']?.get?.operationId).toBe('getAdminPolicyCleanupSummary')
