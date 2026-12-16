@@ -98,13 +98,17 @@ it('publishes the paging envelope without counts: 100 default / 200 max and a nu
   expect(schemaOf('AdminIamRolePolicyPage').properties).not.toHaveProperty('max_page_size')
 })
 
-// Production-call guard (#239): the pin only declares the prefix parameters; no production code may send them yet.
-// Enabling them is the job of the feature that mounts the search UI, which then replaces this guard.
-const PREFIX_PARAMETERS = /\b(?:name_prefix|s3_access_key_prefix|azure_account_prefix)\b/
+// Production-call guard (#239): the pin only declares the prefix parameters; a parameter may be sent only by the feature that mounts
+// its search UI. The identity prefixes belong to the S3 identities search (T015, #242) and only these files may name them: the
+// query option, the field table and the page tests' synthetic backend. `name_prefix` (policies, T013/T019-T021) stays blocked everywhere until its feature replaces this.
+const NAME_PREFIX = /\bname_prefix\b/
+const IDENTITY_PREFIXES = /\b(?:s3_access_key_prefix|azure_account_prefix)\b/
+// The synthetic backend of the page tests (a fixtures file, so it is not matched as a test by name) answers such requests.
+const IDENTITY_SEARCH_FILES = new Set(['src/api/control.ts', 'src/features/identities/identity-search.ts', 'src/features/identities/IdentitiesPage.cleanup.fixtures.tsx'])
 const isProduction = (path: string) =>
   /\.(?:ts|tsx|js|jsx|mjs)$/.test(path) && !/\.(?:test|spec|type-test)\.[a-z]+$/.test(path) && !/(?:^|\/)generated\//.test(path) && !path.endsWith('schema.d.ts')
 export function prefixSenders(files: { path: string, source: string }[]): string[] {
-  return files.filter(file => isProduction(file.path) && PREFIX_PARAMETERS.test(file.source)).map(file => file.path)
+  return files.filter(file => isProduction(file.path) && (NAME_PREFIX.test(file.source) || (IDENTITY_PREFIXES.test(file.source) && !IDENTITY_SEARCH_FILES.has(file.path)))).map(file => file.path)
 }
 
 function sourceFiles(directory: string): { path: string, source: string }[] {
@@ -114,7 +118,7 @@ function sourceFiles(directory: string): { path: string, source: string }[] {
   })
 }
 
-it('no production source sends a prefix parameter yet (tests and generated files excluded)', () => {
+it('no production source sends a prefix parameter outside its own feature (tests and generated files excluded)', () => {
   expect(prefixSenders(sourceFiles(join(process.cwd(), 'src')))).toEqual([])
 })
 
@@ -123,11 +127,18 @@ it('guard blocks synthetic early enablement', () => {
   const blocked = [
     { path: 'src/features/policies/ManagedPolicies.tsx', source: call('{ limit: 100, name_prefix: term }') },
     { path: 'src/features/roles/RoleDialog.tsx', source: `invokeOperation('listRolePolicyOptions', { parameters: { query: { name_prefix: 'a' } } })` },
-    { path: 'src/api/control.ts', source: `const query = { s3_access_key_prefix: key, limit: 100 }` },
+    { path: 'src/features/identities/IdentitiesPage.tsx', source: `const query = { s3_access_key_prefix: key, limit: 100 }` },
+    { path: 'src/api/other.ts', source: `const query = { name_prefix: key, limit: 100 }` },
     { path: 'src/features/identities/useFind.ts', source: `const q = { ...base, azure_account_prefix: account }` },
     { path: 'src/features/find/url.ts', source: 'fetch(`/admin/policies?name_prefix=${term}`)' },
   ]
   expect(prefixSenders(blocked)).toEqual(blocked.map(file => file.path))
+})
+
+it('guard allows the identity prefixes only in the identity search files', () => {
+  const source = `{ s3_access_key_prefix: term, azure_account_prefix: term }`
+  expect(prefixSenders([...IDENTITY_SEARCH_FILES].map(path => ({ path, source })))).toEqual([])
+  expect(prefixSenders([{ path: 'src/api/control.ts', source: `{ name_prefix: term }` }])).toEqual(['src/api/control.ts'])
 })
 
 it('guard ignores tests, type tests and generated files but not renamed production files', () => {

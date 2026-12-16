@@ -7,6 +7,8 @@ import { addPageHintText, identityLimitReachedText, identityNoCandidatesText, id
 import { identityKey, type Identity } from './identity-view'
 import { blockedReason, identityReviewDescription, isCapped, type IdentityDeletionReview, type ReviewState } from './identity-review'
 
+export const totalNotSearchText = 'This total counts all unmapped virtual identities, not only the search results.'
+
 /** Ids that tie the limit text and the polite notice to the selection controls. */
 export const cleanupDescription = (id: string) => `${id}-limit ${id}-notice`
 export const cleanupHintId = (id: string) => `${id}-hint`
@@ -14,10 +16,12 @@ export const cleanupHintId = (id: string) => `${id}-hint`
 export const readinessScopeExtra = ', plus the readiness candidate (which may not be on this page)'
 
 /** Page-scoped summary (All view only). Numbers come from the rows currently displayed; never from other pages. */
-export function IdentityCleanupSummary({ id, total, rows, candidatesOnPage, readinessOffPage, hasNextPage, limit, limitReached, announcement }: {
+export function IdentityCleanupSummary({ id, total, searching, rows, candidatesOnPage, readinessOffPage, hasNextPage, limit, limitReached, announcement }: {
   id: string
   /** Bounded server total of the unmapped view (null elsewhere and whenever the count failed or is invalid). */
   total: { visible: string; accessible: string; rest: string } | null
+  /** A search is active: the server total still counts all unmapped virtual identities and says so. */
+  searching: boolean
   rows: number
   candidatesOnPage: number
   /** The readiness identity is a candidate although it is not one of the displayed rows. */
@@ -31,6 +35,7 @@ export function IdentityCleanupSummary({ id, total, rows, candidatesOnPage, read
   return <>
     <div className="cleanup-summary">
       {total && <CleanupTotal total={total} />}
+      {total && searching && <p>{totalNotSearchText}</p>}
       <p><strong>{identityPageSummaryText(candidatesOnPage, rows)}</strong></p>
       <p id={`${id}-limit`}>{runLimitText(limit)}</p>
       {readinessOffPage && <p>{readinessIncludedText}</p>}
