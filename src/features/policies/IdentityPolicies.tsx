@@ -58,7 +58,7 @@ export default function IdentityPolicies() {
     const selectedPolicy = operation === 'attach' ? (choiceFromFind ? fromFound ?? fromPage : fromPage ?? fromFound) : attachment
     if (!selectedPolicy) { setError(new Error('Select an available policy')); return }
     // One eligibility rule for the picker and the review: a policy the latest attachment page shows as attached is not attached again.
-    if (operation === 'attach' && attached.has(selectedPolicy.id)) { setError(new Error('Policy is already attached to this identity')); return }
+    if (operation === 'attach' && attached.has(policyId)) { setError(new Error('Policy is already attached to this identity')); return }
     const intent = { operation, credentialId, policy: selectedPolicy } as const
     const request = guard.current.begin()
     setPending(true); setError(null)
