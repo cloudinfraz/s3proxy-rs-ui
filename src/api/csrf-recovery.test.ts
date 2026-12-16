@@ -18,6 +18,19 @@ beforeEach(() => {
 })
 afterEach(() => { setCsrfToken(null); setProtectedForbiddenHandler(null); vi.unstubAllGlobals() })
 
+/** Holds the response of any request whose path ends with HOLD (the server has accepted it); returns the release. */
+function holdResponses() {
+  let release: () => void = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  const original = server.fetch
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await original(input, init)
+    if (String(input).endsWith('HOLD')) await held
+    return response
+  }))
+  return release
+}
+
 describe('CSRF recovery in the request client', () => {
   it('re-reads the session once and replays the identical request once with the new token', async () => {
     await remove('SYNTH1')
@@ -57,15 +70,33 @@ describe('CSRF recovery in the request client', () => {
     expect(deletions().filter(entry => entry.token === server.current)).toHaveLength(2)
   })
 
-  it('a mutation started while a recovery is pending waits and uses the new token (one session read)', async () => {
-    server.sessionDelay = 150
+  it('a write issued while the session read is running is recovered through the same single read', async () => {
+    server.sessionDelay = 100
     const first = remove('A')
-    await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1))
+    await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
     const late = remove('B')
     await Promise.all([first, late])
     expect(server.sessionReads()).toHaveLength(1)
-    expect(deletions().filter(entry => entry.path.endsWith('/B'))).toHaveLength(1)
-    expect(deletions().filter(entry => entry.path.endsWith('/B'))[0].token).toBe(server.current)
+    const lateSends = deletions().filter(entry => entry.path.endsWith('/B'))
+    expect(lateSends[lateSends.length - 1].token).toBe(server.current)
+  })
+
+  it('a write issued while a read is still waiting for the wire to clear waits and uses the new token', async () => {
+    const release = holdResponses()
+    setCsrfToken(server.current)
+    const hold = remove('HOLD')
+    await vi.waitFor(() => expect(deletions()).toHaveLength(1), { interval: 1 })
+    server.rotateFromOtherTab()
+    const stale = remove('A')
+    await vi.waitFor(() => expect(deletions()).toHaveLength(2), { interval: 1 })
+    const queued = remove('Q')
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(deletions().some(entry => entry.path.endsWith('/Q'))).toBe(false)
+    release()
+    await Promise.all([hold, stale, queued])
+    expect(server.sessionReads()).toHaveLength(1)
+    expect(deletions().filter(entry => entry.path.endsWith('/Q'))).toHaveLength(1)
+    expect(deletions().filter(entry => entry.path.endsWith('/Q'))[0].token).toBe(server.current)
   })
 
   it('a second CSRF refusal ends in the normal 403 failure: two DELETEs, one session read', async () => {
@@ -191,38 +222,50 @@ describe('CSRF recovery in the request client', () => {
       expect(deletions()).toHaveLength(1)
     })
 
-    it('does not send a write queued behind a session read once the owner left', async () => {
-      server.sessionDelay = 100
-      const first = remove('A')
-      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
+    it('does not send a write queued behind a pending session read once the owner left', async () => {
+      const release = holdResponses()
+      setCsrfToken(server.current)
+      const hold = remove('HOLD')
+      await vi.waitFor(() => expect(deletions()).toHaveLength(1), { interval: 1 })
+      server.rotateFromOtherTab()
+      const stale = remove('A')
+      await vi.waitFor(() => expect(deletions()).toHaveLength(2), { interval: 1 })
       let current = true
       const queued = reviewedDelete(() => current)
       current = false
-      await first
+      release()
+      await Promise.all([hold, stale])
       await expect(queued).rejects.toBeDefined()
       expect(deletions().filter(entry => entry.path.includes('identities'))).toHaveLength(0)
     })
   })
 
   describe('session binding', () => {
+    async function queueBehindPendingRead() {
+      const release = holdResponses()
+      setCsrfToken(server.current)
+      const hold = remove('HOLD')
+      await vi.waitFor(() => expect(deletions()).toHaveLength(1), { interval: 1 })
+      server.rotateFromOtherTab()
+      const stale = remove('A')
+      await vi.waitFor(() => expect(deletions()).toHaveLength(2), { interval: 1 })
+      return { release, settle: Promise.all([hold, stale].map(request => request.catch(() => undefined))), queued: remove('QUEUED') }
+    }
+
     it('does not send a queued write when the session ended while it waited', async () => {
-      server.sessionDelay = 100
-      const first = remove('A')
-      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
-      const queued = remove('QUEUED')
+      const { release, settle, queued } = await queueBehindPendingRead()
       setCsrfToken(null)
-      await first.catch(() => undefined)
+      release()
+      await settle
       await expect(queued).rejects.toBeDefined()
       expect(deletions().some(entry => entry.path.endsWith('QUEUED'))).toBe(false)
     })
 
     it('invalidates pending writes as soon as sign-out starts', async () => {
-      server.sessionDelay = 100
-      const first = remove('A')
-      await vi.waitFor(() => expect(server.sessionReads()).toHaveLength(1), { interval: 1 })
-      const queued = remove('QUEUED')
+      const { release, settle, queued } = await queueBehindPendingRead()
       invalidateSession()
-      await first.catch(() => undefined)
+      release()
+      await settle
       await expect(queued).rejects.toBeDefined()
       expect(deletions().some(entry => entry.path.endsWith('QUEUED'))).toBe(false)
     })

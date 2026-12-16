@@ -306,7 +306,9 @@ export async function requestTransport(path: string, init: RequestInit = {}, bud
   // Registered against the session it was issued in; checked after every wait and right before every send.
   const epoch = sessionEpoch
   async function acquire() {
-    while (sessionRead) await cancellable(sessionRead.done.then(() => undefined, () => undefined), callerSignal, requestTimeoutMilliseconds)
+    // A read that is still waiting for the wire to clear holds new writes back; one already running does not (a write it
+    // outruns is simply recovered by the replay path).
+    while (sessionRead && !sessionRead.started) await cancellable(sessionRead.done.then(() => undefined, () => undefined), callerSignal, requestTimeoutMilliseconds)
     if (epoch !== sessionEpoch || isCurrent?.() === false) throw abandoned()
     inFlightMutations += 1
   }
