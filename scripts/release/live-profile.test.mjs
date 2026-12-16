@@ -140,8 +140,8 @@ test('cleanup spec source policy: allowlisted output, generic failures, finite d
   assert.doesNotMatch(spec, /after_id=/)
   assert.doesNotMatch(spec, /UI_E2E_BACKEND_COORDINATED === '1'|UI077|S3_ENDPOINT|listBuckets/)
   // Bulk selection happens only after proving every selectable candidate on the page is run-owned.
-  assert.ok(spec.indexOf("'A1-policy-bulk-scope-owned'") < spec.indexOf("name: 'Select unattached'"))
-  assert.ok(spec.indexOf("'A1-identity-bulk-scope-owned'") < spec.indexOf("name: 'Select listed candidates'"))
+  assert.ok(spec.indexOf("'A1-policy-bulk-scope-owned'") < spec.indexOf("name: 'Select unattached on this page'"))
+  assert.ok(spec.indexOf("'A1-identity-bulk-scope-owned'") < spec.indexOf("name: 'Select listed candidates on this page'"))
   assert.ok(spec.indexOf("'PRE-isolation-foreign-policy-candidate'") < spec.indexOf('createPolicyFixture(ledger, `P${n}`'))
 })
 
