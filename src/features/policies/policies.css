@@ -252,3 +252,6 @@
 .policy-create-notice:empty {
   display: none;
 }
+
+.field-hint { margin: 0; font-size: 0.8rem; opacity: 0.75; }
+.field-error { margin: 0; font-size: 0.85rem; color: var(--danger, #b42318); }

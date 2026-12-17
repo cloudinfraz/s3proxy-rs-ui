@@ -5,6 +5,7 @@ import { expect } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useNavigate } from 'react-router'
 import { ApiError } from '../../api/client'
+import { markStaleCsrf, STALE_CSRF_MESSAGE } from '../../api/stale-csrf'
 import type { Schema } from '../../api/control'
 import IdentitiesPage from './IdentitiesPage'
 
@@ -31,7 +32,7 @@ export class FakeBackend {
   calls: Call[] = []
   pages = new Map<string | null, { items: Identity[]; next: string | null }>()
   detail = new Map<string, Identity>()
-  deleteOutcome = new Map<string, 'ok' | '404' | '500' | 'transport'>()
+  deleteOutcome = new Map<string, 'ok' | '404' | '500' | 'transport' | 'csrf'>()
   readFailure = new Map<string, 'transport' | '500'>()
   gate: Promise<void> | null = null
   /** Holds identity reads (the recheck before each delete). */
@@ -45,6 +46,13 @@ export class FakeBackend {
   unmappedListStatus: number | null = null
   /** Answer of getAdminIdentityCleanupSummary; a thrown error is the failure. */
   summary: () => unknown = () => ({ unmapped_virtual_count: 0, truncated: false, count_limit: 10000, evaluated_at: '2026-12-16T10:00:00Z' })
+  /**
+   * Prefix search (009 US5): answers a list request that carries `s3_access_key_prefix` or `azure_account_prefix`. It may return
+   * a promise (a slow or out-of-order answer) or throw an ApiError (400, 409, 503). Without it such a request is unexpected.
+   */
+  search: ((query: Record<string, unknown>, signal?: AbortSignal) => { items: Identity[]; next: string | null } | Promise<{ items: Identity[]; next: string | null }>) | null = null
+  /** Abort signals of the search list requests, in order. */
+  searchSignals: (AbortSignal | undefined)[] = []
   inFlight = 0
   maxInFlight = 0
   /** Reviewed delete (US5): per-identity review overrides, revisions that make an earlier token stale, and the bodies sent. */
@@ -86,8 +94,15 @@ export class FakeBackend {
   /** Access keys of every reviewed delete sent, in order (cleanup no longer uses deleteCredential). */
   deletes() { return this.reviewedLog }
 
-  readonly handler = async (operation: string, input?: { parameters?: { path?: Record<string, string>; query?: Record<string, unknown> } }) => {
+  readonly handler = async (operation: string, input?: { parameters?: { path?: Record<string, string>; query?: Record<string, unknown> }; signal?: AbortSignal }) => {
     this.calls.push({ operation, path: input?.parameters?.path, query: input?.parameters?.query })
+    if (operation === 'listIdentityProjectionPage' && (input?.parameters?.query?.s3_access_key_prefix !== undefined || input?.parameters?.query?.azure_account_prefix !== undefined)) {
+      if (!this.search) throw new Error('unexpected search request')
+      this.searchSignals.push(input?.signal)
+      const found = await this.search(input?.parameters?.query ?? {}, input?.signal)
+      for (const item of found.items) this.detail.set(item.credential_id!, item)
+      return { items: found.items, next_after_id: found.next, default_page_size: 100, max_page_size: 200 }
+    }
     if (operation === 'listIdentityProjectionPage') {
       if (this.listGate) await this.listGate
       if (this.listFails) throw new ApiError(503, 'unavailable')
@@ -138,6 +153,7 @@ export class FakeBackend {
         const outcome = this.deleteOutcome.get(found.s3_access_key) ?? 'ok'
         if (outcome === '404') throw new ApiError(404, 'gone')
         if (outcome === '500') throw new ApiError(500, 'boom')
+        if (outcome === 'csrf') throw markStaleCsrf(new ApiError(403, STALE_CSRF_MESSAGE, 'AccessDenied'))
         if (outcome === 'transport') throw new ApiError(0, 'network', null, 'transport')
         for (const [, page] of [...this.pages, ...this.unmappedPages]) page.items = page.items.filter(item => item.credential_id !== requested)
         this.detail.delete(requested)
@@ -177,8 +193,8 @@ export function NavigationProbe() {
   </nav>
 }
 
-export function renderPage(url = '/') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 0 }, mutations: { retry: false } } })
+/** `staleTime` 10_000 reproduces the production cache of ControlApp.tsx. */
+export function renderPage(url = '/', staleTime = 0, client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime }, mutations: { retry: false } } })) {
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}><NavigationProbe /><IdentitiesPage /></MemoryRouter></QueryClientProvider>)
 }
 

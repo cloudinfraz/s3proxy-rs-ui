@@ -1,7 +1,10 @@
 import type { Schema } from '../../api/control'
+import { isUneditedLegacyDescription } from './policy-limits'
 
 export type PolicyDetail = Schema['AdminPolicyDetail']
 export type PolicySummary = Schema['AdminPolicySummary']
+/** What an attach needs from a chosen policy; a picker match carries no more. */
+export type PolicyChoice = Pick<PolicySummary, 'id' | 'name' | 'revision'>
 export type PolicyScope = Schema['AdminBucketPolicyScope']
 export type BucketPolicyDetail = Schema['AdminBucketPolicyDetail']
 export type IdentityPolicyDetail = Schema['AdminIdentityPolicyDetail']
@@ -15,10 +18,14 @@ export const policyKeys = {
   managedList: (afterId: string | null) => ['control', 'policy-workspace', 'managed', 'list', { afterId }] as const,
   /** "Unattached only" view (US4): its own key, never shared with `managedList`, which Identity policies also uses. */
   unattachedList: (afterId: string | null) => ['control', 'policy-workspace', 'managed', 'unattached', { afterId }] as const,
+  /** Name search (T013): its own key, carrying the committed term and the view, so a term change is a different list and cursor space. */
+  searchList: (term: string, unattached: boolean, afterId: string | null) => ['control', 'policy-workspace', 'managed', 'search', { term, unattached, afterId }] as const,
   cleanupSummary: ['control', 'policy-workspace', 'managed', 'cleanup-summary'] as const,
   managedDetail: (policyId: string) => ['control', 'policy-workspace', 'managed', 'detail', policyId] as const,
   identity: (credentialId: string, afterId: string | null) => ['control', 'policy-workspace', 'identity', credentialId, { afterId }] as const,
   bucketList: (kind: PolicyScope['kind'], afterKey: string | null) => ['control', 'policy-workspace', 'bucket', 'list', { kind, afterKey }] as const,
+  /** Bucket name search (T021): its own key with the committed term, so a term change is a different list and cursor space. */
+  bucketSearch: (kind: PolicyScope['kind'], term: string, afterKey: string | null) => ['control', 'policy-workspace', 'bucket', 'search', { kind, term, afterKey }] as const,
   bucketDetail: (scope: PolicyScope) => ['control', 'policy-workspace', 'bucket', scope.kind, scope.kind === 'direct' ? scope.bucket : scope.bucket_id] as const,
   preflight: ['control', 'policy-workspace', 'preflight'] as const,
   simulation: ['control', 'policy-workspace', 'simulation'] as const,
@@ -51,7 +58,10 @@ export function createPolicyRequest(name: string, description: string, source: s
 }
 
 export function updatePolicyRequest(detail: PolicyDetail, description: string, source: string): Schema['ReviewPolicyUpdateRequest'] {
-  return { expected_impact_token: detail.impact_token, change: { description: description || null, document: parsePolicyDocument(source) } }
+  const document = parsePolicyDocument(source)
+  // An untouched legacy description over the write limit would be rejected; omitting it preserves it unchanged.
+  if (isUneditedLegacyDescription(description, detail.policy.description)) return { expected_impact_token: detail.impact_token, change: { document } }
+  return { expected_impact_token: detail.impact_token, change: { description: description || null, document } }
 }
 
 export function deletePolicyRequest(detail: PolicyDetail): Schema['ReviewPolicyDeleteRequest'] {
@@ -61,7 +71,7 @@ export function deletePolicyRequest(detail: PolicyDetail): Schema['ReviewPolicyD
   return { expected_impact_token: detail.impact_token }
 }
 
-export function identityPolicyRequest(detail: IdentityPolicyReview, policy: PolicySummary | IdentityPolicyAttachment): Schema['ReviewCredentialPolicyRequest'] {
+export function identityPolicyRequest(detail: IdentityPolicyReview, policy: PolicyChoice | IdentityPolicyAttachment): Schema['ReviewCredentialPolicyRequest'] {
   const policyId = 'id' in policy ? policy.id : policy.policy_id
   const revision = 'revision' in policy ? policy.revision : policy.policy_revision
   return {

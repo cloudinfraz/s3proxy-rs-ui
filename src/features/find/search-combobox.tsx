@@ -85,7 +85,7 @@ export function SearchCombobox({ label, value, options, onChange, onCommit, onSe
   return <div className={['search-combobox', className].filter(Boolean).join(' ')}>
     <label htmlFor={inputId}>{label}</label>
     <input id={inputId} type="text" role="combobox" value={value} disabled={disabled} maxLength={maxLength}
-      aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={expanded} aria-controls={expanded ? listId : undefined}
+      data-keeps-escape={expanded || value !== '' ? 'true' : undefined} aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={expanded} aria-controls={expanded ? listId : undefined}
       aria-activedescendant={activeOption >= 0 ? optionId(activeOption) : undefined} aria-describedby={statusId}
       autoComplete="off" autoCapitalize="none" spellCheck={false}
       onChange={event => { setOpen(true); setActive(-1); onChange(event.target.value) }}

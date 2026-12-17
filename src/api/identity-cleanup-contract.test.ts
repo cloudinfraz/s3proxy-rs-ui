@@ -4,6 +4,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { responseValidators } from './generated/validators'
 import { identityCleanupCapability } from '../features/identities/identity-cleanup-capability'
+import { identitySearchFields } from '../features/identities/identity-search'
 
 // Spec 090 (PR #542) cleanup contract; the current pin is asserted in find-prefix-contract.test.ts.
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -41,6 +42,18 @@ it('enables the identity cleanup view and total exactly when the pinned contract
   const operation = Object.values(contract.paths as Json).map(path => path.get).find(get => get?.operationId === 'listIdentityProjectionPage')
   expect(identityCleanupCapability.unmappedFilter).toBe((operation.parameters as Json[]).some(item => item.name === 'mapping_state'))
   expect(identityCleanupCapability.serverCount).toBe(contract.paths['/admin/ui/identities/cleanup-summary']?.get?.operationId === 'getAdminIdentityCleanupSummary')
+})
+
+// 009 US5 (T015, FR-150): the search is offered only while the pinned contract declares both prefix parameters, with these exact rules.
+it('offers the identity search exactly when the pinned contract declares its parameters, with the declared patterns', () => {
+  const operation = Object.values(contract.paths as Json).map(path => path.get).find(get => get?.operationId === 'listIdentityProjectionPage')
+  const parameter = (name: string) => (operation.parameters as Json[]).find(item => item.name === name)
+  expect(identityCleanupCapability.search).toBe(Boolean(parameter('s3_access_key_prefix') && parameter('azure_account_prefix')))
+  for (const field of Object.values(identitySearchFields)) {
+    const declared = parameter(field.param)
+    expect(declared?.in).toBe('query')
+    expect(declared?.schema).toMatchObject({ type: 'string', minLength: 1, maxLength: field.maxLength, pattern: field.pattern.source })
+  }
 })
 
 // US6 (T016) mounts the filter and the count on the S3 identities page only (query options, capability flags and the data hook).

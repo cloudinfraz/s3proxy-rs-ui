@@ -77,6 +77,19 @@ describe('shared control interactions', () => {
     expect(close).toHaveBeenCalledOnce()
   })
 
+  it('Escape in a field marked data-keeps-escape (a combobox with an open popup or text) belongs to the field: it does not dismiss the dialog (009 T022); any other Escape still does', () => {
+    const close = vi.fn()
+    render(<Modal title="Pick" description="Search" onClose={close}><input role="combobox" aria-label="Search" data-keeps-escape="true" defaultValue="" /><input role="combobox" aria-label="Typed" data-keeps-escape="true" defaultValue="abc" /><input role="combobox" aria-label="Idle" defaultValue="" /><input aria-label="Plain" defaultValue="abc" /></Modal>)
+    fireEvent.keyDown(screen.getByLabelText('Search'), { key: 'Escape' })
+    fireEvent.keyDown(screen.getByLabelText('Typed'), { key: 'Escape' })
+    expect(close).not.toHaveBeenCalled()
+    fireEvent.keyDown(screen.getByLabelText('Idle'), { key: 'Escape' })
+    expect(close).toHaveBeenCalledOnce()
+    close.mockClear()
+    fireEvent.keyDown(screen.getByLabelText('Plain'), { key: 'Escape' })
+    expect(close).toHaveBeenCalledOnce()
+  })
+
   it('focuses page headings and emits retry and refresh callbacks', async () => {
     const retry = vi.fn()
     const refresh = vi.fn()

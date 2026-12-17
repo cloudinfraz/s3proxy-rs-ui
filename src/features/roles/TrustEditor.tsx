@@ -3,6 +3,7 @@ import type { Schema } from '../../api/control'
 import { ExactFinder } from '../find/exact-finder'
 import { lookupKeyInvalidText } from '../find/lookup-key'
 import { identityFinderProps, noIdentityText } from '../identities/identity-lookup'
+import IdentityTypeahead from '../identities/IdentityTypeahead'
 import { conditionOperators, emptyStatement, type TrustStatement } from './role-state'
 
 export default function TrustEditor({ account, statements, identities, change, addPrincipal }: {
@@ -21,6 +22,10 @@ export default function TrustEditor({ account, statements, identities, change, a
     <legend>Statement {index + 1}</legend>
     <div className="role-inline-fields"><label>Effect<select value={statement.effect} onChange={event => update(index, { effect: event.target.value as 'Allow' | 'Deny' })}><option>Allow</option><option>Deny</option></select></label><button type="button" className="icon-button danger" title="Remove statement" aria-label={`Remove statement ${index + 1}`} disabled={statements.length === 1} onClick={() => change(statements.filter((_, position) => position !== index))}><Trash2 size={16} /></button></div>
     <label>Credential principals<select multiple required size={Math.min(4, Math.max(2, identities.length + statement.principals.filter(principal => !pageValues.has(principal)).length))} aria-label={`Statement ${index + 1} principals`} value={statement.principals} onChange={event => update(index, { principals: Array.from(event.target.selectedOptions, option => option.value) })}>{statement.principals.filter(principal => !pageValues.has(principal)).map(principal => <option key={principal} value={principal}>{principal.startsWith(prefix) ? principal.slice(prefix.length) : principal}</option>)}{identities.map(identity => <option key={identity.credential_id} value={`arn:aws:iam::${account}:user/s3proxy/${identity.credential_id}`}>{identity.s3_access_key}{!identity.enabled ? ' (disabled)' : ''}</option>)}</select></label>
+    <IdentityTypeahead key={`typeahead:${statement.id}:${account}`} accessMode={null} labelSuffix={` (statement ${index + 1})`} selectedId="" disabled={!accountReady}
+      // The notice is read from the current statement on every render: it names today's number and vanishes when the principal is deselected.
+      noticeFor={identity => statement.principals.includes(`${prefix}${identity.credential_id}`) ? `Identity "${identity.s3_access_key}" added as a principal of statement ${index + 1}.` : null}
+      onChoose={identity => { addPrincipal(statement.id, `${prefix}${identity.credential_id}`) }} />
     <ExactFinder key={`${statement.id}:${account}`} inForm {...identityFinderProps} label={`Find principal by exact access key (statement ${index + 1})`} validate={value => accountReady && identityFinderProps.validate(value)} invalidText={accountReady ? lookupKeyInvalidText : 'Enter the 12-digit account ID first. The principal is built from it.'} onFound={({ accessKey, identity }) => {
       if (!identity) return noIdentityText
       // Owned by the statement's stable id: a result is written only to the statement that started the lookup, never to

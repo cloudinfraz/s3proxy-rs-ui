@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Eye, Pencil, Plus, Trash2 } from 'lucide-react'
 import { ApiError } from '../../api/client'
+import { isStaleCsrf, STALE_CSRF_MESSAGE } from '../../api/stale-csrf'
 import { controlQueries, type Schema } from '../../api/control'
 import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
@@ -44,6 +45,7 @@ export default function BackendsPage() {
 
   function failure(operation: string) {
     return (cause: unknown) => {
+      if (isStaleCsrf(cause)) return new Error(STALE_CSRF_MESSAGE)
       const detail = cause instanceof ApiError ? cause.message : operation
       return new Error(`${operation} failed${cause instanceof ApiError ? ` (HTTP ${cause.status}): ${detail}` : ''}`)
     }

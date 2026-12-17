@@ -1,3 +1,5 @@
+import { markStaleCsrf, STALE_CSRF_MESSAGE } from './stale-csrf'
+
 export type ApiErrorKind = 'response' | 'transport' | 'timeout' | 'invalid-response'
 
 export class ApiError extends Error {
@@ -106,8 +108,38 @@ async function readBoundedText(response: Response, maximumBytes = 16_384) {
   }
 }
 
-async function toApiError(response: Response) {
+// Strict: exactly what the backend serializes (S3ProxyError Display): content type application/xml and an Error root holding
+// only the unnamespaced elements Code and Message, each a single text node, with only formatting whitespace between nodes.
+// Code=AccessDenied and Message="Access denied: Invalid CSRF token". Any other structure follows the ordinary 403 path.
+const isWhitespace = (node: Node) => node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? '').trim() === ''
+function onlyText(element: Element) {
+  if (element.attributes.length > 0 || element.childNodes.length !== 1) return null
+  const [text] = Array.from(element.childNodes)
+  return text.nodeType === Node.TEXT_NODE ? text.nodeValue : null
+}
+function isStaleCsrfRefusal(response: Response, body: string) {
+  const mediaType = (response.headers.get('content-type') ?? '').trim().toLowerCase()
+  if (response.status !== 403 || mediaType !== 'application/xml' || typeof DOMParser === 'undefined') return false
+  const document = new DOMParser().parseFromString(body, 'application/xml')
+  if (document.getElementsByTagName('parsererror').length > 0) return false
+  const root = document.documentElement
+  if (!root || root.localName !== 'Error' || root.namespaceURI !== null || root.attributes.length > 0) return false
+  // No doctype, comment or processing instruction around the root.
+  if (Array.from(document.childNodes).some(node => node !== root)) return false
+  const fields = new Map<string, string | null>()
+  for (const node of Array.from(root.childNodes)) {
+    if (isWhitespace(node)) continue
+    if (node.nodeType !== Node.ELEMENT_NODE) return false
+    const element = node as Element
+    if (element.namespaceURI !== null || !['Code', 'Message'].includes(element.localName) || fields.has(element.localName)) return false
+    fields.set(element.localName, onlyText(element))
+  }
+  return fields.size === 2 && fields.get('Code') === 'AccessDenied' && fields.get('Message') === 'Access denied: Invalid CSRF token'
+}
+
+async function toApiError(response: Response, mutating: boolean) {
   const body = await readBoundedText(response).catch(() => '')
+  if (mutating && isStaleCsrfRefusal(response, body)) return markStaleCsrf(new ApiError(403, STALE_CSRF_MESSAGE, 'AccessDenied'))
   const code = safeErrorCode(response, body)
   const message = statusMessages[response.status] ?? `The request failed (HTTP ${response.status}).`
   return new ApiError(response.status, message, code)
@@ -221,7 +253,7 @@ export async function requestTransport(path: string, init: RequestInit = {}, bud
       throw interceptApiError(new ApiError(0, 'The control service could not be reached. Retry the request.', null, 'transport'), context)
     })
     if (!response.ok) {
-      const error = await toApiError(response)
+      const error = await toApiError(response, mutating)
       if (response.status === 403 && path !== '/admin/session' && path !== '/admin/session/login') {
         protectedForbiddenHandler?.()
       }

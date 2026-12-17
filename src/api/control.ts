@@ -3,6 +3,7 @@ import type { components } from './schema'
 import { controlKeys } from './query-keys'
 import { auditLimit } from './parameters'
 import { invokeOperation } from './operations'
+import { ApiError } from './client'
 
 export type Schema = components['schemas']
 
@@ -19,16 +20,22 @@ export function arrayRows<Row>(response: Row[]): Row[] {
 }
 
 export const identityPageSize = 100
+export type IdentityPrefix = { param: 's3_access_key_prefix' | 'azure_account_prefix'; term: string }
 export const backendOptionPageSize = 100
 const readinessPageSize = 20
 
 export const controlQueries = {
-  /** `mappingState` is the "Unmapped virtual only" cleanup filter (US6); it is sent only when set, so every other caller's request is unchanged. */
-  identityPage: (afterId: string | null, accessMode: 'direct' | 'virtual' | null, mappingState: 'unmapped_virtual' | null = null) => queryOptions({
-    queryKey: controlKeys.identityPage(afterId, accessMode, mappingState),
+  /**
+   * `mappingState` is the "Unmapped virtual only" cleanup filter (US6); `prefix` is the search by access key or Azure account (009 US5,
+   * one declared parameter, never both). Each is sent only when set, so every other caller's request is unchanged.
+   */
+  identityPage: (afterId: string | null, accessMode: 'direct' | 'virtual' | null, mappingState: 'unmapped_virtual' | null = null, prefix: IdentityPrefix | null = null) => queryOptions({
+    queryKey: controlKeys.identityPage(afterId, accessMode, mappingState, prefix),
+    // A rejected term (400) or a vanished cursor (409) answers the same again: no automatic second request for a search, and no background one on focus or reconnect (009 FR-182).
+    ...(prefix && { refetchOnWindowFocus: false, refetchOnReconnect: false, retry: (failures: number, error: Error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && failures < 1 }),
     queryFn: async ({ signal }) => {
       const query = { limit: identityPageSize, after_id: afterId ?? undefined, access_mode: accessMode ?? undefined }
-      const response = await invokeOperation('listIdentityProjectionPage', { parameters: { query: mappingState ? { ...query, mapping_state: mappingState } : query }, signal })
+      const response = await invokeOperation('listIdentityProjectionPage', { parameters: { query: { ...query, ...(mappingState && { mapping_state: mappingState }), ...(prefix && { [prefix.param]: prefix.term }) } }, signal })
       if (!Array.isArray(response.items) || response.items.length > identityPageSize || !(response.next_after_id === null || typeof response.next_after_id === 'string')) throw new Error('Invalid identity page response')
       return response
     },

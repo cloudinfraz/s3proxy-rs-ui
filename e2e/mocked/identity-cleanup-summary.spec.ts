@@ -164,3 +164,130 @@ test('FR-069: leaving the page while the reviews are loading sends no delete (id
   expect(log.slice().sort()).toEqual(['GET summary-01', 'GET summary-02', 'GET summary-03'])
   state.verify()
 })
+
+// T015 (#242): search S3 identities by access key or Azure account prefix, in a real browser with the real request serialization
+// and response validation. Synthetic data only.
+const names = (params: URLSearchParams) => [...params.keys()].sort()
+async function mockSearch(page: Page, script: { search?: (params: URLSearchParams) => { status?: number; json: unknown } } = {}) {
+  const state = await mockIdentities(page, [row(1), row(2), row(3, 2)])
+  const lists: URLSearchParams[] = []
+  const deletes: string[] = []
+  await page.route('**/admin/ui/identities/*/deletion-review', route => route.fulfill({ json: reviewFor(new URL(route.request().url()).pathname.split('/').at(-2)!) }))
+  await page.route('**/admin/ui/identities/*', route => {
+    if (new URL(route.request().url()).pathname.endsWith('/cleanup-summary')) return route.fulfill({ json: { unmapped_virtual_count: 8, truncated: false, count_limit: 10000, evaluated_at: '2026-12-16T10:00:00Z' } satisfies components['schemas']['AdminIdentityCleanupSummary'] })
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    deletes.push(new URL(route.request().url()).pathname.split('/').at(-1)!)
+    return route.fulfill({ status: 204 })
+  })
+  await page.route('**/admin/ui/identity-pages?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    lists.push(params)
+    if (params.has('s3_access_key_prefix') || params.has('azure_account_prefix')) {
+      const answer = script.search?.(params) ?? { json: { items: [row(11), row(12)], next_after_id: null, default_page_size: 100, max_page_size: 200 } }
+      return route.fulfill({ status: answer.status ?? 200, json: answer.json })
+    }
+    return route.fulfill({ json: { items: [row(1), row(2), row(3, 2)], next_after_id: null, default_page_size: 100, max_page_size: 200 } })
+  })
+  return { ...state, lists, deletes }
+}
+
+test('US5-5/6: typing sends one prefix request with the exact query, the label names term and order, clearing restores the normal list', async ({ page }) => {
+  const state = await mockSearch(page)
+  await page.goto('/admin/ui/credentials')
+  await expect(page.getByText('summary-01', { exact: true }).first()).toBeVisible()
+  const search = page.getByRole('textbox', { name: 'Search identities' })
+  await search.pressSequentially('SUM', { delay: 40 })
+  await expect(page.getByText('summary-11', { exact: true }).first()).toBeVisible()
+  const sent = state.lists.filter(params => params.has('s3_access_key_prefix'))
+  expect(sent).toHaveLength(1)
+  expect(names(sent[0])).toEqual(['limit', 's3_access_key_prefix'])
+  expect(sent[0].get('s3_access_key_prefix')).toBe('SUM')
+  const status = page.locator('.identity-search-status')
+  await expect(status).toContainText('Identities whose access key starts with "SUM", ordered by access key (stored upper case), then id')
+  await expect(status).toHaveAttribute('aria-live', 'polite')
+  await page.getByLabel('Search by').selectOption('azure_account')
+  await expect(status).toContainText('Identities whose Azure account starts with "SUM"')
+  expect(names(state.lists.at(-1)!)).toEqual(['azure_account_prefix', 'limit'])
+  await search.press('Escape')
+  await expect(search).toHaveValue('')
+  await expect(page.getByText('summary-03', { exact: true }).first()).toBeVisible()
+  // The normal first page is still fresh in the query cache: clearing shows it without any further list request (and never a search one).
+  expect(names(state.lists[0])).toEqual(['limit'])
+  expect(state.lists).toHaveLength(3)
+  await expect(status).toHaveText('')
+  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage), search: location.search }))).toEqual({ local: [], session: [], search: '' })
+  state.verify()
+})
+
+test('US5-5: a search keeps the cleanup selection, composes with the Direct and Unmapped views, and a run deletes exactly the selected ids', async ({ page }) => {
+  const state = await mockSearch(page)
+  await page.goto('/admin/ui/credentials')
+  await page.getByRole('checkbox', { name: 'Select summary-01 for cleanup' }).check()
+  const search = page.getByRole('textbox', { name: 'Search identities' })
+  await search.fill('SUM')
+  await search.press('Enter')
+  await expect(page.getByText('summary-11', { exact: true }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete selected (1)' })).toBeVisible()
+  await page.getByRole('checkbox', { name: 'Select summary-12 for cleanup' }).check()
+  await page.locator('.identity-view-filter select').selectOption('unmapped')
+  // A view change is a scope change: the selection is cleared, as before, and the term composes with the view.
+  await expect(page.getByRole('button', { name: 'Delete selected (0)' })).toBeVisible()
+  const unmappedSearches = () => state.lists.filter(params => params.get('mapping_state') === 'unmapped_virtual' && params.has('s3_access_key_prefix'))
+  await expect.poll(() => unmappedSearches().length).toBeGreaterThan(0)
+  expect(names(unmappedSearches()[0])).toEqual(['limit', 'mapping_state', 's3_access_key_prefix'])
+  await page.locator('.identity-view-filter select').selectOption('direct')
+  await expect.poll(() => state.lists.some(params => params.get('access_mode') === 'direct' && params.get('s3_access_key_prefix') === 'SUM')).toBe(true)
+  await page.locator('.identity-view-filter select').selectOption('all')
+  await page.getByRole('checkbox', { name: 'Select summary-11 for cleanup' }).check()
+  await search.press('Escape')
+  await page.getByRole('checkbox', { name: 'Select summary-01 for cleanup' }).check()
+  await page.getByRole('button', { name: 'Delete selected (2)' }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Delete obsolete identities' })
+  await expect(dialog.getByRole('button', { name: 'Delete 2 identities' })).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Delete 2 identities' }).click()
+  await expect(page.getByText('2 deleted, 0 failed, 0 need verification.')).toBeVisible()
+  // Exactly the two selected ids, in selection order: the one found by the search first, then the one from the normal list.
+  expect(state.deletes).toEqual([row(11).credential_id, row(1).credential_id])
+  state.verify()
+})
+
+test('US5-7: a 400 shows the search error and never an unfiltered list; US5 409: a vanished cursor restarts at page 1 with a message', async ({ page }) => {
+  let rejected = true
+  const state = await mockSearch(page, { search: params => params.get('after_id')
+    ? { status: 409, json: { code: 'Conflict', message: 'The resource changed.' } }
+    : rejected ? { status: 400, json: { code: 'InvalidArgument', message: 'bad prefix' } }
+      : { json: { items: [row(21)], next_after_id: '00000000-0000-4000-8000-000000000221', default_page_size: 100, max_page_size: 200 } } })
+  await page.goto('/admin/ui/credentials')
+  const search = page.getByRole('textbox', { name: 'Search identities' })
+  await search.fill('SUM')
+  await search.press('Enter')
+  await expect(page.locator('.identity-search-status')).toContainText('The search for "SUM" failed')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByText('summary-01', { exact: true })).toHaveCount(0)
+  rejected = false
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByText('summary-21', { exact: true }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Next identity page' }).click()
+  await expect(page.locator('.identity-search-status')).toContainText('The list changed while paging, so the search restarted from page 1.')
+  await expect(page.getByText('Page 1', { exact: true })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  state.verify()
+})
+
+test('WCAG 2.2: the search controls meet target size (2.5.8), are not obscured (2.4.11) and fit the viewport', async ({ page }) => {
+  const state = await mockSearch(page)
+  await page.goto('/admin/ui/credentials')
+  const search = page.getByRole('textbox', { name: 'Search identities' })
+  await search.fill('SUM')
+  const controls = [page.getByLabel('Search by'), search, page.getByRole('button', { name: 'Clear search' })]
+  for (const control of controls) {
+    await control.scrollIntoViewIfNeeded()
+    await control.focus()
+    const box = await control.boundingBox()
+    expect(box!.width).toBeGreaterThanOrEqual(24)
+    expect(box!.height).toBeGreaterThanOrEqual(24)
+    expect(await control.evaluate(element => { const rect = element.getBoundingClientRect(); const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2); return hit === element || element.contains(hit) })).toBe(true)
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  state.verify()
+})
