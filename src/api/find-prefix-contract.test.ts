@@ -6,6 +6,7 @@ import { isRoleSearchTerm, roleNameSearchDeclared, roleSearchMaxLength } from '.
 import { isMappingSearchTerm, mappingSearchDeclared, mappingSearchMaxLength } from '../features/buckets/mapping-search'
 import { bucketPolicySearchDeclared, bucketSearchMaxLength, isBucketSearchTerm } from '../features/policies/bucket-policy-search'
 import { backendSearchDeclared, backendSearchMaxLength, isBackendSearchTerm } from '../features/backends/backend-search'
+import { POLICY_PICKER_LIMIT, policyPickerSearchDeclared } from '../features/policies/policy-picker-search'
 import { isPolicySearchTerm, policyNameSearchDeclared, policySearchMaxLength } from '../features/policies/policy-search'
 
 // Contract-only re-pin to the served document 01ee843f (backend spec 091 phase 2, PR 554; merge 86aea83f, validated build 7fe0277).
@@ -112,7 +113,8 @@ const IDENTITY_PREFIXES = /\b(?:s3_access_key_prefix|azure_account_prefix)\b/
 const BUCKET_PREFIX = /\bbucket_prefix\b/
 const ROLE_PREFIX = /\brole_name_prefix\b/
 const VIRTUAL_BUCKET_PREFIX = /\bvirtual_bucket_name_prefix\b/
-export const NAME_PREFIX_SENDERS = ['src/features/policies/ManagedPolicies.tsx']
+// T014 #241: the policy picker typeahead sends name_prefix from one file (listAdminPolicies for identity attach, listRolePolicyOptions for role attach).
+export const NAME_PREFIX_SENDERS = ['src/features/policies/ManagedPolicies.tsx', 'src/features/policies/policy-picker-search.ts']
 export const BACKEND_NAME_PREFIX_SENDERS = ['src/features/backends/backend-selector.tsx'] // T022 #249: the backend picker's search page (listBackendOptions); its dialogs and finder never name the parameter
 export const VIRTUAL_BUCKET_PREFIX_SENDERS = ['src/features/buckets/VirtualMappingsPage.tsx']
 export const ROLE_PREFIX_SENDERS = ['src/features/roles/use-role-list.ts'] // T019 #246: the one hook behind the IAM roles page and the Temporary credentials role list (their synthetic backends are test files)
@@ -290,13 +292,35 @@ it('name_prefix on listBackendOptions is authorized only at the backend picker s
   expect(prefixSenders([{ path: NAME_PREFIX_SENDERS[0], source }], { ...allowed, name: [] })).toEqual([NAME_PREFIX_SENDERS[0]])
 })
 
-it('name_prefix is sent only together with its own operation id at each send point (T022 #249)', () => {
-  for (const file of sourceFiles(join(process.cwd(), 'src')).filter(item => isProduction(item.path) && NAME_PREFIX.test(item.source))) {
-    const operationId = file.path === BACKEND_NAME_PREFIX_SENDERS[0] ? 'listBackendOptions' : 'listAdminPolicies'
-    expect(file.source, file.path).toContain(`'${operationId}'`)
-    const calls = file.source.match(/invokeOperation\('(\w+)'/g) ?? []
-    expect(calls.filter(call => file.source.split(call)[1]?.slice(0, 400).includes('name_prefix') && !call.includes(operationId)), file.path).toEqual([])
+/** Every `invokeOperation('id', ...)` call of a source with its balanced argument text. */
+function invocations(source: string) {
+  return [...source.matchAll(/invokeOperation\('(\w+)'/g)].map(match => {
+    let depth = 0, end = match.index! + match[0].length
+    for (let i = end; i < source.length; i += 1) { if (source[i] === '(') depth += 1; else if (source[i] === ')') { if (depth === 0) { end = i; break } depth -= 1 } }
+    return { id: match[1], args: source.slice(match.index, end) }
+  })
+}
+/** The operations a source sends `name_prefix` with: the call's own arguments, or a `query` variable declared with it (a shared variable counts for each call that passes it). */
+function namePrefixOperations(source: string) {
+  const variables = [...source.matchAll(/(?:const|let)\s+(\w+)\s*=\s*\{[^\n]*\bname_prefix\b/g)].map(match => match[1])
+  return [...new Set(invocations(source).filter(call => NAME_PREFIX.test(call.args) || variables.some(name => new RegExp(`\\b${name}\\b`).test(call.args))).map(call => call.id))].sort()
+}
+
+it('name_prefix is sent only by the actual calls of each send point: Managed policies listAdminPolicies, policy pickers both policy operations, backend picker listBackendOptions (T022 #249, T014 #241)', () => {
+  const expected: Record<string, string[]> = {
+    'src/features/policies/ManagedPolicies.tsx': ['listAdminPolicies'],
+    'src/features/policies/policy-picker-search.ts': ['listAdminPolicies', 'listRolePolicyOptions'],
+    [BACKEND_NAME_PREFIX_SENDERS[0]]: ['listBackendOptions'],
   }
+  const senders = sourceFiles(join(process.cwd(), 'src')).filter(item => isProduction(item.path) && NAME_PREFIX.test(item.source))
+  expect(senders.map(file => file.path).sort()).toEqual(Object.keys(expected).sort())
+  for (const file of senders) expect(namePrefixOperations(file.source), file.path).toEqual(expected[file.path])
+})
+
+it('the name_prefix operation check sees a shared query variable and an inline one (guard blind spot of the character-window check)', () => {
+  const shared = "const query = { limit: 1, name_prefix: term }\nawait invokeOperation('listAdminPolicies', { parameters: { query } })\nawait invokeOperation('listRolePolicyOptions', { parameters: { query } })\nawait invokeOperation('listIdentityProjectionPage', { parameters: { query: { limit: 1 } } })"
+  expect(namePrefixOperations(shared)).toEqual(['listAdminPolicies', 'listRolePolicyOptions'])
+  expect(namePrefixOperations("await invokeOperation('listBackendOptions', { parameters: { query: { name_prefix: term } } })")).toEqual(['listBackendOptions'])
 })
 
 it('the backend name search is declared exactly as the UI sends it (T022 #249)', () => {
@@ -305,4 +329,17 @@ it('the backend name search is declared exactly as the UI sends it (T022 #249)',
   expect(declared?.schema).toMatchObject({ type: 'string', minLength: 1, maxLength: backendSearchMaxLength, pattern: '^[A-Za-z0-9_-]{1,255}$' })
   expect(declared?.required).toBe(false)
   for (const sample of ['a', 'A_b-1', 'a'.repeat(255), '', 'a b', 'a.b', 'a/b', 'é', 'a'.repeat(256)]) expect(isBackendSearchTerm(sample), sample).toBe(new RegExp(declared!.schema.pattern).test(sample))
+})
+
+it('policyPickerSearchDeclared equals the pinned contract and the picker limit fits both operations (T014 #241, US5-8)', () => {
+  const declared = ['listAdminPolicies', 'listRolePolicyOptions'].every(id => param(id, 'name_prefix') !== undefined && (param(id, 'limit')?.schema.maximum as number) >= POLICY_PICKER_LIMIT)
+  expect(policyPickerSearchDeclared).toBe(declared)
+})
+
+it('guard authorizes the picker send point for name_prefix only (T014 #241)', () => {
+  const picker = 'src/features/policies/policy-picker-search.ts'
+  const allowed = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS }
+  expect(prefixSenders([{ path: picker, source: '{ name_prefix: term }' }], allowed)).toEqual([])
+  expect(prefixSenders([{ path: picker, source: '{ s3_access_key_prefix: term }' }, { path: 'src/features/policies/PolicyTypeahead.tsx', source: '{ name_prefix: term }' }, { path: 'src/features/roles/RoleForm.tsx', source: '{ name_prefix: term }' }], allowed))
+    .toEqual([picker, 'src/features/policies/PolicyTypeahead.tsx', 'src/features/roles/RoleForm.tsx'])
 })

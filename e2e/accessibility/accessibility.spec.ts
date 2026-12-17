@@ -247,6 +247,92 @@ test('identity-attach policy finder and option paging text are accessible', asyn
   verifyRequests()
 })
 
+test('identity-attach policy typeahead combobox, popup and messages are accessible (T014)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const fixtureId = '00000000-0000-4000-8000-000000000001'
+  const policy = { id: fixtureId, name: 'fixture-policy', description: null, revision: 0, built_in: false, deletable: true, credential_attachment_count: 0, role_attachment_count: 0, updated_at: '2026-09-05T00:00:00Z' } satisfies components['schemas']['AdminPolicySummary']
+  await page.route(`**/admin/ui/identities/${fixtureId}/policies?*`, route => route.fulfill({ json: {
+    credential_id: fixtureId, credential_revision: 1, items: [], next_after_id: null, impact_token: 'a'.repeat(64), default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['AdminIdentityPolicyPage'] }))
+  await page.route(url => url.pathname === '/admin/ui/policies' && url.searchParams.has('name_prefix'), route => {
+    const prefix = new URL(route.request().url()).searchParams.get('name_prefix')
+    if (prefix === 'bad') return route.fulfill({ status: 400, json: { code: 'InvalidRequest', message: 'The request is invalid' } })
+    return route.fulfill({ json: { items: prefix === 'none' ? [] : [policy], next_after_id: prefix === 'many' ? fixtureId : null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] })
+  })
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  await page.getByRole('tab', { name: 'Identity attachments' }).click()
+  const region = page.getByRole('region', { name: 'Identity attachments' })
+  await region.getByRole('combobox').first().selectOption(fixtureId)
+  const field = region.getByRole('combobox', { name: 'Search policies by name' })
+  await field.focus()
+  await expectFocusVisibleAndTargetSize(field)
+  await field.fill('fixture')
+  await expect(region.getByRole('listbox')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await expect(field).toHaveAttribute('aria-activedescendant', /.+/)
+  await expectNoBlockingViolations(page)
+  await field.fill('many')
+  await expect(region.getByText('More than 50 policies start with "many". Type more characters.').first()).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await field.fill('none')
+  await expect(region.locator('.search-combobox-status')).toContainText('No policy name starts with "none".')
+  await expectNoBlockingViolations(page)
+  await field.fill('bad')
+  await expect(region.locator('.search-combobox-status')).toContainText('Search failed.')
+  await expectNoBlockingViolations(page)
+  await field.fill('fixture')
+  await expect(region.getByRole('listbox')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(region.locator('.search-combobox-status')).toContainText('Policy "fixture-policy" selected.')
+  await expect(field).toBeFocused()
+  await expectFocusVisibleAndTargetSize(field)
+  await expectNoBlockingViolations(page)
+  verifyRequests()
+})
+
+test('role attach dialog policy typeahead is accessible: open popup, search error, selected choice (T014)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const id = '00000000-0000-4000-8000-000000000002'
+  const stamp = '2026-09-06T00:00:00Z'
+  const limits = { min_duration_seconds: 3600, max_duration_seconds: 43200, max_retirement_batch: 1000, retained_count_cap: 1000, default_page_size: 100, max_page_size: 200 } as const
+  const role = { id, role_id: 'AROA0000000000000001', account_id: '123456789012', role_path: '/', role_name: 'Reports', role_arn: 'arn:aws:iam::123456789012:role/Reports', resource_credential_id: id, max_session_duration_seconds: 3600, enabled: true, lifecycle_revision: 0, trust_revision: 0, attachment_revision: 0, created_at: stamp, updated_at: stamp } satisfies components['schemas']['AdminIamRole']
+  const detail = { role, trust: { statements: [] }, policies: [], impact_token: '1'.padStart(64, '0'), limits, retained_sessions: { count: 0, truncated: false, deletion_eligible: false } } satisfies components['schemas']['AdminIamRoleDetail']
+  await page.route(url => url.pathname === '/admin/ui/roles', route => route.fulfill({ json: { items: [role], next_after_id: null, limits } satisfies components['schemas']['AdminIamRolePage'] }))
+  await page.route(url => url.pathname === `/admin/ui/roles/${id}`, route => route.fulfill({ json: detail }))
+  await page.route(url => url.pathname === '/admin/ui/role-policies', route => {
+    const prefix = new URL(route.request().url()).searchParams.get('name_prefix')
+    if (prefix === 'bad') return route.fulfill({ status: 400, json: { code: 'InvalidRequest', message: 'The request is invalid' } })
+    return route.fulfill({ json: { items: [{ id, name: 'ReadReports', revision: 7 }], next_after_id: null } satisfies components['schemas']['AdminIamRolePolicyPage'] })
+  })
+  await page.goto('/admin/ui/iam-roles')
+  await page.getByRole('button', { name: 'View Reports', exact: true }).click()
+  await page.getByRole('button', { name: 'Actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Attach policy', exact: true }).click()
+  const dialog = page.getByRole('dialog').filter({ hasNot: page.getByRole('region', { name: 'Role details' }) })
+  const field = dialog.getByRole('combobox', { name: 'Search policies by name' })
+  await field.focus()
+  await expectFocusVisibleAndTargetSize(field)
+  await field.fill('Read')
+  await expect(dialog.getByRole('listbox')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await expect(field).toHaveAttribute('aria-activedescendant', /.+/)
+  await expectNoBlockingViolations(page)
+  await field.fill('bad')
+  await expect(dialog.locator('.search-combobox-status')).toContainText('Search failed.')
+  await expect(dialog.getByRole('listbox')).toHaveCount(0)
+  await expectNoBlockingViolations(page)
+  await field.fill('Read')
+  await expect(dialog.getByRole('listbox')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(dialog.locator('.search-combobox-status')).toContainText('Policy "ReadReports" selected.')
+  await expect(field).toBeFocused()
+  await expectNoBlockingViolations(page)
+  verifyRequests()
+})
+
 test('complete-list filters on Azure backends and Admin keys are accessible', async ({ page }) => {
   const verifyRequests = await mockControlApi(page)
   await page.goto('/admin/ui/')

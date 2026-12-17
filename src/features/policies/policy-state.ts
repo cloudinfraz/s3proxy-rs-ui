@@ -3,6 +3,8 @@ import { isUneditedLegacyDescription } from './policy-limits'
 
 export type PolicyDetail = Schema['AdminPolicyDetail']
 export type PolicySummary = Schema['AdminPolicySummary']
+/** What an attach needs from a chosen policy; a picker match carries no more. */
+export type PolicyChoice = Pick<PolicySummary, 'id' | 'name' | 'revision'>
 export type PolicyScope = Schema['AdminBucketPolicyScope']
 export type BucketPolicyDetail = Schema['AdminBucketPolicyDetail']
 export type IdentityPolicyDetail = Schema['AdminIdentityPolicyDetail']
@@ -69,7 +71,7 @@ export function deletePolicyRequest(detail: PolicyDetail): Schema['ReviewPolicyD
   return { expected_impact_token: detail.impact_token }
 }
 
-export function identityPolicyRequest(detail: IdentityPolicyReview, policy: PolicySummary | IdentityPolicyAttachment): Schema['ReviewCredentialPolicyRequest'] {
+export function identityPolicyRequest(detail: IdentityPolicyReview, policy: PolicyChoice | IdentityPolicyAttachment): Schema['ReviewCredentialPolicyRequest'] {
   const policyId = 'id' in policy ? policy.id : policy.policy_id
   const revision = 'revision' in policy ? policy.revision : policy.policy_revision
   return {

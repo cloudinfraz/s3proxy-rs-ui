@@ -77,9 +77,9 @@ describe('shared control interactions', () => {
     expect(close).toHaveBeenCalledOnce()
   })
 
-  it('Escape inside an open combobox or one with text belongs to the combobox: it does not dismiss the dialog (009 T022); any other Escape still does', () => {
+  it('Escape in a field marked data-keeps-escape (a combobox with an open popup or text) belongs to the field: it does not dismiss the dialog (009 T022); any other Escape still does', () => {
     const close = vi.fn()
-    render(<Modal title="Pick" description="Search" onClose={close}><input role="combobox" aria-label="Search" aria-expanded="true" defaultValue="" /><input role="combobox" aria-label="Typed" aria-expanded="false" defaultValue="abc" /><input role="combobox" aria-label="Idle" aria-expanded="false" defaultValue="" /><input aria-label="Plain" defaultValue="abc" /></Modal>)
+    render(<Modal title="Pick" description="Search" onClose={close}><input role="combobox" aria-label="Search" data-keeps-escape="true" defaultValue="" /><input role="combobox" aria-label="Typed" data-keeps-escape="true" defaultValue="abc" /><input role="combobox" aria-label="Idle" defaultValue="" /><input aria-label="Plain" defaultValue="abc" /></Modal>)
     fireEvent.keyDown(screen.getByLabelText('Search'), { key: 'Escape' })
     fireEvent.keyDown(screen.getByLabelText('Typed'), { key: 'Escape' })
     expect(close).not.toHaveBeenCalled()
