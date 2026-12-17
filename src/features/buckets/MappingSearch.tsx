@@ -1,10 +1,12 @@
-import { useId, useRef, type KeyboardEvent } from 'react'
+import { useId, useRef, type KeyboardEvent, type RefObject } from 'react'
 import { Search, X } from 'lucide-react'
 import { mappingSearchLabel, mappingSearchMaxLength, mappingSearchRule } from './mapping-search'
 import '../find/find.css'
 
 type Props = {
   value: string
+  /** The field, so a dialog whose opener row disappeared can return focus here. */
+  inputRef?: RefObject<HTMLInputElement | null>
   onChange: (value: string) => void
   /** Enter: commit the term now. */
   onSubmit: () => void
@@ -18,10 +20,11 @@ type Props = {
  * The search field of Bucket routing. Presentation only: the term state is `useCommittedTerm` and the
  * request is the page's own query. Enter commits at once (IME composition keeps its Enter); Escape clears.
  */
-export function MappingSearch({ value, onChange, onSubmit, onClear, invalid, status }: Props) {
+export function MappingSearch({ inputRef, value, onChange, onSubmit, onClear, invalid, status }: Props) {
   const inputId = useId()
   const ruleId = useId()
-  const input = useRef<HTMLInputElement>(null)
+  const own = useRef<HTMLInputElement>(null)
+  const input = inputRef ?? own
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Enter') { event.preventDefault(); onSubmit() }

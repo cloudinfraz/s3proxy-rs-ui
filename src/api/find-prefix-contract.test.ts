@@ -234,3 +234,10 @@ it('the bucket routing search is declared exactly as the UI sends it (T020 #247)
   expect((operation('listVirtualMappings').parameters as Json[]).map(item => item.name).sort()).toEqual(['after_id', 'limit', 'virtual_bucket_name_prefix'])
   for (const sample of ['a', 'A-b-1', 'a'.repeat(63), '', 'a b', 'a_b', 'a.b', 'é', 'a'.repeat(64)]) expect(isMappingSearchTerm(sample), sample).toBe(new RegExp(declared!.schema.pattern).test(sample))
 })
+
+it('the virtual bucket prefix is sent only together with its own operation id (T020 P3)', () => {
+  for (const file of sourceFiles(join(process.cwd(), 'src')).filter(item => isProduction(item.path) && VIRTUAL_BUCKET_PREFIX.test(item.source))) {
+    expect(file.source, file.path).toContain("'listVirtualMappings'")
+    expect(file.source.match(/invokeOperation\('(\w+)'/g)?.filter(call => !call.includes('listVirtualMappings') && file.source.split(call)[1]?.slice(0, 200).includes('virtual_bucket_name_prefix')), file.path).toEqual([])
+  }
+})

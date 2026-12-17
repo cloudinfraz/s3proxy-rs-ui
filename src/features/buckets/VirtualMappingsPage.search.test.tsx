@@ -2,7 +2,7 @@
 // T020 (#247, 009 US6-1): "Search bucket routing by virtual bucket name". Rendered page, real React Query, real typing,
 // request log of every invokeOperation call with the EXACT query. API mocked only at invokeOperation. Synthetic data only.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ApiError } from '../../api/client'
@@ -65,11 +65,12 @@ function install(custom?: typeof handler) {
     }
     if (op === 'listIdentityProjectionPage') return envelope([], null) as never
     if (op === 'listBackendOptions') return envelope([], null) as never
+    if (op === 'getVirtualMapping') { const found = catalog().find(item => item.id === input?.parameters?.path?.id)!; return { ...found, credential_default_backend_id: null, impact_token: 'impact-token' } as never }
     if (op === 'getCapabilities') return capabilities as never
     throw new Error(`unexpected request ${op}`)
   })
 }
-const renderPage = (staleTime = 0) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } })}><MemoryRouter><VirtualMappingsPage /></MemoryRouter></QueryClientProvider>)
+const renderPage = (staleTime = 0, extra: Record<string, unknown> = {}) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime, ...extra } } })}><MemoryRouter><VirtualMappingsPage /></MemoryRouter></QueryClientProvider>)
 const wire = (query?: ListQuery) => Object.fromEntries(Object.entries(query ?? {}).filter(([, value]) => value !== undefined))
 const lists = () => calls.filter(call => call.op === 'listVirtualMappings').map(call => wire(call.query))
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -332,5 +333,61 @@ describe('409 for a vanished cursor (search only)', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('conflicts')
     expect(screen.getByText('Page 2')).toBeTruthy()
     expect(screen.queryByText(/changed while you were paging/i)).toBeNull()
+  })
+})
+
+describe('review round 1: focus and background requests', () => {
+  it('P2-1: a detail dialog stays open when a new search removes its row, and closing it puts focus on the search field', async () => {
+    install()
+    renderPage()
+    await screen.findByRole('button', { name: 'View archive' })
+    screen.getByRole('button', { name: 'View archive' }).focus()
+    fireEvent.click(screen.getByRole('button', { name: 'View archive' }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('m-001')
+    type('photos')
+    enter()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'View archive' })).toBeNull())
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(within(screen.getByRole('dialog')).getByText('m-001')).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(field()))
+  })
+  it('P2-1: with the opener still present, focus returns to it as before', async () => {
+    install()
+    renderPage()
+    const opener = await screen.findByRole('button', { name: 'View archive' })
+    opener.focus()
+    fireEvent.click(opener)
+    await screen.findByRole('dialog')
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(opener))
+  })
+  it('P2-2: returning to the tab does not re-send the current search page (FR-182); without a search the app default refresh stays', async () => {
+    install()
+    renderPage(0, { refetchOnWindowFocus: 'always', refetchOnReconnect: true })
+    await screen.findByRole('button', { name: 'View archive' })
+    const comeBack = async () => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      window.dispatchEvent(new Event('visibilitychange'))
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      window.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('online'))
+      await wait(150)
+    }
+    await comeBack()
+    expect(lists()).toStrictEqual([{ limit: 100 }, { limit: 100 }])
+    type('photos')
+    enter()
+    await listed()
+    const before = lists().length
+    await comeBack()
+    expect(lists()).toHaveLength(before)
+    // Explicit Refresh still re-reads the search page.
+    fireEvent.click(screen.getByRole('button', { name: /Refresh/ }))
+    await waitFor(() => expect(lists()).toHaveLength(before + 1))
+    expect(lists().at(-1)).toStrictEqual({ limit: 100, virtual_bucket_name_prefix: 'photos' })
   })
 })

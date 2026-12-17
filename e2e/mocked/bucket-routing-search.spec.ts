@@ -88,3 +88,25 @@ test('T020 US6-1: an invalid term sends nothing, no match is said politely, a va
   expect(state.lists().map(request => `${request.query.get('virtual_bucket_name_prefix')}|${request.query.get('after_id')}`)).toEqual(['null|null', 'zzz|null', 'logs|null', `logs|${rows[99].id}`, 'logs|null'])
   state.verify()
 })
+
+test('T020 review: a new search that removes the opener row keeps the dialog open and focus returns to the search field', async ({ page }) => {
+  const state = await fixture(page)
+  // A controlled clock keeps "typed, then opened before the idle time ends" deterministic on a loaded machine.
+  await page.clock.install()
+  await page.goto('/admin/ui/')
+  await navigateTo(page, 'Bucket routing')
+  await page.route(`**/admin/ui/virtual-buckets/${rows.at(-1)!.id}`, route => route.fulfill({ json: { ...rows.at(-1)!, credential_default_backend_id: null, impact_token: 'a'.repeat(64) } satisfies components['schemas']['AdminVirtualMapping'] }))
+  const opener = page.getByRole('button', { name: 'View photos' })
+  const field = page.getByLabel('Search bucket routing by virtual bucket name')
+  // The term is typed and the dialog opened before the 300 ms idle time ends, so the commit lands while the dialog is open.
+  await field.fill('logs')
+  await opener.click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.clock.runFor(400)
+  await expect(opener).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(field).toBeFocused()
+  state.verify()
+})
