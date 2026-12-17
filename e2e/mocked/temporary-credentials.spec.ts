@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { components } from '../../src/api/schema'
 import { capabilities as baseCapabilities, mockControlApi } from './control-fixtures'
 
@@ -147,28 +147,60 @@ test('UI074-03 does not collect, persist, request, or render credential values',
   fixture.verify()
 })
 
-test('a focused role search field does not move when the runtime capabilities arrive above it', async ({ page }) => {
-  const fixture = await temporaryCredentialsFixture(page)
-  fixture.setCapabilities({
-    sts_enabled: true, iam_assume_role_enabled: true, iam_account_configured: true,
-    assume_role_ready: true, public_sts_endpoint: 'https://control.example.test/sts',
-    public_s3_endpoint: 'https://data.example.test',
-  })
-  const release = fixture.holdRequests()
-  await page.goto('/admin/ui/temporary-credentials')
-  await expect(page.getByText('Loading runtime capabilities...')).toBeVisible()
-  const field = page.getByLabel('Search roles by name')
-  await field.focus()
-  const before = await field.boundingBox()
-  release()
-  await expect(page.getByRole('heading', { name: 'AssumeRole ready' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Client endpoints' })).toBeVisible()
-  const after = await field.boundingBox()
-  // The late arrival of the readiness and endpoint text must not push the focused field (WCAG 2.4.11, layout shift).
-  expect(Math.abs(after!.y - before!.y)).toBeLessThan(2)
+const longEndpoints = {
+  sts_enabled: true, iam_assume_role_enabled: true, iam_account_configured: true, assume_role_ready: true,
+  public_sts_endpoint: `https://${'control-plane-with-a-long-host-name.'.repeat(4)}example.test/${'sts-issuance/'.repeat(8)}`,
+  public_s3_endpoint: `https://${'data-plane-with-a-long-host-name.'.repeat(4)}example.test/${'s3-data/'.repeat(10)}`,
+} satisfies Partial<Capabilities>
+
+/** The focus-visible assertions of the accessibility suite (WCAG 2.4.11): focused, inside the viewport, and not covered. */
+async function expectFocusedFieldVisible(field: Locator) {
   await expect(field).toBeFocused()
-  expect(await field.evaluate(element => element.getBoundingClientRect().bottom <= window.innerHeight)).toBe(true)
-  fixture.verify()
+  await expect.poll(() => field.evaluate(element => {
+    const rect = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    return rect.top >= 0 && rect.bottom <= window.innerHeight && hit !== null && (hit === element || element.contains(hit))
+  }), { timeout: 3000 }).toBe(true)
+}
+
+test.describe('a focused role search field stays visible when the content above it changes', () => {
+  test.use({ viewport: { width: 1280, height: 850 } })
+
+  test('when long runtime capabilities arrive late', async ({ page }) => {
+    const fixture = await temporaryCredentialsFixture(page)
+    fixture.setCapabilities(longEndpoints)
+    const release = fixture.holdRequests()
+    await page.goto('/admin/ui/temporary-credentials')
+    await expect(page.getByText('Loading runtime capabilities...')).toBeVisible()
+    const field = page.getByLabel('Search roles by name')
+    await field.focus()
+    await expectFocusedFieldVisible(field)
+    release()
+    await expect(page.getByRole('region', { name: 'Client endpoints' })).toBeVisible()
+    await expectFocusedFieldVisible(field)
+    fixture.verify()
+  })
+
+  test('when a refresh of loaded capabilities fails and then recovers', async ({ page }) => {
+    const fixture = await temporaryCredentialsFixture(page)
+    fixture.setCapabilities(longEndpoints)
+    await page.goto('/admin/ui/temporary-credentials')
+    await expect(page.getByRole('region', { name: 'Client endpoints' })).toBeVisible()
+    const field = page.getByLabel('Search roles by name')
+    await field.focus()
+    await expectFocusedFieldVisible(field)
+    fixture.failures.capabilities = true
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await field.focus()
+    await expectFocusedFieldVisible(field)
+    fixture.failures.capabilities = false
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'Client endpoints' })).toBeVisible()
+    await field.focus()
+    await expectFocusedFieldVisible(field)
+    fixture.verify()
+  })
 })
 
 test('UI074-01 exposes loading, request failures, and explicit recovery', async ({ page }) => {
