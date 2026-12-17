@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { expect, it } from 'vitest'
 import { isRoleSearchTerm, roleNameSearchDeclared, roleSearchMaxLength } from '../features/roles/role-search'
+import { bucketPolicySearchDeclared, bucketSearchMaxLength, isBucketSearchTerm } from '../features/policies/bucket-policy-search'
 import { isPolicySearchTerm, policyNameSearchDeclared, policySearchMaxLength } from '../features/policies/policy-search'
 
 // Contract-only re-pin to the served document 01ee843f (backend spec 091 phase 2, PR 554; merge 86aea83f, validated build 7fe0277).
@@ -103,19 +104,21 @@ it('publishes the paging envelope without counts: 100 default / 200 max and a nu
 // Production-call guard (#239): the pin declares the prefix parameters; each parameter may be named only at its own send point.
 // `name_prefix` only by the Managed policies page (T013 #240); the two identity parameters only by the S3 identities search (T015 #242):
 // the query option, the field table and the page tests' synthetic backend (a fixtures file, so it is not matched as a test by name).
-// The phase 2 parameters (virtual_bucket_name_prefix, bucket_prefix) and listBackendOptions name_prefix stay blocked; role_name_prefix only in ROLE_PREFIX_SENDERS (T019)
+// The phase 2 parameters (virtual_bucket_name_prefix; role_name_prefix only in ROLE_PREFIX_SENDERS, T019) and listBackendOptions name_prefix stay blocked
 // everywhere until T019-T022 add their send points.
 const NAME_PREFIX = /\bname_prefix\b/
 const IDENTITY_PREFIXES = /\b(?:s3_access_key_prefix|azure_account_prefix)\b/
+const BUCKET_PREFIX = /\bbucket_prefix\b/
 const ROLE_PREFIX = /\brole_name_prefix\b/
-const PHASE_2_PREFIXES = /\b(?:virtual_bucket_name_prefix|bucket_prefix)\b/
+const PHASE_2_PREFIXES = /\bvirtual_bucket_name_prefix\b/
 export const NAME_PREFIX_SENDERS = ['src/features/policies/ManagedPolicies.tsx']
 export const ROLE_PREFIX_SENDERS = ['src/features/roles/use-role-list.ts'] // T019 #246: the one hook behind the IAM roles page and the Temporary credentials role list (their synthetic backends are test files)
+export const BUCKET_PREFIX_SENDERS = ['src/features/policies/BucketPolicies.tsx']
 export const IDENTITY_PREFIX_SENDERS = ['src/api/control.ts', 'src/features/identities/identity-search.ts', 'src/features/identities/IdentitiesPage.cleanup.fixtures.tsx']
 const isProduction = (path: string) =>
   /\.(?:ts|tsx|js|jsx|mjs)$/.test(path) && !/\.(?:test|spec|type-test)\.[a-z]+$/.test(path) && !/(?:^|\/)generated\//.test(path) && !path.endsWith('schema.d.ts')
-export function prefixSenders(files: { path: string, source: string }[], allowed: { name: readonly string[], identity: readonly string[], role?: readonly string[] } = { name: [], identity: [] }): string[] {
-  return files.filter(file => isProduction(file.path) && ((NAME_PREFIX.test(file.source) && !allowed.name.includes(file.path)) || (IDENTITY_PREFIXES.test(file.source) && !allowed.identity.includes(file.path)) || (ROLE_PREFIX.test(file.source) && !(allowed.role ?? []).includes(file.path)) || PHASE_2_PREFIXES.test(file.source))).map(file => file.path)
+export function prefixSenders(files: { path: string, source: string }[], allowed: { name: readonly string[], identity: readonly string[], bucket?: readonly string[], role?: readonly string[] } = { name: [], identity: [] }): string[] {
+  return files.filter(file => isProduction(file.path) && ((NAME_PREFIX.test(file.source) && !allowed.name.includes(file.path)) || (IDENTITY_PREFIXES.test(file.source) && !allowed.identity.includes(file.path)) || (BUCKET_PREFIX.test(file.source) && !(allowed.bucket ?? []).includes(file.path)) || (ROLE_PREFIX.test(file.source) && !(allowed.role ?? []).includes(file.path)) || PHASE_2_PREFIXES.test(file.source))).map(file => file.path)
 }
 
 function sourceFiles(directory: string): { path: string, source: string }[] {
@@ -125,7 +128,7 @@ function sourceFiles(directory: string): { path: string, source: string }[] {
   })
 }
 
-const SEARCH_SENDERS = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS, role: ROLE_PREFIX_SENDERS }
+const SEARCH_SENDERS = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS, role: ROLE_PREFIX_SENDERS }
 it('only the listed search features send their own prefix parameter (tests and generated files excluded)', () => {
   expect(prefixSenders(sourceFiles(join(process.cwd(), 'src')), SEARCH_SENDERS)).toEqual([])
 })
@@ -198,13 +201,18 @@ it('describes the phase 2 prefix behaviour on the four operations', () => {
   expect(operation('listBackendOptions').description).toContain('Ordered by `id` ascending; `after_id` is an exclusive seek key. With `name_prefix`')
 })
 
-it('guard blocks production use of the four phase 2 parameters', () => {
+it('guard blocks production use of the phase 2 parameters (bucket_prefix only at its send point)', () => {
   const blocked = ['role_name_prefix', 'virtual_bucket_name_prefix', 'bucket_prefix', 'name_prefix'].map(name => ({ path: `src/features/x/${name}.ts`, source: `const q = { limit: 100, ${name}: term }` }))
   expect(prefixSenders(blocked)).toEqual(blocked.map(file => file.path))
   // An authorized search sender is authorized for its own parameter only, not for the phase 2 parameters.
   const sender = 'src/features/policies/ManagedPolicies.tsx'
   expect(prefixSenders([{ path: sender, source: '{ name_prefix: term }' }], { name: [sender], identity: [] })).toEqual([])
-  for (const name of ['role_name_prefix', 'virtual_bucket_name_prefix', 'bucket_prefix']) expect(prefixSenders([{ path: sender, source: `{ ${name}: term }` }], { name: [sender], identity: IDENTITY_PREFIX_SENDERS })).toEqual([sender])
+  for (const name of ['role_name_prefix', 'virtual_bucket_name_prefix', 'bucket_prefix']) expect(prefixSenders([{ path: sender, source: `{ ${name}: term }` }], { name: [sender], identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS })).toEqual([sender])
+  // bucket_prefix is authorized at its own send point only, and that point may not send another parameter.
+  const bucket = BUCKET_PREFIX_SENDERS[0]
+  expect(prefixSenders([{ path: bucket, source: '{ bucket_prefix: term }' }], { name: [sender], identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS })).toEqual([])
+  expect(prefixSenders([{ path: bucket, source: '{ name_prefix: term }' }, { path: bucket, source: '{ role_name_prefix: term }' }], { name: [sender], identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS })).toEqual([bucket, bucket])
+  expect(prefixSenders([{ path: sender, source: '{ bucket_prefix: term }' }], { name: [sender], identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS })).toEqual([sender])
 })
 
 it('the policy name search is declared exactly as the UI sends it (T013 #240)', () => {
@@ -215,9 +223,17 @@ it('the policy name search is declared exactly as the UI sends it (T013 #240)', 
   for (const sample of ['a', 'A_b.c-1', 'a'.repeat(128), '', 'a b', 'a/b', 'é', 'a'.repeat(129)]) expect(isPolicySearchTerm(sample), sample).toBe(new RegExp(declared!.schema.pattern).test(sample))
 })
 
+it('the bucket policy search is declared exactly as the UI sends it (T021 #248)', () => {
+  const declared = param('listAdminBucketPolicies', 'bucket_prefix')
+  expect(bucketPolicySearchDeclared).toBe(declared !== undefined)
+  expect(declared?.schema).toMatchObject({ type: 'string', minLength: 1, maxLength: bucketSearchMaxLength, pattern: '^[A-Za-z0-9.-]{1,63}$' })
+  expect(declared?.required).toBe(false)
+  for (const sample of ['a', 'A.b-1', 'a'.repeat(63), '', 'a b', 'a_b', 'a/b', 'é', 'a'.repeat(64)]) expect(isBucketSearchTerm(sample), sample).toBe(new RegExp(declared!.schema.pattern).test(sample))
+})
+
 it('role_name_prefix is authorized only at its send point (T019 #246), and that send point is not authorized for any other prefix parameter', () => {
   const role = '{ role_name_prefix: term }'
-  const allowed = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS, role: ROLE_PREFIX_SENDERS }
+  const allowed = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS, role: ROLE_PREFIX_SENDERS }
   expect(prefixSenders(ROLE_PREFIX_SENDERS.map(path => ({ path, source: role })), allowed)).toEqual([])
   expect(prefixSenders([{ path: 'src/features/sts/TemporaryCredentialsPage.tsx', source: role }, { path: 'src/features/roles/RoleDialog.tsx', source: role }, { path: NAME_PREFIX_SENDERS[0], source: role }], allowed))
     .toEqual(['src/features/sts/TemporaryCredentialsPage.tsx', 'src/features/roles/RoleDialog.tsx', NAME_PREFIX_SENDERS[0]])
@@ -231,3 +247,4 @@ it('the role name search is declared exactly as the UI sends it (T019 #246)', ()
   expect(declared?.required).toBe(false)
   for (const sample of ['a', 'A_b+c=d,e.f@g-1', 'a'.repeat(64), '', 'a b', 'a/b', 'é', 'a'.repeat(65)]) expect(isRoleSearchTerm(sample), sample).toBe(new RegExp(declared!.schema.pattern).test(sample))
 })
+
