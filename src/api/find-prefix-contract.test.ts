@@ -119,7 +119,8 @@ export const BACKEND_NAME_PREFIX_SENDERS = ['src/features/backends/backend-selec
 export const VIRTUAL_BUCKET_PREFIX_SENDERS = ['src/features/buckets/VirtualMappingsPage.tsx']
 export const ROLE_PREFIX_SENDERS = ['src/features/roles/use-role-list.ts'] // T019 #246: the one hook behind the IAM roles page and the Temporary credentials role list (their synthetic backends are test files)
 export const BUCKET_PREFIX_SENDERS = ['src/features/policies/BucketPolicies.tsx']
-export const IDENTITY_PREFIX_SENDERS = ['src/api/control.ts', 'src/features/identities/identity-search.ts', 'src/features/identities/IdentitiesPage.cleanup.fixtures.tsx']
+// T016 #243: the identity picker typeahead sends the two identity parameters from identity-picker-search.ts (listIdentityProjectionPage with the consumer's access_mode).
+export const IDENTITY_PREFIX_SENDERS = ['src/api/control.ts', 'src/features/identities/identity-search.ts', 'src/features/identities/identity-picker-search.ts', 'src/features/identities/IdentitiesPage.cleanup.fixtures.tsx']
 const isProduction = (path: string) =>
   /\.(?:ts|tsx|js|jsx|mjs)$/.test(path) && !/\.(?:test|spec|type-test)\.[a-z]+$/.test(path) && !/(?:^|\/)generated\//.test(path) && !path.endsWith('schema.d.ts')
 export function prefixSenders(files: { path: string, source: string }[], allowed: { name: readonly string[], identity: readonly string[], bucket?: readonly string[], role?: readonly string[], virtualBucket?: readonly string[], backendName?: readonly string[] } = { name: [], identity: [] }): string[] {
@@ -342,4 +343,19 @@ it('guard authorizes the picker send point for name_prefix only (T014 #241)', ()
   expect(prefixSenders([{ path: picker, source: '{ name_prefix: term }' }], allowed)).toEqual([])
   expect(prefixSenders([{ path: picker, source: '{ s3_access_key_prefix: term }' }, { path: 'src/features/policies/PolicyTypeahead.tsx', source: '{ name_prefix: term }' }, { path: 'src/features/roles/RoleForm.tsx', source: '{ name_prefix: term }' }], allowed))
     .toEqual([picker, 'src/features/policies/PolicyTypeahead.tsx', 'src/features/roles/RoleForm.tsx'])
+})
+
+it('guard authorizes the identity picker send point for the identity parameters only (T016 #243)', () => {
+  const picker = 'src/features/identities/identity-picker-search.ts'
+  const allowed = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS }
+  expect(prefixSenders([{ path: picker, source: '{ s3_access_key_prefix: term, azure_account_prefix: term }' }], allowed)).toEqual([])
+  const typeahead = 'src/features/identities/IdentityTypeahead.tsx'
+  expect(prefixSenders([{ path: picker, source: '{ name_prefix: term }' }, { path: picker, source: '{ role_name_prefix: term }' }, { path: typeahead, source: '{ s3_access_key_prefix: term }' }, { path: 'src/features/roles/TrustEditor.tsx', source: '{ azure_account_prefix: term }' }, { path: 'src/features/policies/PolicyTypeahead.tsx', source: '{ s3_access_key_prefix: term }' }], allowed))
+    .toEqual([picker, picker, typeahead, 'src/features/roles/TrustEditor.tsx', 'src/features/policies/PolicyTypeahead.tsx'])
+})
+
+it('the identity picker names the parameters only through the declared field table and sends only the listIdentityProjectionPage operation (T016 #243)', () => {
+  const source = readFileSync(join(process.cwd(), 'src/features/identities/identity-picker-search.ts'), 'utf8')
+  expect(source.match(/invokeOperation\('(\w+)'/g)).toEqual(["invokeOperation('listIdentityProjectionPage'"])
+  expect(source).not.toMatch(/\bafter_id:|mapping_state/)
 })
