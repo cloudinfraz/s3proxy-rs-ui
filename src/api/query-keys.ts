@@ -15,6 +15,7 @@ export const controlKeys = {
   /** Bounded server count of the "Unmapped virtual only" identity view (US6). */
   identityCleanupSummary: ['control', 'identities', 'cleanup-summary'] as const,
   backendOptionPage: (afterId: string | null) => ['control', 'backends', 'options', 'page', { afterId }] as const,
+  backendOptionSearch: (term: string, afterId: string | null) => ['control', 'backends', 'options', 'search', { term, afterId }] as const,
   backendOption: (backendId: string) => ['control', 'backends', 'options', backendId] as const,
   detail: (resource: ControlResource, identity: string) => ['control', resource, 'detail', identity] as const,
   relationship: (resource: ControlResource, identity: string) => ['control', resource, 'relationships', identity] as const,

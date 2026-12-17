@@ -163,6 +163,20 @@
   margin: 0;
 }
 
+.backend-search {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.backend-search-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  justify-self: start;
+  min-height: 28px;
+}
+
 .policy-typeahead {
   max-width: 560px;
   margin: 16px 0;
