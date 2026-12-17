@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { expect, it } from 'vitest'
 import { isRoleSearchTerm, roleNameSearchDeclared, roleSearchMaxLength } from '../features/roles/role-search'
+import { isMappingSearchTerm, mappingSearchDeclared, mappingSearchMaxLength } from '../features/buckets/mapping-search'
 import { bucketPolicySearchDeclared, bucketSearchMaxLength, isBucketSearchTerm } from '../features/policies/bucket-policy-search'
 import { isPolicySearchTerm, policyNameSearchDeclared, policySearchMaxLength } from '../features/policies/policy-search'
 
@@ -110,15 +111,16 @@ const NAME_PREFIX = /\bname_prefix\b/
 const IDENTITY_PREFIXES = /\b(?:s3_access_key_prefix|azure_account_prefix)\b/
 const BUCKET_PREFIX = /\bbucket_prefix\b/
 const ROLE_PREFIX = /\brole_name_prefix\b/
-const PHASE_2_PREFIXES = /\bvirtual_bucket_name_prefix\b/
+const VIRTUAL_BUCKET_PREFIX = /\bvirtual_bucket_name_prefix\b/
 export const NAME_PREFIX_SENDERS = ['src/features/policies/ManagedPolicies.tsx']
+export const VIRTUAL_BUCKET_PREFIX_SENDERS = ['src/features/buckets/VirtualMappingsPage.tsx']
 export const ROLE_PREFIX_SENDERS = ['src/features/roles/use-role-list.ts'] // T019 #246: the one hook behind the IAM roles page and the Temporary credentials role list (their synthetic backends are test files)
 export const BUCKET_PREFIX_SENDERS = ['src/features/policies/BucketPolicies.tsx']
 export const IDENTITY_PREFIX_SENDERS = ['src/api/control.ts', 'src/features/identities/identity-search.ts', 'src/features/identities/IdentitiesPage.cleanup.fixtures.tsx']
 const isProduction = (path: string) =>
   /\.(?:ts|tsx|js|jsx|mjs)$/.test(path) && !/\.(?:test|spec|type-test)\.[a-z]+$/.test(path) && !/(?:^|\/)generated\//.test(path) && !path.endsWith('schema.d.ts')
-export function prefixSenders(files: { path: string, source: string }[], allowed: { name: readonly string[], identity: readonly string[], bucket?: readonly string[], role?: readonly string[] } = { name: [], identity: [] }): string[] {
-  return files.filter(file => isProduction(file.path) && ((NAME_PREFIX.test(file.source) && !allowed.name.includes(file.path)) || (IDENTITY_PREFIXES.test(file.source) && !allowed.identity.includes(file.path)) || (BUCKET_PREFIX.test(file.source) && !(allowed.bucket ?? []).includes(file.path)) || (ROLE_PREFIX.test(file.source) && !(allowed.role ?? []).includes(file.path)) || PHASE_2_PREFIXES.test(file.source))).map(file => file.path)
+export function prefixSenders(files: { path: string, source: string }[], allowed: { name: readonly string[], identity: readonly string[], bucket?: readonly string[], role?: readonly string[], virtualBucket?: readonly string[] } = { name: [], identity: [] }): string[] {
+  return files.filter(file => isProduction(file.path) && ((NAME_PREFIX.test(file.source) && !allowed.name.includes(file.path)) || (IDENTITY_PREFIXES.test(file.source) && !allowed.identity.includes(file.path)) || (BUCKET_PREFIX.test(file.source) && !(allowed.bucket ?? []).includes(file.path)) || (ROLE_PREFIX.test(file.source) && !(allowed.role ?? []).includes(file.path)) || (VIRTUAL_BUCKET_PREFIX.test(file.source) && !(allowed.virtualBucket ?? []).includes(file.path)))).map(file => file.path)
 }
 
 function sourceFiles(directory: string): { path: string, source: string }[] {
@@ -128,7 +130,7 @@ function sourceFiles(directory: string): { path: string, source: string }[] {
   })
 }
 
-const SEARCH_SENDERS = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS, role: ROLE_PREFIX_SENDERS }
+const SEARCH_SENDERS = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS, role: ROLE_PREFIX_SENDERS, virtualBucket: VIRTUAL_BUCKET_PREFIX_SENDERS }
 it('only the listed search features send their own prefix parameter (tests and generated files excluded)', () => {
   expect(prefixSenders(sourceFiles(join(process.cwd(), 'src')), SEARCH_SENDERS)).toEqual([])
 })
@@ -140,6 +142,7 @@ it('guard blocks synthetic early enablement', () => {
     { path: 'src/features/roles/RoleDialog.tsx', source: `invokeOperation('listRolePolicyOptions', { parameters: { query: { name_prefix: 'a' } } })` },
     { path: 'src/features/identities/IdentitiesPage.tsx', source: `const query = { s3_access_key_prefix: key, limit: 100 }` },
     { path: 'src/api/other.ts', source: `const query = { name_prefix: key, limit: 100 }` },
+    { path: 'src/features/buckets/OtherPage.tsx', source: `const query = { virtual_bucket_name_prefix: key, limit: 100 }` },
     { path: 'src/features/identities/useFind.ts', source: `const q = { ...base, azure_account_prefix: account }` },
     { path: 'src/features/find/url.ts', source: 'fetch(`/admin/policies?name_prefix=${term}`)' },
   ]
@@ -154,6 +157,15 @@ it('guard authorizes by parameter and send point', () => {
   // Each parameter is blocked at the other feature's send points and everywhere else.
   expect(prefixSenders([{ path: 'src/api/control.ts', source: name }, { path: NAME_PREFIX_SENDERS[0], source: identity }, { path: 'src/features/roles/RoleDialog.tsx', source: name }], allowed))
     .toEqual(['src/api/control.ts', NAME_PREFIX_SENDERS[0], 'src/features/roles/RoleDialog.tsx'])
+})
+
+it('guard authorizes virtual_bucket_name_prefix only at its own send point (T020 #247)', () => {
+  const source = '{ virtual_bucket_name_prefix: term }'
+  const allowed = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS, virtualBucket: VIRTUAL_BUCKET_PREFIX_SENDERS }
+  expect(prefixSenders(VIRTUAL_BUCKET_PREFIX_SENDERS.map(path => ({ path, source })), allowed)).toEqual([])
+  expect(prefixSenders([{ path: 'src/features/policies/ManagedPolicies.tsx', source }, { path: 'src/api/control.ts', source }], allowed)).toEqual(['src/features/policies/ManagedPolicies.tsx', 'src/api/control.ts'])
+  // The send point is not authorized for the other parameters.
+  expect(prefixSenders([{ path: VIRTUAL_BUCKET_PREFIX_SENDERS[0], source: '{ name_prefix: term }' }, { path: VIRTUAL_BUCKET_PREFIX_SENDERS[0], source: '{ bucket_prefix: term }' }], allowed)).toEqual([VIRTUAL_BUCKET_PREFIX_SENDERS[0], VIRTUAL_BUCKET_PREFIX_SENDERS[0]])
 })
 
 it('guard ignores tests, type tests and generated files but not renamed production files', () => {
@@ -248,3 +260,19 @@ it('the role name search is declared exactly as the UI sends it (T019 #246)', ()
   for (const sample of ['a', 'A_b+c=d,e.f@g-1', 'a'.repeat(64), '', 'a b', 'a/b', 'é', 'a'.repeat(65)]) expect(isRoleSearchTerm(sample), sample).toBe(new RegExp(declared!.schema.pattern).test(sample))
 })
 
+it('the bucket routing search is declared exactly as the UI sends it (T020 #247)', () => {
+  const declared = param('listVirtualMappings', 'virtual_bucket_name_prefix')
+  expect(mappingSearchDeclared).toBe(declared !== undefined)
+  expect(declared?.schema).toMatchObject({ type: 'string', minLength: 1, maxLength: mappingSearchMaxLength, pattern: '^[A-Za-z0-9-]{1,63}$' })
+  expect(declared?.required).toBe(false)
+  // No owner access key prefix is declared, so none is offered.
+  expect((operation('listVirtualMappings').parameters as Json[]).map(item => item.name).sort()).toEqual(['after_id', 'limit', 'virtual_bucket_name_prefix'])
+  for (const sample of ['a', 'A-b-1', 'a'.repeat(63), '', 'a b', 'a_b', 'a.b', 'é', 'a'.repeat(64)]) expect(isMappingSearchTerm(sample), sample).toBe(new RegExp(declared!.schema.pattern).test(sample))
+})
+
+it('the virtual bucket prefix is sent only together with its own operation id (T020 P3)', () => {
+  for (const file of sourceFiles(join(process.cwd(), 'src')).filter(item => isProduction(item.path) && VIRTUAL_BUCKET_PREFIX.test(item.source))) {
+    expect(file.source, file.path).toContain("'listVirtualMappings'")
+    expect(file.source.match(/invokeOperation\('(\w+)'/g)?.filter(call => !call.includes('listVirtualMappings') && file.source.split(call)[1]?.slice(0, 200).includes('virtual_bucket_name_prefix')), file.path).toEqual([])
+  }
+})
