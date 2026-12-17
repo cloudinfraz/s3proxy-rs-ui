@@ -3,6 +3,7 @@ import type { Schema } from '../../api/control'
 import { controlKeys } from '../../api/query-keys'
 import { DestructiveDialog, ErrorBanner, Modal } from '../../components/control'
 import BackendFinder from '../backends/BackendFinder'
+import BackendSearch from '../backends/BackendSearch'
 import { BackendSelectorPagination, type useBackendSelectorPage } from '../backends/backend-selector'
 import IdentityFinder from '../identities/IdentityFinder'
 import { IdentitySelectorPagination, type useIdentitySelectorPage } from '../identities/identity-selector'
@@ -50,6 +51,7 @@ export default function MappingDialogs({ form, routing, workflow, identitySelect
           {!selected && <IdentityFinder inForm choose={identity => { client.setQueryData(controlKeys.detail('identities', identity.credential_id!), identity); update('owner', identity.credential_id!); form.setKnownOwner(identity) }} refuse={mappingOwnerRefusal} />}
           {!selected && <IdentitySelectorPagination selector={identitySelector} pending={identitySelector.query.isFetching} />}
           <label>Backend override<select value={draft.backend} disabled={!capabilities.data?.backend_routing_enabled} onChange={event => update('backend', event.target.value)}><option value="">Inherit identity default</option>{backendQuery.data && !backendOptions.some(item => item.id === backendQuery.data?.id) && <option value={backendQuery.data.id} disabled={!backendQuery.data.enabled}>{backendQuery.data.name} / {backendQuery.data.azure_account}{!backendQuery.data.enabled ? ' (disabled)' : ''}</option>}{backendOptions.map(item => <option key={item.id} value={item.id} disabled={!item.enabled || !capabilities.data?.usable_registry_auth_modes.includes(item.auth_mode)}>{item.name} / {item.azure_account}{!item.enabled ? ' (disabled)' : ''}</option>)}</select></label>
+          {capabilities.data?.backend_routing_enabled && <BackendSearch selector={backendSelector} choose={id => update('backend', id)} usable={item => item.enabled && capabilities.data.usable_registry_auth_modes.includes(item.auth_mode)} />}
           {capabilities.data?.backend_routing_enabled && <BackendFinder choose={id => update('backend', id)} usableAuthModes={capabilities.data.usable_registry_auth_modes} />}
           <BackendSelectorPagination selector={backendSelector} pending={backendSelector.query.isFetching} disabled={!capabilities.data?.backend_routing_enabled} />
           <label>Endpoint prefix<input value={draft.prefix} onChange={event => update('prefix', event.target.value)} /></label>

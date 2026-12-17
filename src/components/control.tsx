@@ -50,6 +50,12 @@ export function DialogFlow({ children, fallbackFocus }: { children: ReactNode; f
   return <DialogFlowContext.Provider value>{children}</DialogFlowContext.Provider>
 }
 
+/** Escape in a combobox with an open popup or with text closes the popup or clears the text (WAI-ARIA APG), not the dialog around it (009 T022). */
+function keepEscapeForCombobox(event: KeyboardEvent) {
+  const target = event.target
+  if (target instanceof HTMLInputElement && target.getAttribute('role') === 'combobox' && (target.getAttribute('aria-expanded') === 'true' || target.value !== '')) event.preventDefault()
+}
+
 export function Modal({ title, description, onClose, children, pending = false, wide = false, dirty = false, actions }: { title: string; description: string; onClose: () => void; children: ReactNode; pending?: boolean; wide?: boolean; dirty?: boolean; actions?: ReactNode }) {
   const trigger = useRef(typeof document === 'undefined' ? null : document.activeElement)
   const flow = useContext(DialogFlowContext)
@@ -60,7 +66,7 @@ export function Modal({ title, description, onClose, children, pending = false, 
     if (dirty) setDiscard(true)
     else onClose()
   }
-  return <Dialog.Root open onOpenChange={open => { if (!open) requestClose() }}><Dialog.Content maxWidth={wide ? '900px' : '520px'} className={`control-dialog${wide ? ' control-dialog-wide' : ''}`} onOpenAutoFocus={wide ? event => { event.preventDefault(); heading.current?.focus() } : undefined} onCloseAutoFocus={event => {
+  return <Dialog.Root open onOpenChange={open => { if (!open) requestClose() }}><Dialog.Content maxWidth={wide ? '900px' : '520px'} className={`control-dialog${wide ? ' control-dialog-wide' : ''}`} onOpenAutoFocus={wide ? event => { event.preventDefault(); heading.current?.focus() } : undefined} onEscapeKeyDown={keepEscapeForCombobox} onCloseAutoFocus={event => {
     event.preventDefault()
     if (flow) return
     const nextDialog = document.querySelector('[role="dialog"], [role="alertdialog"]')

@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import { isRoleSearchTerm, roleNameSearchDeclared, roleSearchMaxLength } from '../features/roles/role-search'
 import { isMappingSearchTerm, mappingSearchDeclared, mappingSearchMaxLength } from '../features/buckets/mapping-search'
 import { bucketPolicySearchDeclared, bucketSearchMaxLength, isBucketSearchTerm } from '../features/policies/bucket-policy-search'
+import { backendSearchDeclared, backendSearchMaxLength, isBackendSearchTerm } from '../features/backends/backend-search'
 import { isPolicySearchTerm, policyNameSearchDeclared, policySearchMaxLength } from '../features/policies/policy-search'
 
 // Contract-only re-pin to the served document 01ee843f (backend spec 091 phase 2, PR 554; merge 86aea83f, validated build 7fe0277).
@@ -105,22 +106,22 @@ it('publishes the paging envelope without counts: 100 default / 200 max and a nu
 // Production-call guard (#239): the pin declares the prefix parameters; each parameter may be named only at its own send point.
 // `name_prefix` only by the Managed policies page (T013 #240); the two identity parameters only by the S3 identities search (T015 #242):
 // the query option, the field table and the page tests' synthetic backend (a fixtures file, so it is not matched as a test by name).
-// The phase 2 parameters (virtual_bucket_name_prefix; role_name_prefix only in ROLE_PREFIX_SENDERS, T019) and listBackendOptions name_prefix stay blocked
-// everywhere until T019-T022 add their send points.
+// The phase 2 parameters are authorized one send point each (T019-T022); listBackendOptions name_prefix only in BACKEND_NAME_PREFIX_SENDERS (T022).
 const NAME_PREFIX = /\bname_prefix\b/
 const IDENTITY_PREFIXES = /\b(?:s3_access_key_prefix|azure_account_prefix)\b/
 const BUCKET_PREFIX = /\bbucket_prefix\b/
 const ROLE_PREFIX = /\brole_name_prefix\b/
 const VIRTUAL_BUCKET_PREFIX = /\bvirtual_bucket_name_prefix\b/
 export const NAME_PREFIX_SENDERS = ['src/features/policies/ManagedPolicies.tsx']
+export const BACKEND_NAME_PREFIX_SENDERS = ['src/features/backends/backend-selector.tsx'] // T022 #249: the backend picker's search page (listBackendOptions); its dialogs and finder never name the parameter
 export const VIRTUAL_BUCKET_PREFIX_SENDERS = ['src/features/buckets/VirtualMappingsPage.tsx']
 export const ROLE_PREFIX_SENDERS = ['src/features/roles/use-role-list.ts'] // T019 #246: the one hook behind the IAM roles page and the Temporary credentials role list (their synthetic backends are test files)
 export const BUCKET_PREFIX_SENDERS = ['src/features/policies/BucketPolicies.tsx']
 export const IDENTITY_PREFIX_SENDERS = ['src/api/control.ts', 'src/features/identities/identity-search.ts', 'src/features/identities/IdentitiesPage.cleanup.fixtures.tsx']
 const isProduction = (path: string) =>
   /\.(?:ts|tsx|js|jsx|mjs)$/.test(path) && !/\.(?:test|spec|type-test)\.[a-z]+$/.test(path) && !/(?:^|\/)generated\//.test(path) && !path.endsWith('schema.d.ts')
-export function prefixSenders(files: { path: string, source: string }[], allowed: { name: readonly string[], identity: readonly string[], bucket?: readonly string[], role?: readonly string[], virtualBucket?: readonly string[] } = { name: [], identity: [] }): string[] {
-  return files.filter(file => isProduction(file.path) && ((NAME_PREFIX.test(file.source) && !allowed.name.includes(file.path)) || (IDENTITY_PREFIXES.test(file.source) && !allowed.identity.includes(file.path)) || (BUCKET_PREFIX.test(file.source) && !(allowed.bucket ?? []).includes(file.path)) || (ROLE_PREFIX.test(file.source) && !(allowed.role ?? []).includes(file.path)) || (VIRTUAL_BUCKET_PREFIX.test(file.source) && !(allowed.virtualBucket ?? []).includes(file.path)))).map(file => file.path)
+export function prefixSenders(files: { path: string, source: string }[], allowed: { name: readonly string[], identity: readonly string[], bucket?: readonly string[], role?: readonly string[], virtualBucket?: readonly string[], backendName?: readonly string[] } = { name: [], identity: [] }): string[] {
+  return files.filter(file => isProduction(file.path) && ((NAME_PREFIX.test(file.source) && !allowed.name.includes(file.path) && !(allowed.backendName ?? []).includes(file.path)) || (IDENTITY_PREFIXES.test(file.source) && !allowed.identity.includes(file.path)) || (BUCKET_PREFIX.test(file.source) && !(allowed.bucket ?? []).includes(file.path)) || (ROLE_PREFIX.test(file.source) && !(allowed.role ?? []).includes(file.path)) || (VIRTUAL_BUCKET_PREFIX.test(file.source) && !(allowed.virtualBucket ?? []).includes(file.path)))).map(file => file.path)
 }
 
 function sourceFiles(directory: string): { path: string, source: string }[] {
@@ -130,7 +131,7 @@ function sourceFiles(directory: string): { path: string, source: string }[] {
   })
 }
 
-const SEARCH_SENDERS = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS, role: ROLE_PREFIX_SENDERS, virtualBucket: VIRTUAL_BUCKET_PREFIX_SENDERS }
+const SEARCH_SENDERS = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS, role: ROLE_PREFIX_SENDERS, virtualBucket: VIRTUAL_BUCKET_PREFIX_SENDERS, backendName: BACKEND_NAME_PREFIX_SENDERS }
 it('only the listed search features send their own prefix parameter (tests and generated files excluded)', () => {
   expect(prefixSenders(sourceFiles(join(process.cwd(), 'src')), SEARCH_SENDERS)).toEqual([])
 })
@@ -275,4 +276,33 @@ it('the virtual bucket prefix is sent only together with its own operation id (T
     expect(file.source, file.path).toContain("'listVirtualMappings'")
     expect(file.source.match(/invokeOperation\('(\w+)'/g)?.filter(call => !call.includes('listVirtualMappings') && file.source.split(call)[1]?.slice(0, 200).includes('virtual_bucket_name_prefix')), file.path).toEqual([])
   }
+})
+
+it('name_prefix on listBackendOptions is authorized only at the backend picker send point (T022 #249), by parameter and send point', () => {
+  const source = '{ name_prefix: term }'
+  const allowed = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS, bucket: BUCKET_PREFIX_SENDERS, role: ROLE_PREFIX_SENDERS, virtualBucket: VIRTUAL_BUCKET_PREFIX_SENDERS, backendName: BACKEND_NAME_PREFIX_SENDERS }
+  expect(prefixSenders(BACKEND_NAME_PREFIX_SENDERS.map(path => ({ path, source })), allowed)).toEqual([])
+  // Not the picker's dialogs, finder, routing hook or the shared API layer; and the picker's send point may not send another prefix parameter.
+  const others = ['src/features/backends/BackendSearch.tsx', 'src/features/backends/BackendFinder.tsx', 'src/features/identities/IdentityDialogs.tsx', 'src/features/buckets/MappingDialogs.tsx', 'src/api/control.ts']
+  expect(prefixSenders(others.map(path => ({ path, source })), allowed)).toEqual(others)
+  for (const other of ['{ role_name_prefix: term }', '{ virtual_bucket_name_prefix: term }', '{ bucket_prefix: term }', '{ s3_access_key_prefix: term }']) expect(prefixSenders([{ path: BACKEND_NAME_PREFIX_SENDERS[0], source: other }], allowed)).toEqual([BACKEND_NAME_PREFIX_SENDERS[0]])
+  // The Managed policies send point is not authorized for the backend picker's use, and the other way round.
+  expect(prefixSenders([{ path: NAME_PREFIX_SENDERS[0], source }], { ...allowed, name: [] })).toEqual([NAME_PREFIX_SENDERS[0]])
+})
+
+it('name_prefix is sent only together with its own operation id at each send point (T022 #249)', () => {
+  for (const file of sourceFiles(join(process.cwd(), 'src')).filter(item => isProduction(item.path) && NAME_PREFIX.test(item.source))) {
+    const operationId = file.path === BACKEND_NAME_PREFIX_SENDERS[0] ? 'listBackendOptions' : 'listAdminPolicies'
+    expect(file.source, file.path).toContain(`'${operationId}'`)
+    const calls = file.source.match(/invokeOperation\('(\w+)'/g) ?? []
+    expect(calls.filter(call => file.source.split(call)[1]?.slice(0, 400).includes('name_prefix') && !call.includes(operationId)), file.path).toEqual([])
+  }
+})
+
+it('the backend name search is declared exactly as the UI sends it (T022 #249)', () => {
+  const declared = param('listBackendOptions', 'name_prefix')
+  expect(backendSearchDeclared).toBe(declared !== undefined)
+  expect(declared?.schema).toMatchObject({ type: 'string', minLength: 1, maxLength: backendSearchMaxLength, pattern: '^[A-Za-z0-9_-]{1,255}$' })
+  expect(declared?.required).toBe(false)
+  for (const sample of ['a', 'A_b-1', 'a'.repeat(255), '', 'a b', 'a.b', 'a/b', 'é', 'a'.repeat(256)]) expect(isBackendSearchTerm(sample), sample).toBe(new RegExp(declared!.schema.pattern).test(sample))
 })
