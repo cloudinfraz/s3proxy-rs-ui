@@ -1,4 +1,5 @@
 import { ApiError, isIndeterminateMutationError } from '../../api/client'
+import { isStaleCsrf, STALE_CSRF_MESSAGE } from '../../api/stale-csrf'
 
 export type IndeterminateRecovery = 'create' | 'rotate'
 
@@ -23,6 +24,7 @@ export class IndeterminateIdentityError extends Error {
 /** Maps a failed identity operation to a user-facing error with fixed text only. */
 export function identityFailure(cause: unknown, operation: string, recovery?: IndeterminateRecovery): Error {
   if (recovery && isIndeterminateMutationError(cause)) return new IndeterminateIdentityError(recovery)
+  if (isStaleCsrf(cause)) return new Error(STALE_CSRF_MESSAGE)
   return new Error(cause instanceof ApiError ? `${operation} failed (HTTP ${cause.status})` : `${operation} failed`)
 }
 
