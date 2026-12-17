@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ApiError } from '../../api/client'
 import { invokeOperation } from '../../api/operations'
 import IdentityPolicies from './IdentityPolicies'
-import { policyDetail, policyPage, summary, wanted, wantedName } from './policy-find.fixtures'
+import { policyDetail, policyPage, policyResponse, summary, wanted, wantedName } from './policy-find.fixtures'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
@@ -46,7 +46,8 @@ function setup({ override }: { override?: Override } = {}) {
       return { items: matches.slice(0, query.limit as number), next_after_id: null, default_page_size: 100, max_page_size: 200 }
     }
     if (operationId === 'listAdminIdentityPolicies') return { credential_id: identityA.credential_id, credential_revision: 9, impact_token: 'a'.repeat(64), items: [asAttachment(attachedOnPage1)], next_after_id: null, default_page_size: 100, max_page_size: 200 }
-    if (operationId === 'getAdminPolicy') return policyDetail()
+    if (operationId === 'getPolicy') return input?.parameters?.path?.name === summary(5).name ? policyResponse(summary(5)) : policyResponse()
+    if (operationId === 'getAdminPolicy') return policyDetail(input?.parameters?.path?.policy_id === summary(5).id ? summary(5) : undefined)
     if (operationId === 'attachReviewedAdminIdentityPolicy') return { changed: true, detail: { credential_id: identityA.credential_id, credential_revision: 10, attachments: [], impact_token: 'b'.repeat(64) } }
     throw new Error(`unexpected request ${operationId}`)
   })
@@ -173,7 +174,7 @@ describe('IdentityPolicies attach picker: typeahead', () => {
   })
 
   it('P3: after a successful attach no "found and selected" text is left behind', async () => {
-    setup({ override: (operationId, input) => operationId === 'getPolicy' ? Promise.resolve({ id: wanted.id, name: wantedName, ...input }) : undefined })
+    setup()
     await chooseIdentity()
     const finder = screen.getByLabelText('Find policy by exact name')
     fireEvent.change(finder, { target: { value: wantedName } })
@@ -184,5 +185,44 @@ describe('IdentityPolicies attach picker: typeahead', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Attach policy' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.queryByText(/found and selected/)).toBeNull()
+  })
+
+  async function chooseTypedWanted() {
+    type('smoke-1215')
+    await screen.findByRole('listbox')
+    fireEvent.keyDown(box(), { key: 'ArrowDown' })
+    fireEvent.keyDown(box(), { key: 'Enter' })
+    expect(liveText()).toBe(`Policy "${wantedName}" selected. Review the change.`)
+  }
+
+  it('round 1: the selected hint follows the parent selection (dropdown reselect, clear, exact find)', async () => {
+    setup()
+    await chooseIdentity()
+    await chooseTypedWanted()
+    fireEvent.change(policySelect(), { target: { value: summary(6).id } })
+    expect(liveText()).toBe('')
+    fireEvent.change(policySelect(), { target: { value: wanted.id } })
+    expect(liveText()).toBe(`Policy "${wantedName}" selected. Review the change.`)
+    fireEvent.change(policySelect(), { target: { value: '' } })
+    expect(liveText()).toBe('')
+    fireEvent.change(policySelect(), { target: { value: wanted.id } })
+    const finder = screen.getByLabelText('Find policy by exact name')
+    fireEvent.change(finder, { target: { value: summary(5).name } })
+    fireEvent.submit(finder.closest('form')!)
+    await screen.findByText(`Policy "${summary(5).name}" found and selected. Review the attachment.`)
+    expect(policySelect().value).toBe(summary(5).id)
+    expect(liveText()).toBe('')
+  })
+
+  it('round 1: a typeahead or dropdown choice drops the stale exact-finder status', async () => {
+    setup()
+    await chooseIdentity()
+    const finder = screen.getByLabelText('Find policy by exact name')
+    fireEvent.change(finder, { target: { value: summary(5).name } })
+    fireEvent.submit(finder.closest('form')!)
+    await screen.findByText(`Policy "${summary(5).name}" found and selected. Review the attachment.`)
+    await chooseTypedWanted()
+    expect(screen.queryByText(/found and selected/)).toBeNull()
+    expect(policySelect().value).toBe(wanted.id)
   })
 })

@@ -60,7 +60,7 @@ export function Modal({ title, description, onClose, children, pending = false, 
     if (dirty) setDiscard(true)
     else onClose()
   }
-  return <Dialog.Root open onOpenChange={open => { if (!open) requestClose() }}><Dialog.Content maxWidth={wide ? '900px' : '520px'} className={`control-dialog${wide ? ' control-dialog-wide' : ''}`} onOpenAutoFocus={wide ? event => { event.preventDefault(); heading.current?.focus() } : undefined} onCloseAutoFocus={event => {
+  return <Dialog.Root open onOpenChange={open => { if (!open) requestClose() }}><Dialog.Content maxWidth={wide ? '900px' : '520px'} className={`control-dialog${wide ? ' control-dialog-wide' : ''}`} onOpenAutoFocus={wide ? event => { event.preventDefault(); heading.current?.focus() } : undefined} onEscapeKeyDown={event => { if (event.target instanceof Element && event.target.closest('[data-keeps-escape="true"]')) event.preventDefault() }} onCloseAutoFocus={event => {
     event.preventDefault()
     if (flow) return
     const nextDialog = document.querySelector('[role="dialog"], [role="alertdialog"]')
