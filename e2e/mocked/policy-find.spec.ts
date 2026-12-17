@@ -320,3 +320,56 @@ test('T013 US5-7 and 409: an invalid term sends nothing, no match is said polite
   expect(state.lists.map(query => `${query.get('name_prefix')}|${query.get('after_id')}`)).toEqual(['null|null', 'zzz|null', 'search|null', `search|${searchRows[99].id}`, 'search|null'])
   state.verify()
 })
+
+// T014 (#241, 009 US5-4/6/7): typeahead in the identity-attach policy picker; real request serialization, no page walking.
+async function typeaheadFixture(page: Page, options: { reject?: boolean } = {}) {
+  const state = await findFixture(page)
+  await page.route(url => url.pathname === '/admin/ui/policies' && url.searchParams.has('name_prefix'), route => {
+    const prefix = new URL(route.request().url()).searchParams.get('name_prefix')!.toLowerCase()
+    if (options.reject) return route.fulfill({ status: 400, json: { code: 'InvalidRequest', message: 'The request is invalid' } })
+    const items = [summary(5), wanted].filter(item => item.name.toLowerCase().startsWith(prefix))
+    return route.fulfill({ json: { items, next_after_id: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] })
+  })
+  await page.goto('/admin/ui/')
+  await navigateTo(page, 'Policies')
+  await page.getByRole('tab', { name: 'Identity attachments' }).click()
+  const region = page.getByRole('region', { name: 'Identity attachments' })
+  await region.getByRole('combobox').first().selectOption(identityId)
+  await expect(region.getByText('Policies 1–100, ordered by id (not by name). More on the next page.')).toBeVisible()
+  return { state, region, field: region.getByRole('combobox', { name: 'Search policies by name' }) }
+}
+
+test('T014 US5-4: typing in the identity-attach picker sends one prefixed request, the keyboard choice is attached with its revision', async ({ page }) => {
+  const { state, region, field } = await typeaheadFixture(page)
+  const before = state.log.length
+  await field.focus()
+  await page.keyboard.type('Smoke-1215')
+  await expect(region.getByRole('listbox', { name: 'Search policies by name' }).getByRole('option', { name: wantedName })).toBeVisible()
+  expect(state.log.slice(before)).toEqual(['GET /admin/ui/policies?limit=50&name_prefix=Smoke-1215'])
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(region.getByLabel('Managed policy')).toHaveValue(wanted.id)
+  await expect(field).toBeFocused()
+  await expect(region.getByRole('listbox')).toHaveCount(0)
+  await region.getByRole('button', { name: 'Review attachment' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Confirm: attach policy' })
+  await dialog.getByRole('button', { name: 'Attach policy' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(state.attachBody()?.policy).toEqual({ policy_id: wanted.id, expected_policy_revision: 5 })
+  // No page was walked: only the one search request carries a name_prefix, no list request beyond page 1 appears.
+  expect(state.log.filter(entry => entry.includes('name_prefix'))).toHaveLength(1)
+  expect(state.log.filter(entry => entry.includes('after_id'))).toEqual([])
+  expect(await page.evaluate(() => ({ local: Object.keys(localStorage), session: Object.keys(sessionStorage), url: location.href }))).toMatchObject({ local: [], session: [] })
+  expect(page.url()).not.toContain('Smoke')
+  state.verify()
+})
+
+test('T014 US5-7: a 400 is shown for the search, nothing is offered, and Escape clears it', async ({ page }) => {
+  const { region, field } = await typeaheadFixture(page, { reject: true })
+  await field.fill('smoke')
+  await expect(region.locator('.search-combobox-status')).toContainText('Search failed.')
+  await expect(region.getByRole('listbox')).toHaveCount(0)
+  await field.press('Escape')
+  await expect(region.locator('.search-combobox-status')).toHaveText('')
+  await expect(field).toHaveValue('')
+})

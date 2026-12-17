@@ -5,6 +5,7 @@ import { expect, it } from 'vitest'
 import { isRoleSearchTerm, roleNameSearchDeclared, roleSearchMaxLength } from '../features/roles/role-search'
 import { isMappingSearchTerm, mappingSearchDeclared, mappingSearchMaxLength } from '../features/buckets/mapping-search'
 import { bucketPolicySearchDeclared, bucketSearchMaxLength, isBucketSearchTerm } from '../features/policies/bucket-policy-search'
+import { POLICY_PICKER_LIMIT, policyPickerSearchDeclared } from '../features/policies/policy-picker-search'
 import { isPolicySearchTerm, policyNameSearchDeclared, policySearchMaxLength } from '../features/policies/policy-search'
 
 // Contract-only re-pin to the served document 01ee843f (backend spec 091 phase 2, PR 554; merge 86aea83f, validated build 7fe0277).
@@ -112,7 +113,8 @@ const IDENTITY_PREFIXES = /\b(?:s3_access_key_prefix|azure_account_prefix)\b/
 const BUCKET_PREFIX = /\bbucket_prefix\b/
 const ROLE_PREFIX = /\brole_name_prefix\b/
 const VIRTUAL_BUCKET_PREFIX = /\bvirtual_bucket_name_prefix\b/
-export const NAME_PREFIX_SENDERS = ['src/features/policies/ManagedPolicies.tsx']
+// T014 #241: the policy picker typeahead sends name_prefix from one file (listAdminPolicies for identity attach, listRolePolicyOptions for role attach).
+export const NAME_PREFIX_SENDERS = ['src/features/policies/ManagedPolicies.tsx', 'src/features/policies/policy-picker-search.ts']
 export const VIRTUAL_BUCKET_PREFIX_SENDERS = ['src/features/buckets/VirtualMappingsPage.tsx']
 export const ROLE_PREFIX_SENDERS = ['src/features/roles/use-role-list.ts'] // T019 #246: the one hook behind the IAM roles page and the Temporary credentials role list (their synthetic backends are test files)
 export const BUCKET_PREFIX_SENDERS = ['src/features/policies/BucketPolicies.tsx']
@@ -275,4 +277,17 @@ it('the virtual bucket prefix is sent only together with its own operation id (T
     expect(file.source, file.path).toContain("'listVirtualMappings'")
     expect(file.source.match(/invokeOperation\('(\w+)'/g)?.filter(call => !call.includes('listVirtualMappings') && file.source.split(call)[1]?.slice(0, 200).includes('virtual_bucket_name_prefix')), file.path).toEqual([])
   }
+})
+
+it('policyPickerSearchDeclared equals the pinned contract and the picker limit fits both operations (T014 #241, US5-8)', () => {
+  const declared = ['listAdminPolicies', 'listRolePolicyOptions'].every(id => param(id, 'name_prefix') !== undefined && (param(id, 'limit')?.schema.maximum as number) >= POLICY_PICKER_LIMIT)
+  expect(policyPickerSearchDeclared).toBe(declared)
+})
+
+it('guard authorizes the picker send point for name_prefix only (T014 #241)', () => {
+  const picker = 'src/features/policies/policy-picker-search.ts'
+  const allowed = { name: NAME_PREFIX_SENDERS, identity: IDENTITY_PREFIX_SENDERS }
+  expect(prefixSenders([{ path: picker, source: '{ name_prefix: term }' }], allowed)).toEqual([])
+  expect(prefixSenders([{ path: picker, source: '{ s3_access_key_prefix: term }' }, { path: 'src/features/policies/PolicyTypeahead.tsx', source: '{ name_prefix: term }' }, { path: 'src/features/roles/RoleForm.tsx', source: '{ name_prefix: term }' }], allowed))
+    .toEqual([picker, 'src/features/policies/PolicyTypeahead.tsx', 'src/features/roles/RoleForm.tsx'])
 })
