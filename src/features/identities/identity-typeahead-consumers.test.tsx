@@ -146,4 +146,22 @@ describe('RoleDialog create identity typeaheads', () => {
     expect(within(principals).getByRole('option', { name: wanted.credential_id! }).getAttribute('value')).toBe(`arn:aws:iam::123456789012:user/s3proxy/${wanted.credential_id}`)
     expect(searches()).toHaveLength(1)
   })
+
+  it('the principal notice follows the current membership and statement number', async () => {
+    mockApi(); mount(<RoleDialog operation="create" limits={limits} close={() => {}} changed={() => {}} />)
+    await screen.findAllByRole('option', { name: 'KEY1' })
+    fireEvent.change(screen.getByLabelText('Account ID'), { target: { value: '123456789012' } })
+    fireEvent.click(screen.getByRole('button', { name: /Add statement/ }))
+    await pickWanted(' (statement 2)')
+    expect(live(' (statement 2)')).toBe('Identity "WANTED7" added as a principal of statement 2.')
+    // Removing the earlier statement renumbers this one: the notice says so.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove statement 1' }))
+    expect(live(' (statement 1)')).toBe('Identity "WANTED7" added as a principal of statement 1.')
+    // Deselecting the principal withdraws the notice.
+    const principals = screen.getByLabelText('Statement 1 principals') as HTMLSelectElement
+    fireEvent.change(principals, { target: { value: '' } })
+    for (const option of Array.from(principals.options)) option.selected = false
+    fireEvent.change(principals)
+    expect(live(' (statement 1)')).toBe('')
+  })
 })

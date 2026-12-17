@@ -15,11 +15,13 @@ type Identity = Schema['IdentityProjection']
  * `refuse` names why a match cannot be accepted here (nothing is applied then); `onChoose` may return a notice that replaces
  * the selection hint. The hint follows `selectedId`: it shows only while the match chosen here is still the picker's selection.
  */
-export default function IdentityTypeahead({ accessMode, selectedId, refuse, onChoose, labelSuffix = '', disabled }: {
+export default function IdentityTypeahead({ accessMode, selectedId, refuse, onChoose, noticeFor, labelSuffix = '', disabled }: {
   accessMode: 'direct' | 'virtual' | null
   selectedId: string
   refuse?: (identity: Identity) => string | null
   onChoose: (identity: Identity) => string | void
+  /** Live notice about the chosen match, evaluated on every render from the consumer's current state (null: none). It replaces the selection hint. */
+  noticeFor?: (identity: Identity) => string | null
   labelSuffix?: string
   disabled?: boolean
 }) {
@@ -31,13 +33,13 @@ export default function IdentityTypeahead({ accessMode, selectedId, refuse, onCh
     <select id={id} value={field} disabled={disabled} onChange={event => setField(event.target.value as IdentitySearchField)}>
       {Object.entries(identitySearchFields).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
     </select>
-    <FieldTypeahead key={field} field={field} accessMode={accessMode} selectedId={selectedId} refuse={refuse} onChoose={onChoose} labelSuffix={labelSuffix} disabled={disabled} />
+    <FieldTypeahead key={field} field={field} accessMode={accessMode} selectedId={selectedId} refuse={refuse} onChoose={onChoose} noticeFor={noticeFor} labelSuffix={labelSuffix} disabled={disabled} />
   </div>
 }
 
-function FieldTypeahead({ field, accessMode, selectedId, refuse, onChoose, labelSuffix, disabled }: {
+function FieldTypeahead({ field, accessMode, selectedId, refuse, onChoose, noticeFor, labelSuffix, disabled }: {
   field: IdentitySearchField; accessMode: 'direct' | 'virtual' | null; selectedId: string; refuse?: (identity: Identity) => string | null
-  onChoose: (identity: Identity) => string | void; labelSuffix: string; disabled?: boolean
+  onChoose: (identity: Identity) => string | void; noticeFor?: (identity: Identity) => string | null; labelSuffix: string; disabled?: boolean
 }) {
   const spec = identitySearchFields[field]
   const { input, setInput, submit, clear, state } = useSearchTerm({ search: (term, signal) => searchIdentityPicker(field, term, accessMode, signal) })
@@ -50,6 +52,7 @@ function FieldTypeahead({ field, accessMode, selectedId, refuse, onChoose, label
     : state.status === 'failed' ? `Search failed. ${state.error.message} Clear the field or change the text to try again.`
       : state.status === 'done' ? (offered.length === 0 ? `No identity has ${/^[aeiou]/i.test(spec.subject) ? 'an' : 'a'} ${spec.subject} that starts with "${state.term}".` : `${offered.length} ${offered.length === 1 ? 'identity matches' : 'identities match'}.${more ? ` ${moreText}` : ''}`)
         : notice !== '' ? notice
+          : chosen !== null && noticeFor ? noticeFor(chosen) ?? ''
           : chosen !== null && chosen.credential_id === selectedId ? `Identity "${chosen.s3_access_key}" selected.` : ''
   return <SearchCombobox label={`Search identities by prefix${labelSuffix}`} value={input} disabled={disabled}
     options={offered.map(item => ({ id: item.credential_id!, label: field === 'azure_account' ? `${item.s3_access_key} (${item.azure_account})` : item.s3_access_key }))} note={more ? moreText : undefined}

@@ -333,42 +333,86 @@ test('role attach dialog policy typeahead is accessible: open popup, search erro
   verifyRequests()
 })
 
-test('identity typeahead in the role dialog and identity attachments is accessible: open list, search error, confirmed choice (T016)', async ({ page }) => {
-  const verifyRequests = await mockControlApi(page)
-  const id = '00000000-0000-4000-8000-000000000001'
-  const identity = { credential_id: id, s3_access_key: 'FIXTUREKEY', azure_account: 'fixtureaccount', access_mode: 'direct', use_managed_identity: true, versioning_enabled: false, default_backend_id: null, enabled: true, virtual_bucket_count: 0, policy_attachment_count: 0 } satisfies components['schemas']['IdentityProjection']
+const typeaheadIdentity = (mode: 'direct' | 'virtual') => ({ credential_id: '00000000-0000-4000-8000-000000000001', s3_access_key: 'FIXTUREKEY', azure_account: 'fixtureaccount', access_mode: mode, use_managed_identity: true, versioning_enabled: false, default_backend_id: null, enabled: true, virtual_bucket_count: 0, policy_attachment_count: 0 }) satisfies components['schemas']['IdentityProjection']
+
+/** T016: every identity typeahead is exercised through its real surface: keyboard, focus-visible and target size, axe with the list open, the "more" and "none" messages, a real 400 and a confirmed choice. */
+async function exerciseIdentityTypeahead(page: Page, scope: Locator, label: string, mode: 'direct' | 'virtual' = 'direct') {
+  const identity = typeaheadIdentity(mode)
   await page.route(url => url.pathname === '/admin/ui/identity-pages' && url.searchParams.has('s3_access_key_prefix'), route => {
     const prefix = new URL(route.request().url()).searchParams.get('s3_access_key_prefix')
     if (prefix === 'BAD') return route.fulfill({ status: 400, json: { code: 'InvalidRequest', message: 'The request is invalid' } })
-    return route.fulfill({ json: { items: prefix === 'NONE' ? [] : [identity], next_after_id: prefix === 'MANY' ? id : null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['IdentityProjectionPage'] })
+    return route.fulfill({ json: { items: prefix === 'NONE' ? [] : [identity], next_after_id: prefix === 'MANY' ? identity.credential_id : null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['IdentityProjectionPage'] })
   })
-  await page.goto('/admin/ui/iam-roles')
-  await page.getByRole('button', { name: 'Create role', exact: true }).click()
-  const dialog = page.getByRole('dialog')
-  const field = dialog.getByRole('combobox', { name: 'Search identities by prefix (role owner)' })
+  const field = scope.getByRole('combobox', { name: label, exact: true })
+  const status = field.locator('xpath=ancestor::*[contains(@class,"search-combobox")][1]').locator('.search-combobox-status')
+  await field.scrollIntoViewIfNeeded()
   await field.focus()
   await expectFocusVisibleAndTargetSize(field)
   await field.fill('FIXTURE')
-  await expect(dialog.getByRole('listbox', { name: 'Search identities by prefix (role owner)' })).toBeVisible()
+  await expect(scope.getByRole('listbox', { name: label, exact: true })).toBeVisible()
   await page.keyboard.press('ArrowDown')
   await expect(field).toHaveAttribute('aria-activedescendant', /.+/)
   await expectNoBlockingViolations(page)
   await field.fill('MANY')
-  await expect(dialog.getByText('More than 100 identities have access keys that start with "MANY". Type more characters.').first()).toBeVisible()
+  await expect(scope.getByText('More than 100 identities have access keys that start with "MANY". Type more characters.').first()).toBeVisible()
   await expectNoBlockingViolations(page)
   await field.fill('NONE')
-  await expect(dialog.locator('.search-combobox-status').first()).toContainText('No identity has an access key that starts with "NONE".')
+  await expect(status).toContainText('No identity has an access key that starts with "NONE".')
   await field.fill('BAD')
-  await expect(dialog.locator('.search-combobox-status').first()).toContainText('Search failed.')
+  await expect(status).toContainText('Search failed.')
+  await expect(scope.getByRole('listbox', { name: label, exact: true })).toHaveCount(0)
   await expectNoBlockingViolations(page)
   await field.fill('FIXTURE')
-  await expect(dialog.getByRole('listbox', { name: 'Search identities by prefix (role owner)' })).toBeVisible()
+  await expect(scope.getByRole('listbox', { name: label, exact: true })).toBeVisible()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  await expect(dialog.locator('.search-combobox-status').first()).toContainText('Identity "FIXTUREKEY" selected.')
   await expect(field).toBeFocused()
   await expectFocusVisibleAndTargetSize(field)
   await expectNoBlockingViolations(page)
+  return { field, status }
+}
+
+test('identity typeahead of the role dialog (owner) and its trust principals is accessible (T016)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.goto('/admin/ui/iam-roles')
+  await page.getByRole('button', { name: 'Create role', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const owner = await exerciseIdentityTypeahead(page, dialog, 'Search identities by prefix (role owner)')
+  await expect(owner.status).toContainText('Identity "FIXTUREKEY" selected.')
+  // The principal control is disabled until a valid account is entered, then fully operable.
+  await expect(dialog.getByRole('combobox', { name: 'Search identities by prefix (statement 1)', exact: true })).toBeDisabled()
+  await dialog.getByLabel('Account ID').fill('123456789012')
+  const principal = await exerciseIdentityTypeahead(page, dialog, 'Search identities by prefix (statement 1)')
+  await expect(principal.status).toContainText('Identity "FIXTUREKEY" added as a principal of statement 1.')
+  verifyRequests()
+})
+
+test('identity typeahead of identity attachments and policy diagnostics is accessible (T016)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const fixtureId = '00000000-0000-4000-8000-000000000001'
+  await page.route(`**/admin/ui/identities/${fixtureId}/policies?*`, route => route.fulfill({ json: {
+    credential_id: fixtureId, credential_revision: 1, items: [], next_after_id: null, impact_token: 'a'.repeat(64), default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['AdminIdentityPolicyPage'] }))
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  await page.getByRole('tab', { name: 'Identity attachments' }).click()
+  const attachments = page.getByRole('region', { name: 'Identity attachments' })
+  const attach = await exerciseIdentityTypeahead(page, attachments, 'Search identities by prefix')
+  await expect(attach.status).toContainText('Identity "FIXTUREKEY" selected.')
+  await page.getByRole('tab', { name: 'Diagnostics' }).click()
+  const diagnostics = page.locator('.policy-diagnostics')
+  const diagnose = await exerciseIdentityTypeahead(page, diagnostics, 'Search identities by prefix')
+  await expect(diagnose.status).toContainText('Identity "FIXTUREKEY" selected.')
+  verifyRequests()
+})
+
+test('identity typeahead in the Bucket routing dialog is accessible (T016)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.goto('/admin/ui/buckets')
+  await page.getByRole('button', { name: 'Add bucket routing', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add bucket routing' })
+  const owner = await exerciseIdentityTypeahead(page, dialog, 'Search identities by prefix', 'virtual')
+  await expect(owner.status).toContainText('Identity "FIXTUREKEY" selected.')
   verifyRequests()
 })
 
