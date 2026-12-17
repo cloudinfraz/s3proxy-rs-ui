@@ -1,3 +1,5 @@
+import { markStaleCsrf, STALE_CSRF_MESSAGE } from './stale-csrf'
+
 export type ApiErrorKind = 'response' | 'transport' | 'timeout' | 'invalid-response'
 
 export class ApiError extends Error {
@@ -106,8 +108,21 @@ async function readBoundedText(response: Response, maximumBytes = 16_384) {
   }
 }
 
-async function toApiError(response: Response) {
+// Strict: an XML response whose root is Error with direct children Code=AccessDenied and Message=Invalid CSRF token.
+function isStaleCsrfRefusal(response: Response, body: string) {
+  if (response.status !== 403 || !(response.headers.get('content-type') ?? '').includes('xml') || typeof DOMParser === 'undefined') return false
+  const root = new DOMParser().parseFromString(body, 'application/xml').documentElement
+  if (!root || root.localName !== 'Error' || root.getElementsByTagName('parsererror').length > 0) return false
+  const text = (name: string) => {
+    const found = Array.from(root.children).filter(child => child.localName === name)
+    return found.length === 1 ? found[0].textContent : null
+  }
+  return text('Code') === 'AccessDenied' && text('Message') === 'Invalid CSRF token'
+}
+
+async function toApiError(response: Response, mutating: boolean) {
   const body = await readBoundedText(response).catch(() => '')
+  if (mutating && isStaleCsrfRefusal(response, body)) return markStaleCsrf(new ApiError(403, STALE_CSRF_MESSAGE, 'AccessDenied'))
   const code = safeErrorCode(response, body)
   const message = statusMessages[response.status] ?? `The request failed (HTTP ${response.status}).`
   return new ApiError(response.status, message, code)
@@ -221,7 +236,7 @@ export async function requestTransport(path: string, init: RequestInit = {}, bud
       throw interceptApiError(new ApiError(0, 'The control service could not be reached. Retry the request.', null, 'transport'), context)
     })
     if (!response.ok) {
-      const error = await toApiError(response)
+      const error = await toApiError(response, mutating)
       if (response.status === 403 && path !== '/admin/session' && path !== '/admin/session/login') {
         protectedForbiddenHandler?.()
       }

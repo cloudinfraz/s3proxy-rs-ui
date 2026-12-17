@@ -5,6 +5,7 @@ import { expect } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useNavigate } from 'react-router'
 import { ApiError } from '../../api/client'
+import { markStaleCsrf, STALE_CSRF_MESSAGE } from '../../api/stale-csrf'
 import type { Schema } from '../../api/control'
 import IdentitiesPage from './IdentitiesPage'
 
@@ -31,7 +32,7 @@ export class FakeBackend {
   calls: Call[] = []
   pages = new Map<string | null, { items: Identity[]; next: string | null }>()
   detail = new Map<string, Identity>()
-  deleteOutcome = new Map<string, 'ok' | '404' | '500' | 'transport'>()
+  deleteOutcome = new Map<string, 'ok' | '404' | '500' | 'transport' | 'csrf'>()
   readFailure = new Map<string, 'transport' | '500'>()
   gate: Promise<void> | null = null
   /** Holds identity reads (the recheck before each delete). */
@@ -152,6 +153,7 @@ export class FakeBackend {
         const outcome = this.deleteOutcome.get(found.s3_access_key) ?? 'ok'
         if (outcome === '404') throw new ApiError(404, 'gone')
         if (outcome === '500') throw new ApiError(500, 'boom')
+        if (outcome === 'csrf') throw markStaleCsrf(new ApiError(403, STALE_CSRF_MESSAGE, 'AccessDenied'))
         if (outcome === 'transport') throw new ApiError(0, 'network', null, 'transport')
         for (const [, page] of [...this.pages, ...this.unmappedPages]) page.items = page.items.filter(item => item.credential_id !== requested)
         this.detail.delete(requested)

@@ -44,7 +44,7 @@ describe('API architecture boundary', () => {
 
   it('does not reintroduce a generic resource CRUD layer', () => {
     const apiModules = contents.filter(file => file.path.startsWith('src/api/')).map(file => file.path.replace('src/api/', '')).sort()
-    expect(apiModules).toEqual(['client.ts', 'control.ts', 'operations.ts', 'parameters.ts', 'query-keys.ts', 'schema.d.ts'])
+    expect(apiModules).toEqual(['client.ts', 'control.ts', 'operations.ts', 'parameters.ts', 'query-keys.ts', 'schema.d.ts', 'stale-csrf.ts'])
     expect(existsSync(join(sourceRoot, 'features', 'resources'))).toBe(false)
     const generic = contents.filter(file => /\b(?:ResourcePage|fetchResourceRows|normalizeResourceRows)\b|from ['"][^'"]*(?:api\/resources|features\/resources)/.test(file.source))
     expect(generic.map(file => file.path)).toEqual([])

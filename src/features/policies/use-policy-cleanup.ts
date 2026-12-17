@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
+import { isStaleCsrf, STALE_CSRF_MESSAGE } from '../../api/stale-csrf'
 import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
 import { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
@@ -92,7 +93,7 @@ export function usePolicyCleanup(items: readonly PolicySummary[] | undefined, { 
         setResult(`${outcome.succeeded.length - alreadyGone.size} deleted, ${outcome.failed.length} failed, ${outcome.indeterminate.length} need verification${already}.`)
         setNeedsVerification(outcome.indeterminate.length > 0)
         setFailures([
-          ...outcome.failed.map(item => `${item.key.name}: ${item.error instanceof NoLongerCandidateError ? 'no longer an unattached cleanup candidate' : 'deletion failed'}`),
+          ...outcome.failed.map(item => `${item.key.name}: ${item.error instanceof NoLongerCandidateError ? 'no longer an unattached cleanup candidate' : isStaleCsrf(item.error) ? STALE_CSRF_MESSAGE : 'deletion failed'}`),
           ...outcome.indeterminate.map(item => `${item.key.name}: deletion outcome needs verification`),
         ])
         focusResult()
