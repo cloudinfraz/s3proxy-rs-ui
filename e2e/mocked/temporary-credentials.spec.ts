@@ -147,6 +147,30 @@ test('UI074-03 does not collect, persist, request, or render credential values',
   fixture.verify()
 })
 
+test('a focused role search field does not move when the runtime capabilities arrive above it', async ({ page }) => {
+  const fixture = await temporaryCredentialsFixture(page)
+  fixture.setCapabilities({
+    sts_enabled: true, iam_assume_role_enabled: true, iam_account_configured: true,
+    assume_role_ready: true, public_sts_endpoint: 'https://control.example.test/sts',
+    public_s3_endpoint: 'https://data.example.test',
+  })
+  const release = fixture.holdRequests()
+  await page.goto('/admin/ui/temporary-credentials')
+  await expect(page.getByText('Loading runtime capabilities...')).toBeVisible()
+  const field = page.getByLabel('Search roles by name')
+  await field.focus()
+  const before = await field.boundingBox()
+  release()
+  await expect(page.getByRole('heading', { name: 'AssumeRole ready' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Client endpoints' })).toBeVisible()
+  const after = await field.boundingBox()
+  // The late arrival of the readiness and endpoint text must not push the focused field (WCAG 2.4.11, layout shift).
+  expect(Math.abs(after!.y - before!.y)).toBeLessThan(2)
+  await expect(field).toBeFocused()
+  expect(await field.evaluate(element => element.getBoundingClientRect().bottom <= window.innerHeight)).toBe(true)
+  fixture.verify()
+})
+
 test('UI074-01 exposes loading, request failures, and explicit recovery', async ({ page }) => {
   const fixture = await temporaryCredentialsFixture(page)
   fixture.setCapabilities({

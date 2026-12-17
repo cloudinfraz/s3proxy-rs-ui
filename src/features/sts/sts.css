@@ -139,3 +139,8 @@
     font-size: 11px;
   }
 }
+
+/* Keeps the layout of the readiness and endpoint text while the capabilities load, so a focused field below does not move when they arrive. */
+.sts-placeholder {
+  visibility: hidden;
+}
