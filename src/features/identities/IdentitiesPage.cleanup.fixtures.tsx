@@ -194,8 +194,7 @@ export function NavigationProbe() {
 }
 
 /** `staleTime` 10_000 reproduces the production cache of ControlApp.tsx. */
-export function renderPage(url = '/', staleTime = 0) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime }, mutations: { retry: false } } })
+export function renderPage(url = '/', staleTime = 0, client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime }, mutations: { retry: false } } })) {
   return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[url]}><NavigationProbe /><IdentitiesPage /></MemoryRouter></QueryClientProvider>)
 }
 
