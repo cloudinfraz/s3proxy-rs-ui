@@ -23,12 +23,12 @@ async function expectFocusVisibleAndTargetSize(control: Locator) {
   expect(box).not.toBeNull()
   expect(box!.width).toBeGreaterThanOrEqual(24)
   expect(box!.height).toBeGreaterThanOrEqual(24)
-  const unobscured = await control.evaluate(element => {
+  // Polled: the focus scroll and a late layout shift of the page settle within a moment on a slow runner (the first check right after a page load was a race).
+  await expect.poll(() => control.evaluate(element => {
     const rect = element.getBoundingClientRect()
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
     return rect.top >= 0 && rect.bottom <= window.innerHeight && hit !== null && (hit === element || element.contains(hit))
-  })
-  expect(unobscured).toBe(true)
+  }), { timeout: 3000 }).toBe(true)
 }
 
 test('login is accessible', async ({ page }) => {
@@ -597,5 +597,40 @@ test('bucket routing search field, results and messages are accessible (T020)', 
   await expect(page.getByText('No virtual bucket name starts with "none".')).toBeVisible()
   await expectNoBlockingViolations(page)
   await expectFocusVisibleAndTargetSize(await tabTo(page, page.getByRole('button', { name: 'Clear search' })))
+  verifyRequests()
+})
+
+test('backend picker typeahead, results and messages are accessible (T022)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.route(url => url.pathname === '/admin/ui/backend-options', route => {
+    const prefix = new URL(route.request().url()).searchParams.get('name_prefix')
+    const items = prefix === 'none' ? [] : [{ id: '00000000-0000-4000-8000-000000000001', name: 'fixture-backend', azure_account: 'fixtureaccount', auth_mode: 'managed_identity', enabled: true }]
+    return route.fulfill({ json: { items, next_after_id: prefix === 'fixture' ? '00000000-0000-4000-8000-000000000001' : null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['StorageBackendOptionPage'] })
+  })
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'S3 identities', exact: true }).click()
+  await page.getByRole('button', { name: 'Create identity', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create S3 identity' })
+  const field = dialog.getByRole('combobox', { name: 'Search backends by name' })
+  await field.focus()
+  await expectFocusVisibleAndTargetSize(field)
+  await field.fill('fixture')
+  await field.press('Enter')
+  await expect(dialog.getByRole('listbox')).toBeVisible()
+  await expect(dialog.locator('.search-combobox-status')).toContainText('are listed')
+  await expect(field).toHaveAttribute('aria-expanded', 'true')
+  await field.press('ArrowDown')
+  await expect(field).toHaveAttribute('aria-activedescendant', /.+/)
+  await expectNoBlockingViolations(page)
+  await field.press('Escape')
+  await field.fill('bad term')
+  await field.press('Enter')
+  await expect(dialog.getByText(/^Not searched\./)).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await field.fill('none')
+  await field.press('Enter')
+  await expect(dialog.getByText('No backend name starts with "none".')).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await expectFocusVisibleAndTargetSize(await tabTo(page, dialog.getByRole('button', { name: 'Clear backend search' })))
   verifyRequests()
 })
