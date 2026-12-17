@@ -2,7 +2,7 @@
 // #263: the stale-CSRF refusal in the identity bulk cleanup. Only the failed row's text changes; counts, order and requests do not.
 import { cleanup, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { STALE_CSRF_MESSAGE } from '../../api/stale-csrf'
+import { STALE_CSRF_ITEM_MESSAGE } from '../../api/stale-csrf'
 import { invokeOperation } from '../../api/operations'
 
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
@@ -25,7 +25,7 @@ describe('identity bulk cleanup with a stale CSRF refusal', () => {
     selectListed()
     await confirmRun(3)
     const result = (await screen.findByText('2 deleted, 1 failed, 0 need verification.')).closest('[role="status"]') as HTMLElement
-    expect(within(result).getAllByRole('listitem').map(item => item.textContent)).toEqual([`KEY002: ${STALE_CSRF_MESSAGE}`])
+    expect(within(result).getAllByRole('listitem').map(item => item.textContent)).toEqual([`KEY002: ${STALE_CSRF_ITEM_MESSAGE}`])
     expect(backend.reviewedDeletes()).toEqual(['KEY001', 'KEY002', 'KEY003']) // one request per item, no replay, no stop
   })
 
@@ -38,6 +38,6 @@ describe('identity bulk cleanup with a stale CSRF refusal', () => {
     selectListed()
     await confirmRun(2)
     const result = (await screen.findByText('0 deleted, 2 failed, 0 need verification.')).closest('[role="status"]') as HTMLElement
-    expect(within(result).getAllByRole('listitem').map(item => item.textContent)).toEqual([`KEY001: ${STALE_CSRF_MESSAGE}`, 'KEY002: deletion failed'])
+    expect(within(result).getAllByRole('listitem').map(item => item.textContent)).toEqual([`KEY001: ${STALE_CSRF_ITEM_MESSAGE}`, 'KEY002: deletion failed'])
   })
 })

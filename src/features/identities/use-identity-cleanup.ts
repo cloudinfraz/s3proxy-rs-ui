@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
-import { isStaleCsrf, STALE_CSRF_MESSAGE } from '../../api/stale-csrf'
+import { isStaleCsrf, STALE_CSRF_ITEM_MESSAGE } from '../../api/stale-csrf'
 import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
 import type { useReviewedMutation } from '../lifecycle/use-reviewed-mutation'
@@ -24,7 +24,7 @@ class NotDeletableError extends Error {
 }
 
 const failureText = (item: { key: Identity; error: Error }) => isStaleCsrf(item.error)
-  ? `${item.key.s3_access_key}: ${STALE_CSRF_MESSAGE}`
+  ? `${item.key.s3_access_key}: ${STALE_CSRF_ITEM_MESSAGE}`
   : item.error instanceof ChangedSinceReviewError
   ? `${item.key.s3_access_key}: changed since review, not deleted`
   : item.error instanceof ReviewUnavailableError

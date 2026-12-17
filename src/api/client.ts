@@ -108,16 +108,22 @@ async function readBoundedText(response: Response, maximumBytes = 16_384) {
   }
 }
 
-// Strict: an XML response whose root is Error with direct children Code=AccessDenied and Message=Invalid CSRF token.
+// Strict: the standard S3-style envelope the backend serializes (S3ProxyError Display): media type application/xml or text/xml,
+// root Error, only the standard leaf fields Code, Message, Resource and RequestId (each at most once, text only), with
+// Code=AccessDenied and Message="Access denied: Invalid CSRF token".
+const envelopeFields = new Set(['Code', 'Message', 'Resource', 'RequestId'])
 function isStaleCsrfRefusal(response: Response, body: string) {
-  if (response.status !== 403 || !(response.headers.get('content-type') ?? '').includes('xml') || typeof DOMParser === 'undefined') return false
-  const root = new DOMParser().parseFromString(body, 'application/xml').documentElement
-  if (!root || root.localName !== 'Error' || root.getElementsByTagName('parsererror').length > 0) return false
-  const text = (name: string) => {
-    const found = Array.from(root.children).filter(child => child.localName === name)
-    return found.length === 1 ? found[0].textContent : null
+  const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  if (response.status !== 403 || !['application/xml', 'text/xml'].includes(mediaType) || typeof DOMParser === 'undefined') return false
+  const document = new DOMParser().parseFromString(body, 'application/xml')
+  const root = document.documentElement
+  if (!root || root.localName !== 'Error' || root.namespaceURI !== null || document.getElementsByTagName('parsererror').length > 0) return false
+  const seen = new Map<string, string | null>()
+  for (const child of Array.from(root.children)) {
+    if (!envelopeFields.has(child.localName) || child.namespaceURI !== null || child.children.length > 0 || seen.has(child.localName)) return false
+    seen.set(child.localName, child.textContent)
   }
-  return text('Code') === 'AccessDenied' && text('Message') === 'Invalid CSRF token'
+  return seen.get('Code') === 'AccessDenied' && seen.get('Message') === 'Access denied: Invalid CSRF token'
 }
 
 async function toApiError(response: Response, mutating: boolean) {

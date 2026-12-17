@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { ApiError } from '../../api/client'
-import { markStaleCsrf, STALE_CSRF_MESSAGE } from '../../api/stale-csrf'
+import { markStaleCsrf, STALE_CSRF_ITEM_MESSAGE, STALE_CSRF_MESSAGE } from '../../api/stale-csrf'
 import { invokeOperation } from '../../api/operations'
 import ManagedPolicies from './ManagedPolicies'
 import { candidatePage, page } from './ManagedPolicies.cleanup.fixtures'
@@ -43,7 +43,7 @@ describe('policy bulk cleanup with a stale CSRF refusal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete selected (3)' }))
     fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Delete unattached policies' })).getByRole('button', { name: 'Delete 3 policies' }))
     expect(await screen.findByText('1 deleted, 2 failed, 0 need verification.')).toBeTruthy()
-    expect(screen.getByText(`Candidate002: ${STALE_CSRF_MESSAGE}`)).toBeTruthy()
+    expect(screen.getByText(`Candidate002: ${STALE_CSRF_ITEM_MESSAGE}`)).toBeTruthy()
     expect(screen.getByText('Candidate003: deletion failed')).toBeTruthy()
     expect(deleted).toEqual(['cand-001', 'cand-002', 'cand-003'])
   })

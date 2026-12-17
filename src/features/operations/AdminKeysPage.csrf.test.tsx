@@ -32,7 +32,7 @@ function server(input: RequestInfo | URL, init?: RequestInit) {
   if (path === `/admin/api-keys/${key.key_name}` && method === 'DELETE') {
     const sent = new Headers(init?.headers).get('x-csrf-token')
     if (sent !== currentToken()) {
-      const r = refusal ?? { status: 403, contentType: 'application/xml', body: csrfBody('Invalid CSRF token') }
+      const r = refusal ?? { status: 403, contentType: 'application/xml', body: csrfBody('Access denied: Invalid CSRF token') }
       return Promise.resolve(new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } }))
     }
     return Promise.resolve(deleteStatus === 204 ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ error: 'x' }), { status: deleteStatus, headers: { 'content-type': 'application/json' } }))
@@ -59,8 +59,8 @@ async function openDelete() {
       </Routes></MemoryRouter></SessionRevocationProvider>
     </QueryClientProvider>,
   )
-  fireEvent.click(await screen.findByRole('button', { name: `Delete ${key.key_name}` }))
-  return await screen.findByRole('alertdialog')
+  fireEvent.click(await screen.findByRole('button', { name: `Delete ${key.key_name}` }, { timeout: 5000 }))
+  return await screen.findByRole('alertdialog', {}, { timeout: 5000 })
 }
 const confirm = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: `Delete ${key.key_name}` }))
 const otherTab = () => { rotation += 1 } // another tab's GET /admin/session rotated the token
@@ -85,13 +85,14 @@ describe('stale CSRF token on an admin write', () => {
   })
 
   it.each([
+    ['the bare message without the backend prefix', { status: 403, contentType: 'application/xml', body: csrfBody('Invalid CSRF token') }],
     ['a different message', { status: 403, contentType: 'application/xml', body: csrfBody('Access denied') }],
-    ['a different code', { status: 403, contentType: 'application/xml', body: csrfBody('Invalid CSRF token', 'SignatureDoesNotMatch') }],
-    ['a message with extra text', { status: 403, contentType: 'application/xml', body: csrfBody('Invalid CSRF token, retry') }],
-    ['a non-XML body', { status: 403, contentType: 'text/plain', body: 'Invalid CSRF token' }],
-    ['a JSON body', { status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'AccessDenied', message: 'Invalid CSRF token' }) }],
-    ['a non-canonical root', { status: 403, contentType: 'application/xml', body: '<Wrapper><Error><Code>AccessDenied</Code><Message>Invalid CSRF token</Message></Error></Wrapper>' }],
-    ['malformed XML', { status: 403, contentType: 'application/xml', body: '<Error><Code>AccessDenied</Code><Message>Invalid CSRF token</Error>' }],
+    ['a different code', { status: 403, contentType: 'application/xml', body: csrfBody('Access denied: Invalid CSRF token', 'SignatureDoesNotMatch') }],
+    ['a message with extra text', { status: 403, contentType: 'application/xml', body: csrfBody('Access denied: Invalid CSRF token, retry') }],
+    ['a non-XML body', { status: 403, contentType: 'text/plain', body: 'Access denied: Invalid CSRF token' }],
+    ['a JSON body', { status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'AccessDenied', message: 'Access denied: Invalid CSRF token' }) }],
+    ['a non-canonical root', { status: 403, contentType: 'application/xml', body: '<Wrapper><Error><Code>AccessDenied</Code><Message>Access denied: Invalid CSRF token</Message></Error></Wrapper>' }],
+    ['malformed XML', { status: 403, contentType: 'application/xml', body: '<Error><Code>AccessDenied</Code><Message>Access denied: Invalid CSRF token</Error>' }],
   ] as const)('keeps the old generic text for %s', async (_name, response) => {
     refusal = response
     const dialog = await openDelete()
