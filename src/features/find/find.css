@@ -162,3 +162,12 @@
 .role-search-scope p {
   margin: 0;
 }
+
+.policy-typeahead {
+  max-width: 560px;
+  margin: 16px 0;
+}
+
+.policy-typeahead .exact-finder-rule {
+  margin-top: 6px;
+}

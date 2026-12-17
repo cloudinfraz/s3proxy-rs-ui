@@ -7,14 +7,15 @@ import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
 import { DataTable, DestructiveDialog, ErrorBanner, Modal, RefreshButton } from '../../components/control'
 import { ExactFinder, type ExactFinderControl } from '../find/exact-finder'
+import PolicyTypeahead from './PolicyTypeahead'
 import { PickerPager, PickerPagingText } from '../find/picker-paging'
 import IdentityFinder from '../identities/IdentityFinder'
 import { IdentitySelectorPagination, useIdentitySelectorPage } from '../identities/identity-selector'
 import { completionGuard } from '../operations/state'
 import { findPolicyByName, isPolicyName, policyNameInputPattern, policyNameInvalidText, policyNameMaxLength, policyNameRule, policyNotFoundText } from './policy-lookup'
-import { identityPolicyRequest, policyKeys, type IdentityPolicyAttachment, type IdentityPolicyReview, type PolicyDetail, type PolicySummary } from './policy-state'
+import { identityPolicyRequest, policyKeys, type IdentityPolicyAttachment, type IdentityPolicyReview, type PolicyChoice, type PolicyDetail } from './policy-state'
 
-type Review = { operation: 'attach' | 'detach'; detail: IdentityPolicyReview; policy: PolicySummary | IdentityPolicyAttachment }
+type Review = { operation: 'attach' | 'detach'; detail: IdentityPolicyReview; policy: PolicyChoice | IdentityPolicyAttachment }
 
 export default function IdentityPolicies() {
   const client = useQueryClient()
@@ -30,11 +31,13 @@ export default function IdentityPolicies() {
   const [policyId, setPolicyId] = useState('')
   // The explicit choice (picked from a page or found by exact name) is kept, with the summary it was made with, while the
   // operator pages the options; it is shown as an extra option when it is not on the shown page (009 T008, FR-121).
-  const [chosen, setChosen] = useState<PolicySummary | null>(null)
+  const [chosen, setChosen] = useState<PolicyChoice | null>(null)
   // The policy last found by exact name stays offered (as before) even when the operator then picks another one.
-  const [found, setFound] = useState<PolicySummary | null>(null)
+  const [found, setFound] = useState<PolicyChoice | null>(null)
   // True only while the current choice was made by the exact find; any manual pick sets it to false.
   const [choiceFromFind, setChoiceFromFind] = useState(false)
+  // Bumped after a successful attach so the finders drop their "found and selected" status with the choice it described.
+  const [findersEpoch, setFindersEpoch] = useState(0)
   const [focusReview, setFocusReview] = useState(0)
   const reviewButton = useRef<HTMLButtonElement>(null)
   const finder = useRef<ExactFinderControl>(null)
@@ -49,7 +52,7 @@ export default function IdentityPolicies() {
     guard.current.cancel(); setPending(false); setReview(null); setError(null)
   }
 
-  const policyIdOf = (policy: PolicySummary | IdentityPolicyAttachment) => 'id' in policy ? policy.id : policy.policy_id
+  const policyIdOf = (policy: PolicyChoice | IdentityPolicyAttachment) => 'id' in policy ? policy.id : policy.policy_id
 
   async function prepare(operation: 'attach' | 'detach', attachment?: IdentityPolicyAttachment) {
     if (!credentialId || pending) return
@@ -81,7 +84,7 @@ export default function IdentityPolicies() {
       const input = { parameters: { path: { credential_id: review.detail.credential_id } }, body: identityPolicyRequest(review.detail, review.policy) }
       if (review.operation === 'attach') await invokeOperation('attachReviewedAdminIdentityPolicy', input)
       else await invokeOperation('detachReviewedAdminIdentityPolicy', input)
-      await invalidateControl(client); setReview(null); setPolicyId(''); setChosen(null); setFound(null); await relationships.refetch()
+      await invalidateControl(client); setReview(null); setPolicyId(''); setChosen(null); setFound(null); setFindersEpoch(value => value + 1); await relationships.refetch()
     } catch (cause) {
       setError(cause instanceof Error ? cause : new Error('Attachment change failed')); setReview(null)
       if (cause instanceof ApiError && cause.status === 409) { await invalidateControl(client); await relationships.refetch() }
@@ -96,10 +99,12 @@ export default function IdentityPolicies() {
     invalidatePreparation(); setChosen(policy); setFound(policy); setChoiceFromFind(true); setPolicyId(policy.id); setFocusReview(value => value + 1)
     return `Policy "${policy.name}" found and selected. Review the attachment.`
   }
+  // A typeahead match becomes the retained explicit choice, like a found one (FR-121); focus stays in the combobox (APG).
+  function chooseTyped(policy: PolicyChoice) { finder.current?.cancel(); invalidatePreparation(); setChosen(policy); setFound(policy); setChoiceFromFind(true); setPolicyId(policy.id) }
   // A page change cancels an in-flight find so its late result cannot replace the retained choice; the choice itself stays.
   function pagePolicies(change: () => void) { finder.current?.cancel(); invalidatePreparation(); change() }
-  const offPage = (policy: PolicySummary | null) => policy !== null && !attached.has(policy.id) && !policies.data?.items.some(item => item.id === policy.id)
-  const extraOptions = [found, chosen].filter((policy, index, all): policy is PolicySummary => offPage(policy) && all.findIndex(other => other?.id === policy?.id) === index)
+  const offPage = (policy: PolicyChoice | null) => policy !== null && !attached.has(policy.id) && !policies.data?.items.some(item => item.id === policy.id)
+  const extraOptions = [found, chosen].filter((policy, index, all): policy is PolicyChoice => offPage(policy) && all.findIndex(other => other?.id === policy?.id) === index)
   function chooseFromPage(id: string) { invalidatePreparation(); setChoiceFromFind(false); setPolicyId(id); setChosen(policies.data?.items.find(item => item.id === id) ?? (id === found?.id ? found : chosen?.id === id ? chosen : null)) }
   const reviewPolicyName = review ? 'name' in review.policy ? review.policy.name : review.policy.policy_name : ''
   const reviewPolicyRevision = review ? 'revision' in review.policy ? review.policy.revision : review.policy.policy_revision : 0
@@ -111,7 +116,8 @@ export default function IdentityPolicies() {
     {credentialId && identitySelector.selectedQuery.isError && <ErrorBanner error={new Error('Selected identity metadata unavailable')} retry={() => { void identitySelector.selectedQuery.refetch() }} />}
     {policies.isError && <ErrorBanner error={new Error('Managed policy metadata unavailable')} retry={() => { void policies.refetch() }} />}
     {relationships.isError && <ErrorBanner error={relationships.error} retry={() => { void relationships.refetch() }} />}
-    {credentialId && <><ExactFinder key={credentialId} controlRef={finder} label="Find policy by exact name" pattern={policyNameInputPattern} maxLength={policyNameMaxLength} rule={policyNameRule} invalidText={policyNameInvalidText} notFoundText={policyNotFoundText} validate={isPolicyName} lookup={findPolicyByName} onFound={chooseFound} />
+    {credentialId && <><PolicyTypeahead key={`typeahead-${credentialId}-${findersEpoch}`} kind="identity" excluded={attached} onChoose={chooseTyped} />
+      <ExactFinder key={`${credentialId}-${findersEpoch}`} controlRef={finder} label="Find policy by exact name" pattern={policyNameInputPattern} maxLength={policyNameMaxLength} rule={policyNameRule} invalidText={policyNameInvalidText} notFoundText={policyNotFoundText} validate={isPolicyName} lookup={findPolicyByName} onFound={chooseFound} />
       <div className="policy-attach-row"><label>Managed policy<select value={policyId} onChange={event => chooseFromPage(event.target.value)}><option value="">Select policy (this page)</option>{extraOptions.map(policy => <option key={policy.id} value={policy.id}>{`${policy.name} (${policy.id === policyId ? 'chosen' : 'found'})`}</option>)}{policies.data?.items.filter(policy => !attached.has(policy.id)).map(policy => <option key={policy.id} value={policy.id}>{policy.name}</option>)}</select></label><button ref={reviewButton} disabled={!policyId || attached.has(policyId) || pending} onClick={() => { void prepare('attach') }}><LinkIcon size={16} />Review attachment</button></div>
       <PickerPagingText plural="Policies" order="ordered by id (not by name)" page={policyCursors.length} pageSize={100} shown={policies.data?.items.length ?? 0} hasNext={Boolean(policies.data?.next_after_id)} loading={policies.isFetching || !policies.data || policies.isError} />
       <PickerPager noun="policy" page={policyCursors.length} previous={() => pagePolicies(() => setPolicyCursors(value => value.slice(0, -1)))} next={() => { const nextCursor = policies.data?.next_after_id; if (nextCursor) pagePolicies(() => setPolicyCursors(value => [...value, nextCursor])) }} canPrevious={policyCursors.length > 1} canNext={Boolean(policies.data?.next_after_id)} pending={policies.isFetching} />

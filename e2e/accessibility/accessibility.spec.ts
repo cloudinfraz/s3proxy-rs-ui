@@ -247,6 +247,45 @@ test('identity-attach policy finder and option paging text are accessible', asyn
   verifyRequests()
 })
 
+test('identity-attach policy typeahead combobox, popup and messages are accessible (T014)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const fixtureId = '00000000-0000-4000-8000-000000000001'
+  const policy = { id: fixtureId, name: 'fixture-policy', description: null, revision: 0, built_in: false, deletable: true, credential_attachment_count: 0, role_attachment_count: 0, updated_at: '2026-09-05T00:00:00Z' } satisfies components['schemas']['AdminPolicySummary']
+  await page.route(`**/admin/ui/identities/${fixtureId}/policies?*`, route => route.fulfill({ json: {
+    credential_id: fixtureId, credential_revision: 1, items: [], next_after_id: null, impact_token: 'a'.repeat(64), default_page_size: 100, max_page_size: 200,
+  } satisfies components['schemas']['AdminIdentityPolicyPage'] }))
+  await page.route(url => url.pathname === '/admin/ui/policies' && url.searchParams.has('name_prefix'), route => {
+    const prefix = new URL(route.request().url()).searchParams.get('name_prefix')
+    return route.fulfill({ json: { items: prefix === 'none' ? [] : [policy], next_after_id: prefix === 'many' ? fixtureId : null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminPolicyPage'] })
+  })
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  await page.getByRole('tab', { name: 'Identity attachments' }).click()
+  const region = page.getByRole('region', { name: 'Identity attachments' })
+  await region.getByRole('combobox').first().selectOption(fixtureId)
+  const field = region.getByRole('combobox', { name: 'Search policies by name' })
+  await field.focus()
+  await expectFocusVisibleAndTargetSize(field)
+  await field.fill('fixture')
+  await expect(region.getByRole('listbox')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await expect(field).toHaveAttribute('aria-activedescendant', /.+/)
+  await expectNoBlockingViolations(page)
+  await field.fill('many')
+  await expect(region.getByText('More than 50 policies start with "many". Type more characters.').first()).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await field.fill('none')
+  await expect(region.locator('.search-combobox-status')).toContainText('No policy name starts with "none".')
+  await expectNoBlockingViolations(page)
+  await field.fill('fixture')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(field).toBeFocused()
+  await expectFocusVisibleAndTargetSize(field)
+  await expectNoBlockingViolations(page)
+  verifyRequests()
+})
+
 test('complete-list filters on Azure backends and Admin keys are accessible', async ({ page }) => {
   const verifyRequests = await mockControlApi(page)
   await page.goto('/admin/ui/')
