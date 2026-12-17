@@ -23,10 +23,11 @@ import '@fontsource/manrope/latin-600.css'
 import '@fontsource/manrope/latin-700.css'
 import '@fontsource/ibm-plex-mono/latin-400.css'
 import '@fontsource/ibm-plex-mono/latin-500.css'
+import { appQueryDefaults } from './query-defaults'
 import './control.css'
 import './features/shell/shell.css'
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: 'always' } } })
+const queryClient = new QueryClient({ defaultOptions: appQueryDefaults })
 
 function ProtectedShell() {
   const revocation = useSessionRevocation()
