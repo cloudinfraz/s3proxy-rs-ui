@@ -20,13 +20,15 @@ export default function BackendSearch({ selector, choose, usable = option => opt
   const { clear } = search
   useEffect(() => clear, [clear])
   if (!backendSearchDeclared) return null
+  // The matches belong to the committed term only: while the typed text differs (before its idle time or Enter) the old matches, note and hints are withdrawn.
+  const current = search.input === search.committed
   const items = query.data?.items ?? []
   const more = Boolean(query.data?.next_after_id)
-  const options = searching !== null && !query.isError ? items.filter(usable).map(option => ({ id: option.id, label: `${option.name} / ${option.azure_account}` })) : []
-  const status = [selector.restartNotice, rejected ? backendSearchInvalidText : searching === null || query.isError ? '' : query.isPending ? backendSearchPendingText(searching) : items.length === 0 ? backendSearchNoMatchText(searching) : backendSearchListedText(searching, more)].filter(Boolean).join(' ')
+  const options = current && searching !== null && !query.isError ? items.filter(usable).map(option => ({ id: option.id, label: `${option.name} / ${option.azure_account}` })) : []
+  const status = !current ? '' : [selector.restartNotice, rejected ? backendSearchInvalidText : searching === null || query.isError ? '' : query.isPending ? backendSearchPendingText(searching) : items.length === 0 ? backendSearchNoMatchText(searching) : backendSearchListedText(searching, more)].filter(Boolean).join(' ')
   return <div className="backend-search">
     <SearchCombobox label={backendSearchLabel} value={search.input} options={options} maxLength={backendSearchMaxLength} onChange={search.setInput} onCommit={search.submit} onClear={search.clear} onSelect={option => { choose(option.id) }}
-      status={status} note={searching !== null && more ? backendSearchMoreNote(searching) : undefined} />
+      status={status} note={current && searching !== null && more ? backendSearchMoreNote(searching) : undefined} />
     <button type="button" className="backend-search-clear" disabled={search.input === ''} onClick={search.clear}><X size={16} aria-hidden="true" />Clear backend search</button>
     <p className={rejected ? 'exact-finder-rule invalid' : 'exact-finder-rule'}>{backendSearchRule}</p>
     {searching !== null && query.isError && <ErrorBanner error={query.error} retry={() => { void query.refetch() }} />}

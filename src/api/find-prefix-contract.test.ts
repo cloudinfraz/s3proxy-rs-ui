@@ -303,7 +303,7 @@ function invocations(source: string) {
 /** The operations a source sends `name_prefix` with: the call's own arguments, or a `query` variable declared with it (a shared variable counts for each call that passes it). */
 function namePrefixOperations(source: string) {
   const variables = [...source.matchAll(/(?:const|let)\s+(\w+)\s*=\s*\{[^\n]*\bname_prefix\b/g)].map(match => match[1])
-  return [...new Set(invocations(source).filter(call => NAME_PREFIX.test(call.args) || variables.some(name => new RegExp(`\\b${name}\\b`).test(call.args))).map(call => call.id))].sort()
+  return [...new Set(invocations(source).filter(call => NAME_PREFIX.test(call.args) || variables.some(name => new RegExp(`\\b${name}\\b(?!\\s*:)`).test(call.args))).map(call => call.id))].sort()
 }
 
 it('name_prefix is sent only by the actual calls of each send point: Managed policies listAdminPolicies, policy pickers both policy operations, backend picker listBackendOptions (T022 #249, T014 #241)', () => {

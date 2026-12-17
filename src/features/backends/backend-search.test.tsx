@@ -222,4 +222,54 @@ describe('backend picker typeahead (009 US6-1)', () => {
     await waitFor(() => expect(lists().at(-1)).toEqual({ limit: 100 }))
     expect(screen.getByRole('option', { name: 'alpha-1' })).toBeTruthy()
   })
+
+  it('typing a new term at once invalidates the old matches: no old option, note or "listed" hint can be chosen before the new term is committed; the chosen backend id stays', async () => {
+    mount()
+    await screen.findByRole('option', { name: 'alpha-1' })
+    field().focus()
+    type('alpha')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    await screen.findByRole('listbox')
+    fireEvent.keyDown(field(), { key: 'ArrowDown' })
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    const select = screen.getByLabelText('Default backend') as HTMLSelectElement
+    expect(select.value).toBe(backendId(1))
+    type('beta')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(status()).not.toContain('alpha')
+    fireEvent.keyDown(field(), { key: 'ArrowDown' })
+    fireEvent.keyDown(field(), { key: 'ArrowDown' })
+    expect(field().hasAttribute('aria-activedescendant')).toBe(false)
+    fireEvent.keyDown(field(), { key: 'Enter' }) // no active option: commits "beta", chooses nothing
+    expect(select.value).toBe(backendId(1))
+    await waitFor(() => expect(lists().at(-1)).toEqual({ limit: 100, name_prefix: 'beta' }))
+    expect(lists().slice(1).every(query => query.name_prefix !== undefined)).toBe(true) // no request falls back to the plain list
+    await screen.findByRole('option', { name: 'beta-1 / account4' })
+    expect(select.value).toBe(backendId(1))
+  })
+
+  it('a late answer of a superseded term is never offered', async () => {
+    const slow: { resolve?: (value: unknown) => void } = {}
+    api.mockImplementation(async (op, input) => {
+      const query = input?.parameters?.query ?? {}
+      if (op === 'listBackendOptions') {
+        if (query.name_prefix === 'alpha') return new Promise(resolve => { slow.resolve = resolve })
+        return server(query)
+      }
+      if (op === 'getBackendOption') return backendOption(Number(input?.parameters?.path?.backend_id.slice(-12)))
+      throw new Error(`unexpected request ${op}`)
+    })
+    mount()
+    await screen.findByRole('option', { name: 'alpha-1' })
+    type('alpha')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    await waitFor(() => expect(slow.resolve).toBeDefined())
+    type('beta')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    await screen.findByRole('option', { name: 'beta-1 / account4' })
+    await act(async () => { slow.resolve?.(server({ name_prefix: 'alpha' })) })
+    await idle(50)
+    expect(screen.getByRole('listbox').textContent).toBe('beta-1 / account4')
+    expect(status()).toContain('"beta"')
+  })
 })
