@@ -23,12 +23,12 @@ async function expectFocusVisibleAndTargetSize(control: Locator) {
   expect(box).not.toBeNull()
   expect(box!.width).toBeGreaterThanOrEqual(24)
   expect(box!.height).toBeGreaterThanOrEqual(24)
-  const unobscured = await control.evaluate(element => {
+  // Polled: the focus scroll and a late layout shift of the page settle within a moment on a slow runner (the first check right after a page load was a race).
+  await expect.poll(() => control.evaluate(element => {
     const rect = element.getBoundingClientRect()
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
     return rect.top >= 0 && rect.bottom <= window.innerHeight && hit !== null && (hit === element || element.contains(hit))
-  })
-  expect(unobscured).toBe(true)
+  }), { timeout: 3000 }).toBe(true)
 }
 
 test('login is accessible', async ({ page }) => {
