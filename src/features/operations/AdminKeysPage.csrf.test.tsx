@@ -11,7 +11,7 @@ import Shell from '../shell/Shell'
 import { SessionRevocationProvider } from '../shell/revocation'
 import AdminKeysPage from './AdminKeysPage'
 
-const csrfBody = (message: string, code = 'AccessDenied') => `<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>${message}</Message><RequestId>r1</RequestId></Error>`
+const csrfBody = (message: string, code = 'AccessDenied') => `<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>${message}</Message></Error>`
 const key = { id: '00000000-0000-4000-8000-000000000001', key_name: 'synthetic-key', enabled: true, status: 'active', created_at: '2026-01-01T00:00:00Z', created_by: null, description: null, expires_at: null, last_used_at: null }
 
 type Refusal = { status: number; contentType: string; body: string } | null
@@ -86,6 +86,7 @@ describe('stale CSRF token on an admin write', () => {
 
   it.each([
     ['the bare message without the backend prefix', { status: 403, contentType: 'application/xml', body: csrfBody('Invalid CSRF token') }],
+    ['a RequestId field', { status: 403, contentType: 'application/xml', body: csrfBody('Access denied: Invalid CSRF token').replace('</Error>', '<RequestId>r1</RequestId></Error>') }],
     ['a different message', { status: 403, contentType: 'application/xml', body: csrfBody('Access denied') }],
     ['a different code', { status: 403, contentType: 'application/xml', body: csrfBody('Access denied: Invalid CSRF token', 'SignatureDoesNotMatch') }],
     ['a message with extra text', { status: 403, contentType: 'application/xml', body: csrfBody('Access denied: Invalid CSRF token, retry') }],

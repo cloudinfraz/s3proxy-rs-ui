@@ -108,22 +108,33 @@ async function readBoundedText(response: Response, maximumBytes = 16_384) {
   }
 }
 
-// Strict: the standard S3-style envelope the backend serializes (S3ProxyError Display): media type application/xml or text/xml,
-// root Error, only the standard leaf fields Code, Message, Resource and RequestId (each at most once, text only), with
-// Code=AccessDenied and Message="Access denied: Invalid CSRF token".
-const envelopeFields = new Set(['Code', 'Message', 'Resource', 'RequestId'])
+// Strict: exactly what the backend serializes (S3ProxyError Display): content type application/xml and an Error root holding
+// only the unnamespaced elements Code and Message, each a single text node, with only formatting whitespace between nodes.
+// Code=AccessDenied and Message="Access denied: Invalid CSRF token". Any other structure follows the ordinary 403 path.
+const isWhitespace = (node: Node) => node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? '').trim() === ''
+function onlyText(element: Element) {
+  if (element.attributes.length > 0 || element.childNodes.length !== 1) return null
+  const [text] = Array.from(element.childNodes)
+  return text.nodeType === Node.TEXT_NODE ? text.nodeValue : null
+}
 function isStaleCsrfRefusal(response: Response, body: string) {
-  const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
-  if (response.status !== 403 || !['application/xml', 'text/xml'].includes(mediaType) || typeof DOMParser === 'undefined') return false
+  const mediaType = (response.headers.get('content-type') ?? '').trim().toLowerCase()
+  if (response.status !== 403 || mediaType !== 'application/xml' || typeof DOMParser === 'undefined') return false
   const document = new DOMParser().parseFromString(body, 'application/xml')
+  if (document.getElementsByTagName('parsererror').length > 0) return false
   const root = document.documentElement
-  if (!root || root.localName !== 'Error' || root.namespaceURI !== null || document.getElementsByTagName('parsererror').length > 0) return false
-  const seen = new Map<string, string | null>()
-  for (const child of Array.from(root.children)) {
-    if (!envelopeFields.has(child.localName) || child.namespaceURI !== null || child.children.length > 0 || seen.has(child.localName)) return false
-    seen.set(child.localName, child.textContent)
+  if (!root || root.localName !== 'Error' || root.namespaceURI !== null || root.attributes.length > 0) return false
+  // No doctype, comment or processing instruction around the root.
+  if (Array.from(document.childNodes).some(node => node !== root)) return false
+  const fields = new Map<string, string | null>()
+  for (const node of Array.from(root.childNodes)) {
+    if (isWhitespace(node)) continue
+    if (node.nodeType !== Node.ELEMENT_NODE) return false
+    const element = node as Element
+    if (element.namespaceURI !== null || !['Code', 'Message'].includes(element.localName) || fields.has(element.localName)) return false
+    fields.set(element.localName, onlyText(element))
   }
-  return seen.get('Code') === 'AccessDenied' && seen.get('Message') === 'Access denied: Invalid CSRF token'
+  return fields.size === 2 && fields.get('Code') === 'AccessDenied' && fields.get('Message') === 'Access denied: Invalid CSRF token'
 }
 
 async function toApiError(response: Response, mutating: boolean) {

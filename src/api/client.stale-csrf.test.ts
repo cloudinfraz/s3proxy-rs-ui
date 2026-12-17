@@ -7,7 +7,7 @@ import { isStaleCsrf, STALE_CSRF_MESSAGE } from './stale-csrf'
 afterEach(() => { setCsrfToken(null); setProtectedForbiddenHandler(null); vi.unstubAllGlobals() })
 
 const reply = (body: string, status = 403, contentType = 'application/xml') => new Response(body, { status, headers: { 'content-type': contentType } })
-const canonical = '<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Access denied: Invalid CSRF token</Message><RequestId>r</RequestId></Error>'
+const canonical = '<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Access denied: Invalid CSRF token</Message></Error>'
 async function failure(response: Response, init: RequestInit = { method: 'DELETE' }) {
   setCsrfToken('t')
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
@@ -35,6 +35,19 @@ describe('stale CSRF refusal recognition', () => {
     ['a namespaced envelope', reply(canonical.replace('<Error>', '<Error xmlns="urn:other">'))],
     ['an HTML media type', reply(canonical, 403, 'text/html')],
     ['a lookalike XML media type', reply(canonical, 403, 'application/xhtml+xml')],
+    ['a RequestId field', reply(canonical.replace('</Error>', '<RequestId>r</RequestId></Error>'))],
+    ['a Resource field', reply(canonical.replace('</Error>', '<Resource>/admin/x</Resource></Error>'))],
+    ['text/xml', reply(canonical, 403, 'text/xml')],
+    ['a charset parameter', reply(canonical, 403, 'application/xml; charset=utf-8')],
+    ['an attribute on a field', reply(canonical.replace('<Code>', '<Code id="1">'))],
+    ['an attribute on the root', reply(canonical.replace('<Error>', '<Error a="1">'))],
+    ['a missing Message', reply('<Error><Code>AccessDenied</Code></Error>')],
+    ['a comment inside', reply(canonical.replace('<Code>', '<!-- x --><Code>'))],
+    ['a CDATA value', reply(canonical.replace('Access denied: Invalid CSRF token', '<![CDATA[Access denied: Invalid CSRF token]]>'))],
+    ['text outside the fields', reply(canonical.replace('<Code>', 'stray<Code>'))],
+    ['a child element in a field', reply(canonical.replace('AccessDenied', '<b>AccessDenied</b>'))],
+    ['a doctype', reply(`<!DOCTYPE Error>${canonical}`)],
+    ['padded field text', reply(canonical.replace('<Code>AccessDenied', '<Code> AccessDenied'))],
     ['a JSON body', reply('{"Code":"AccessDenied","Message":"Access denied: Invalid CSRF token"}', 403, 'application/json')],
     ['a plain text body', reply(canonical, 403, 'text/plain')],
     ['status 401', reply(canonical, 401)],
@@ -46,12 +59,9 @@ describe('stale CSRF refusal recognition', () => {
     expect(error.message).not.toBe(STALE_CSRF_MESSAGE)
   })
 
-  it.each(['application/xml', 'text/xml', 'application/xml; charset=utf-8', 'Text/XML;charset=UTF-8'])('recognizes the envelope under the standard media type %s', async type => {
-    expect(isStaleCsrf(await failure(reply(canonical, 403, type)))).toBe(true)
-  })
-
-  it('accepts the optional standard Resource field', async () => {
-    expect(isStaleCsrf(await failure(reply(canonical.replace('<RequestId>', '<Resource>/admin/x</Resource><RequestId>'))))).toBe(true)
+  it('recognizes ordinary XML formatting whitespace between the two fields', async () => {
+    const pretty = '<?xml version="1.0" encoding="UTF-8"?>\n<Error>\n  <Code>AccessDenied</Code>\n  <Message>Access denied: Invalid CSRF token</Message>\n</Error>\n'
+    expect(isStaleCsrf(await failure(reply(pretty)))).toBe(true)
   })
 
   it('does not treat a read as a CSRF refusal', async () => {
