@@ -131,7 +131,10 @@ test('UI074-03 does not collect, persist, request, or render credential values',
   const fixture = await temporaryCredentialsFixture(page)
   const secretMarker = 'synthetic-live-secret-must-not-appear'
   await page.goto(`/admin/ui/temporary-credentials#${encodeURIComponent('guidance')}`)
-  await expect(page.locator('input, textarea, select')).toHaveCount(0)
+  // T019 (#246): the only input is the role name search field; there is still no field for any credential value.
+  await expect(page.locator('input, textarea, select')).toHaveCount(1)
+  await expect(page.getByLabel('Search roles by name')).toHaveCount(1)
+  await expect(page.locator('input[type="password"], textarea, select')).toHaveCount(0)
   const browserState = await page.evaluate(() => ({
     local: { ...localStorage }, session: { ...sessionStorage },
     url: window.location.href, body: document.body.textContent,

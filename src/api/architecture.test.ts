@@ -30,7 +30,8 @@ describe('API architecture boundary', () => {
     // 009 T004-T006: +4 invocations and +1 operation id (the exact finder lookups): getCredential, and one more call each of
     // getIdentityProjection, getBackendProjection and getAdminDirectBucketPolicy (already invoked elsewhere).
     // US6 (#195): +1 invocation and +1 operation id, getAdminIdentityCleanupSummary on S3 identities.
-    expect(operationIds).toHaveLength(82)
+    // T019 (#246): -1 invocation, the two listAdminRoles calls (IAM roles, Temporary credentials) became the one in use-role-list.ts.
+    expect(operationIds).toHaveLength(81)
     expect(new Set(operationIds).size).toBe(68)
     expect(unknown).toEqual([])
   })

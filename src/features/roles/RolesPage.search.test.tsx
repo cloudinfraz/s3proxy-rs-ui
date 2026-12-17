@@ -2,8 +2,8 @@
 // T019 (#246, 009 US6-1): "Search roles by name" on the IAM roles page. Rendered page, real React Query, real typing, request log of
 // every invokeOperation call with the EXACT query. API mocked only at invokeOperation. Synthetic data only. The synthetic backend lives
 // here (a test file) because the contract guard scans production-named files for the parameter.
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, focusManager, onlineManager } from '@tanstack/react-query'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/client'
 import type { Schema } from '../../api/control'
@@ -48,12 +48,13 @@ function install(custom?: typeof handler) {
       return answer.body as never
     }
     if (op === 'getCapabilities') return { assume_role_ready: true }
+    if (op === 'getAdminRole') { const role = roleCatalog().find(row => row.id === input?.parameters?.path?.role_id)!; return { role, trust: { statements: [] }, policies: [], retained_sessions: { count: 0, truncated: false, deletion_eligible: false }, impact_token: 't', limits: rolePage([], null).limits } }
     throw new Error(`unexpected request ${op}`)
   })
   return backend
 }
 // The production cache time of ControlApp.tsx (staleTime 10 s) is the default here: a returning key must not be served from the cache unseen.
-const render_ = (staleTime = 10_000) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } })}><RolesPage /></QueryClientProvider>)
+const render_ = (staleTime = 10_000) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime, refetchOnWindowFocus: 'always' } } })}><RolesPage /></QueryClientProvider>)
 const wire = (query?: Query) => Object.fromEntries(Object.entries(query ?? {}).filter(([, value]) => value !== undefined))
 const lists = () => calls.filter(call => call.op === 'listAdminRoles').map(call => wire(call.query))
 const field = () => screen.getByLabelText('Search roles by name') as HTMLInputElement
@@ -282,5 +283,47 @@ describe('Create role while searching', () => {
     await listed()
     await screen.findByText('/Report-001')
     expect((screen.getByRole('button', { name: /Create role/ }) as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
+describe('FR-182: no request the operator did not cause (tab focus, reconnect)', () => {
+  const returnToTab = () => act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
+  const reconnect = () => act(() => { onlineManager.setOnline(false); onlineManager.setOnline(true) })
+  afterEach(() => { focusManager.setFocused(undefined); onlineManager.setOnline(true) })
+  it('switching back to the tab or reconnecting sends no list request while a search term is active', async () => {
+    install(); render_()
+    await screen.findByText('/Admin_ops')
+    type('report'); enter()
+    await listed()
+    await screen.findByText('/Report-001')
+    const before = lists().length
+    returnToTab(); reconnect()
+    await wait(200)
+    expect(lists()).toHaveLength(before)
+    // Explicit Refresh still sends the same search.
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(lists()).toHaveLength(before + 1))
+    expect(lists().at(-1)).toStrictEqual({ limit: 100, role_name_prefix: 'report' })
+  })
+  it('without a search term the plain list keeps its refresh on tab focus', async () => {
+    install(); render_()
+    await screen.findByText('/Admin_ops')
+    returnToTab()
+    await waitFor(() => expect(lists()).toStrictEqual([{ limit: 100 }, { limit: 100 }]))
+  })
+})
+
+describe('focus when the committed term removes the row whose detail is open', () => {
+  it('goes to a stable target (the search field or the page heading), not the document body, when the detail closes', async () => {
+    install(); render_()
+    await screen.findByText('/Admin_ops')
+    type('zeta')
+    fireEvent.click(screen.getByRole('button', { name: 'View Admin_ops' }))
+    await screen.findByText('arn:aws:iam::123456789012:role/Admin_ops')
+    await waitFor(() => expect(lists().at(-1)).toStrictEqual({ limit: 100, role_name_prefix: 'zeta' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'View Admin_ops' })).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }))
+    await waitFor(() => expect([field(), screen.getByRole('heading', { name: 'IAM roles' })]).toContain(document.activeElement))
+    expect(document.activeElement).not.toBe(document.body)
   })
 })

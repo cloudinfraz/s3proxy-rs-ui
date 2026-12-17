@@ -1,9 +1,11 @@
-import { useId, useRef, type KeyboardEvent } from 'react'
+import { useId, useRef, type KeyboardEvent, type RefObject } from 'react'
 import { Search, X } from 'lucide-react'
 import { roleSearchLabel, roleSearchMaxLength, roleSearchRule } from './role-search'
 import '../find/find.css'
 
 type Props = {
+  /** The page's stable focus target when a dialog closes and its opener row is gone. */
+  inputRef?: RefObject<HTMLInputElement | null>
   value: string
   onChange: (value: string) => void
   /** Enter: commit the term now. */
@@ -15,10 +17,11 @@ type Props = {
 }
 
 /** The search field of the IAM roles page. Presentation only: the term state is `useCommittedTerm` and the request is the page's own query. Enter commits at once (IME composition keeps its Enter); Escape clears. */
-export function RoleNameSearch({ value, onChange, onSubmit, onClear, invalid, status }: Props) {
+export function RoleNameSearch({ inputRef, value, onChange, onSubmit, onClear, invalid, status }: Props) {
   const inputId = useId()
   const ruleId = useId()
-  const input = useRef<HTMLInputElement>(null)
+  const own = useRef<HTMLInputElement>(null)
+  const input = inputRef ?? own
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Enter') { event.preventDefault(); onSubmit() }

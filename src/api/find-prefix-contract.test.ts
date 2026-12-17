@@ -110,7 +110,7 @@ const IDENTITY_PREFIXES = /\b(?:s3_access_key_prefix|azure_account_prefix)\b/
 const ROLE_PREFIX = /\brole_name_prefix\b/
 const PHASE_2_PREFIXES = /\b(?:virtual_bucket_name_prefix|bucket_prefix)\b/
 export const NAME_PREFIX_SENDERS = ['src/features/policies/ManagedPolicies.tsx']
-export const ROLE_PREFIX_SENDERS = ['src/features/roles/RolesPage.tsx'] // T019 #246: the IAM roles page (its synthetic backend is a test file)
+export const ROLE_PREFIX_SENDERS = ['src/features/roles/use-role-list.ts'] // T019 #246: the one hook behind the IAM roles page and the Temporary credentials role list (their synthetic backends are test files)
 export const IDENTITY_PREFIX_SENDERS = ['src/api/control.ts', 'src/features/identities/identity-search.ts', 'src/features/identities/IdentitiesPage.cleanup.fixtures.tsx']
 const isProduction = (path: string) =>
   /\.(?:ts|tsx|js|jsx|mjs)$/.test(path) && !/\.(?:test|spec|type-test)\.[a-z]+$/.test(path) && !/(?:^|\/)generated\//.test(path) && !path.endsWith('schema.d.ts')
