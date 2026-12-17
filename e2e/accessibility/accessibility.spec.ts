@@ -352,6 +352,37 @@ test('policy name search field, results and messages are accessible (T013)', asy
   verifyRequests()
 })
 
+test('bucket policy search field, results and messages are accessible (T021)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  await page.route(url => url.pathname === '/admin/ui/bucket-policies', route => {
+    const query = new URL(route.request().url()).searchParams
+    const items = query.get('bucket_prefix') === 'none' ? [] : [{ review_token: 'd'.repeat(64), revision: 1, scope: { kind: 'direct' as const, bucket: 'cleanup-bucket' }, updated_at: '2026-12-15T00:00:00Z' }]
+    return route.fulfill({ json: { items, next_after_key: null, default_page_size: 100, max_page_size: 200 } satisfies components['schemas']['AdminBucketPolicyPage'] })
+  })
+  await page.goto('/admin/ui/')
+  await page.getByRole('navigation', { name: 'Control navigation' }).getByRole('link', { name: 'Policies', exact: true }).click()
+  await page.getByRole('tab', { name: 'Bucket policies' }).click()
+  const field = page.getByLabel('Search bucket policies by bucket name')
+  await field.focus()
+  await expectFocusVisibleAndTargetSize(field)
+  await expectFocusVisibleAndTargetSize(await tabTo(page, page.getByRole('button', { name: 'Search', exact: true })))
+  await field.fill('cleanup')
+  await field.press('Enter')
+  await expect(page.getByText('Bucket policies whose bucket name starts with "cleanup"', { exact: true })).toBeVisible()
+  await expect(page.locator('.bucket-search [aria-live="polite"]')).toContainText('are listed')
+  await expectNoBlockingViolations(page)
+  await field.fill('bad term')
+  await field.press('Enter')
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await expectNoBlockingViolations(page)
+  await field.fill('none')
+  await field.press('Enter')
+  await expect(page.getByText('No bucket name starts with "none" in this scope.')).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await expectFocusVisibleAndTargetSize(await tabTo(page, page.getByRole('button', { name: 'Clear search' })))
+  verifyRequests()
+})
+
 test('bucket routing search field, results and messages are accessible (T020)', async ({ page }) => {
   const verifyRequests = await mockControlApi(page)
   await page.route(url => url.pathname === '/admin/ui/virtual-buckets', route => {
