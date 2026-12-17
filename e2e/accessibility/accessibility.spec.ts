@@ -383,6 +383,68 @@ test('bucket policy search field, results and messages are accessible (T021)', a
   verifyRequests()
 })
 
+test('IAM roles name search field, results and messages are accessible (T019)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const limits = { min_duration_seconds: 3600, max_duration_seconds: 43200, max_retirement_batch: 1000, retained_count_cap: 1000, default_page_size: 100, max_page_size: 200 } as const
+  const row: components['schemas']['AdminIamRole'] = { id: '00000000-0000-4000-8000-000000000001', role_id: 'AROA0000000000000001', account_id: '123456789012', role_path: '/', role_name: 'Reports', role_arn: 'arn:aws:iam::123456789012:role/Reports', resource_credential_id: '00000000-0000-4000-8000-000000000002', max_session_duration_seconds: 3600, enabled: true, lifecycle_revision: 0, trust_revision: 0, attachment_revision: 0, created_at: '2026-09-06T00:00:00Z', updated_at: '2026-09-06T00:00:00Z' }
+  await page.route(url => url.pathname === '/admin/ui/roles', route => {
+    const query = new URL(route.request().url()).searchParams
+    const items = query.get('role_name_prefix') === 'none' ? [] : [row]
+    return route.fulfill({ json: { items, next_after_id: null, limits } satisfies components['schemas']['AdminIamRolePage'] })
+  })
+  await page.goto('/admin/ui/iam-roles')
+  const field = page.getByLabel('Search roles by name')
+  await field.focus()
+  await expectFocusVisibleAndTargetSize(field)
+  await expectFocusVisibleAndTargetSize(await tabTo(page, page.getByRole('button', { name: 'Search', exact: true })))
+  await field.fill('rep')
+  await field.press('Enter')
+  await expect(page.getByText('Roles whose name starts with "rep"', { exact: true })).toBeVisible()
+  await expect(page.locator('.role-search [aria-live="polite"]')).toContainText('are listed')
+  await expectNoBlockingViolations(page)
+  await field.fill('bad term')
+  await field.press('Enter')
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await expectNoBlockingViolations(page)
+  await field.fill('none')
+  await field.press('Enter')
+  await expect(page.getByText('No role name starts with "none".')).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await expectFocusVisibleAndTargetSize(await tabTo(page, page.getByRole('button', { name: 'Clear search' })))
+  verifyRequests()
+})
+
+test('Temporary credentials role search field, results and messages are accessible (T019)', async ({ page }) => {
+  const verifyRequests = await mockControlApi(page)
+  const limits = { min_duration_seconds: 3600, max_duration_seconds: 43200, max_retirement_batch: 1000, retained_count_cap: 1000, default_page_size: 100, max_page_size: 200 } as const
+  const row: components['schemas']['AdminIamRole'] = { id: '00000000-0000-4000-8000-000000000001', role_id: 'AROA0000000000000001', account_id: '123456789012', role_path: '/', role_name: 'Reports', role_arn: 'arn:aws:iam::123456789012:role/Reports', resource_credential_id: '00000000-0000-4000-8000-000000000002', max_session_duration_seconds: 3600, enabled: true, lifecycle_revision: 0, trust_revision: 0, attachment_revision: 0, created_at: '2026-09-06T00:00:00Z', updated_at: '2026-09-06T00:00:00Z' }
+  await page.route(url => url.pathname === '/admin/ui/roles', route => {
+    const query = new URL(route.request().url()).searchParams
+    const items = query.get('role_name_prefix') === 'none' ? [] : [row]
+    return route.fulfill({ json: { items, next_after_id: null, limits } satisfies components['schemas']['AdminIamRolePage'] })
+  })
+  await page.goto('/admin/ui/temporary-credentials')
+  const field = page.getByLabel('Search roles by name')
+  await field.focus()
+  await expectFocusVisibleAndTargetSize(field)
+  await expectFocusVisibleAndTargetSize(await tabTo(page, page.getByRole('button', { name: 'Search', exact: true })))
+  await field.fill('rep')
+  await field.press('Enter')
+  await expect(page.getByText('Roles whose name starts with "rep"', { exact: true })).toBeVisible()
+  await expect(page.locator('.role-search [aria-live="polite"]')).toContainText('are listed')
+  await expectNoBlockingViolations(page)
+  await field.fill('bad term')
+  await field.press('Enter')
+  await expect(field).toHaveAttribute('aria-invalid', 'true')
+  await expectNoBlockingViolations(page)
+  await field.fill('none')
+  await field.press('Enter')
+  await expect(page.getByText('No role name starts with "none".')).toBeVisible()
+  await expectNoBlockingViolations(page)
+  await expectFocusVisibleAndTargetSize(await tabTo(page, page.getByRole('button', { name: 'Clear search' })))
+  verifyRequests()
+})
+
 test('bucket routing search field, results and messages are accessible (T020)', async ({ page }) => {
   const verifyRequests = await mockControlApi(page)
   await page.route(url => url.pathname === '/admin/ui/virtual-buckets', route => {

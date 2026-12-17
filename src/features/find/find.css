@@ -151,12 +151,14 @@
   margin: 0;
 }
 
-.mapping-search-scope {
+.mapping-search-scope,
+.role-search-scope {
   display: grid;
   gap: 2px;
   margin: 8px 0;
 }
 
-.mapping-search-scope p {
+.mapping-search-scope p,
+.role-search-scope p {
   margin: 0;
 }
