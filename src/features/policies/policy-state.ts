@@ -22,6 +22,8 @@ export const policyKeys = {
   managedDetail: (policyId: string) => ['control', 'policy-workspace', 'managed', 'detail', policyId] as const,
   identity: (credentialId: string, afterId: string | null) => ['control', 'policy-workspace', 'identity', credentialId, { afterId }] as const,
   bucketList: (kind: PolicyScope['kind'], afterKey: string | null) => ['control', 'policy-workspace', 'bucket', 'list', { kind, afterKey }] as const,
+  /** Bucket name search (T021): its own key with the committed term, so a term change is a different list and cursor space. */
+  bucketSearch: (kind: PolicyScope['kind'], term: string, afterKey: string | null) => ['control', 'policy-workspace', 'bucket', 'search', { kind, term, afterKey }] as const,
   bucketDetail: (scope: PolicyScope) => ['control', 'policy-workspace', 'bucket', scope.kind, scope.kind === 'direct' ? scope.bucket : scope.bucket_id] as const,
   preflight: ['control', 'policy-workspace', 'preflight'] as const,
   simulation: ['control', 'policy-workspace', 'simulation'] as const,
