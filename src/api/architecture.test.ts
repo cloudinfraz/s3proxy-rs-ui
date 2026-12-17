@@ -32,7 +32,8 @@ describe('API architecture boundary', () => {
     // US6 (#195): +1 invocation and +1 operation id, getAdminIdentityCleanupSummary on S3 identities.
     // T019 (#246): -1 invocation, the two listAdminRoles calls (IAM roles, Temporary credentials) became the one in use-role-list.ts.
     // T014 (#241): +2 invocations, the policy picker typeahead (listAdminPolicies, listRolePolicyOptions; both already invoked elsewhere).
-    expect(operationIds).toHaveLength(83)
+    // T016 (#243): +1 invocation, the identity picker typeahead (listIdentityProjectionPage; already invoked elsewhere).
+    expect(operationIds).toHaveLength(84)
     expect(new Set(operationIds).size).toBe(68)
     expect(unknown).toEqual([])
   })

@@ -10,6 +10,8 @@ import { ExactFinder, type ExactFinderControl } from '../find/exact-finder'
 import PolicyTypeahead from './PolicyTypeahead'
 import { PickerPager, PickerPagingText } from '../find/picker-paging'
 import IdentityFinder from '../identities/IdentityFinder'
+import IdentityTypeahead from '../identities/IdentityTypeahead'
+import { useFinderSync } from '../identities/use-finder-sync'
 import { IdentitySelectorPagination, useIdentitySelectorPage } from '../identities/identity-selector'
 import { completionGuard } from '../operations/state'
 import { findPolicyByName, isPolicyName, policyNameInputPattern, policyNameInvalidText, policyNameMaxLength, policyNameRule, policyNotFoundText } from './policy-lookup'
@@ -22,6 +24,7 @@ export default function IdentityPolicies() {
   const [credentialId, setCredentialId] = useState('')
   const identitySelector = useIdentitySelectorPage(null, true, credentialId)
   const identities = identitySelector.query
+  const identityFinder = useFinderSync()
   const [policyCursors, setPolicyCursors] = useState<Array<string | null>>([null])
   const policyCursor = policyCursors[policyCursors.length - 1]
   const policies = useQuery({ queryKey: policyKeys.managedList(policyCursor), queryFn: ({ signal }) => invokeOperation('listAdminPolicies', { parameters: { query: { limit: 100, after_id: policyCursor ?? undefined } }, signal }) })
@@ -112,8 +115,9 @@ export default function IdentityPolicies() {
   const reviewPolicyName = review ? 'name' in review.policy ? review.policy.name : review.policy.policy_name : ''
   const reviewPolicyRevision = review ? 'revision' in review.policy ? review.policy.revision : review.policy.policy_revision : 0
   return <section className="policy-section" aria-labelledby="identity-policy-title"><div className="section-heading"><div><h2 id="identity-policy-title">Identity attachments</h2><p>Attach managed policies by stable credential and policy ID. Changes affect the identity's current effective permissions.</p></div><RefreshButton pending={relationships.isFetching} refresh={() => { void relationships.refetch() }} /></div>
-    <label className="policy-selector">Identity<select value={credentialId} onChange={event => chooseIdentity(event.target.value)}><option value="">Select identity (this page)</option>{identitySelector.items.map(identity => <option key={identity.credential_id} value={identity.credential_id}>{identity.s3_access_key}</option>)}</select></label>
-    <IdentityFinder choose={identity => { identitySelector.retain(identity); chooseIdentity(identity.credential_id!) }} />
+    <label className="policy-selector">Identity<select value={credentialId} onChange={event => { identityFinder.drop(); chooseIdentity(event.target.value) }}><option value="">Select identity (this page)</option>{identitySelector.items.map(identity => <option key={identity.credential_id} value={identity.credential_id}>{identity.s3_access_key}</option>)}</select></label>
+    <IdentityTypeahead accessMode={null} selectedId={credentialId} onChoose={identity => { identityFinder.drop(); identitySelector.retain(identity); chooseIdentity(identity.credential_id!) }} />
+    <IdentityFinder key={identityFinder.epoch} controlRef={identityFinder.ref} choose={identity => { identitySelector.retain(identity); chooseIdentity(identity.credential_id!) }} />
     <IdentitySelectorPagination selector={identitySelector} pending={identities.isFetching || identitySelector.selectedQuery.isFetching} previous={() => { invalidatePreparation(); identitySelector.previous() }} next={() => { invalidatePreparation(); identitySelector.next() }} />
     {identities.isError && <ErrorBanner error={new Error('Identity metadata unavailable')} retry={() => { void identities.refetch() }} />}
     {credentialId && identitySelector.selectedQuery.isError && <ErrorBanner error={new Error('Selected identity metadata unavailable')} retry={() => { void identitySelector.selectedQuery.refetch() }} />}

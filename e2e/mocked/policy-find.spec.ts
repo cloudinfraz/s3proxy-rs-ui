@@ -367,9 +367,9 @@ test('T014 US5-4: typing in the identity-attach picker sends one prefixed reques
 test('T014 US5-7: a 400 is shown for the search, nothing is offered, and Escape clears it', async ({ page }) => {
   const { region, field } = await typeaheadFixture(page, { reject: true })
   await field.fill('smoke')
-  await expect(region.locator('.search-combobox-status')).toContainText('Search failed.')
+  await expect(region.locator('.policy-typeahead .search-combobox-status')).toContainText('Search failed.')
   await expect(region.getByRole('listbox')).toHaveCount(0)
   await field.press('Escape')
-  await expect(region.locator('.search-combobox-status')).toHaveText('')
+  await expect(region.locator('.policy-typeahead .search-combobox-status')).toHaveText('')
   await expect(field).toHaveValue('')
 })
