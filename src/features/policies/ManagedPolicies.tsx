@@ -45,7 +45,7 @@ export default function ManagedPolicies() {
   const { cursor } = cursors
   const client = useQueryClient()
   const [restarted, setRestarted] = useState<{ key: string } | null>(null)
-  const policies = useQuery({ queryKey: policyNameSearchDeclared && term !== '' ? policyKeys.searchList(term, filtered, cursor) : filtered ? policyKeys.unattachedList(cursor) : policyKeys.managedList(cursor), enabled: !termRejected, ...(searching === null ? {} : { retry: retrySearch }), queryFn: async ({ signal }) => {
+  const policies = useQuery({ queryKey: policyNameSearchDeclared && term !== '' ? policyKeys.searchList(term, filtered, cursor) : filtered ? policyKeys.unattachedList(cursor) : policyKeys.managedList(cursor), enabled: !termRejected, ...(searching === null ? {} : { retry: retrySearch, refetchOnWindowFocus: false, refetchOnReconnect: false }), queryFn: async ({ signal }) => {
     // An invalid term is never searched and never replaced by the unfiltered list (also not by Refresh or Retry).
     if (termRejected) throw new Error('Search term not sent')
     // The filtered view adds exactly one attachment_state and a search exactly one name_prefix; a rejection is that list's error, never an unfiltered fallback.

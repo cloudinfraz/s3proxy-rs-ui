@@ -31,8 +31,8 @@ export const controlQueries = {
    */
   identityPage: (afterId: string | null, accessMode: 'direct' | 'virtual' | null, mappingState: 'unmapped_virtual' | null = null, prefix: IdentityPrefix | null = null) => queryOptions({
     queryKey: controlKeys.identityPage(afterId, accessMode, mappingState, prefix),
-    // A rejected term (400) or a vanished cursor (409) answers the same again: no automatic second request for a search.
-    ...(prefix && { retry: (failures: number, error: Error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && failures < 1 }),
+    // A rejected term (400) or a vanished cursor (409) answers the same again: no automatic second request for a search, and no background one on focus or reconnect (009 FR-182).
+    ...(prefix && { refetchOnWindowFocus: false, refetchOnReconnect: false, retry: (failures: number, error: Error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && failures < 1 }),
     queryFn: async ({ signal }) => {
       const query = { limit: identityPageSize, after_id: afterId ?? undefined, access_mode: accessMode ?? undefined }
       const response = await invokeOperation('listIdentityProjectionPage', { parameters: { query: { ...query, ...(mappingState && { mapping_state: mappingState }), ...(prefix && { [prefix.param]: prefix.term }) } }, signal })

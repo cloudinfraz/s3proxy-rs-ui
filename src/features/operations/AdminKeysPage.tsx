@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2, Power } from 'lucide-react'
 import { ApiError, isIndeterminateMutationError } from '../../api/client'
+import { isStaleCsrf, STALE_CSRF_MESSAGE } from '../../api/stale-csrf'
 import { controlQueries, type Schema } from '../../api/control'
 import { invokeOperation } from '../../api/operations'
 import { invalidateControl } from '../../api/query-keys'
@@ -55,7 +56,7 @@ export default function AdminKeysPage() {
         setCreationIndeterminate(true)
         setError(new Error('Admin key creation may have completed, but the one-time key was not received. Refresh the key list; if this name exists, delete it before creating a replacement.'))
         void invalidateControl(client)
-      } else if (guard.current.current(request)) setError(new Error(cause instanceof ApiError ? `Admin key creation failed (HTTP ${cause.status})` : 'Admin key creation failed'))
+      } else if (guard.current.current(request)) setError(new Error(isStaleCsrf(cause) ? STALE_CSRF_MESSAGE : cause instanceof ApiError ? `Admin key creation failed (HTTP ${cause.status})` : 'Admin key creation failed'))
     } finally {
       if (guard.current.current(request)) setPending(false)
     }
@@ -72,7 +73,7 @@ export default function AdminKeysPage() {
       void invalidateControl(client)
       if (guard.current.current(request)) dismiss()
     } catch (cause) {
-      if (guard.current.current(request)) setError(new Error(cause instanceof ApiError ? `Admin key update failed (HTTP ${cause.status})` : 'Admin key update failed'))
+      if (guard.current.current(request)) setError(new Error(isStaleCsrf(cause) ? STALE_CSRF_MESSAGE : cause instanceof ApiError ? `Admin key update failed (HTTP ${cause.status})` : 'Admin key update failed'))
     } finally {
       if (guard.current.current(request)) setPending(false)
     }
