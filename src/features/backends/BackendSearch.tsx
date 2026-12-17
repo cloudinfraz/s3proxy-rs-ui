@@ -31,6 +31,6 @@ export default function BackendSearch({ selector, choose, usable = option => opt
       status={status} note={current && searching !== null && more ? backendSearchMoreNote(searching) : undefined} />
     <button type="button" className="backend-search-clear" disabled={search.input === ''} onClick={search.clear}><X size={16} aria-hidden="true" />Clear backend search</button>
     <p className={rejected ? 'exact-finder-rule invalid' : 'exact-finder-rule'}>{backendSearchRule}</p>
-    {searching !== null && query.isError && <ErrorBanner error={query.error} retry={() => { void query.refetch() }} />}
+    {current && searching !== null && query.isError && <ErrorBanner error={query.error} retry={() => { void query.refetch() }} />}
   </div>
 }

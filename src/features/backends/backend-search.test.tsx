@@ -15,7 +15,7 @@ import { backendId, backendOption } from './backend-find.fixtures'
 configure({ asyncUtilTimeout: 5000 })
 vi.mock('../../api/operations', () => ({ invokeOperation: vi.fn() }))
 vi.mock('../../components/control', () => ({
-  ErrorBanner: ({ error }: { error: Error }) => <div role="alert">{error.message}</div>,
+  ErrorBanner: ({ error, retry }: { error: Error; retry?: () => void }) => <div role="alert">{error.message}{retry && <button onClick={retry}>Retry</button>}</div>,
   Modal: ({ title, children }: { title: string; children: ReactNode }) => <section role="dialog" aria-label={title}>{children}</section>,
   DestructiveDialog: ({ children }: { children: ReactNode }) => <section>{children}</section>,
   RefreshButton: () => null,
@@ -271,5 +271,27 @@ describe('backend picker typeahead (009 US6-1)', () => {
     await idle(50)
     expect(screen.getByRole('listbox').textContent).toBe('beta-1 / account4')
     expect(status()).toContain('"beta"')
+  })
+
+  it('a 400 of the old term is hidden with its Retry once the typed text differs; Retry of the same term still re-sends that term only', async () => {
+    failure = query => query.name_prefix === 'alpha' ? new ApiError(400, 'The request is invalid. Review the entered values and try again.') : undefined
+    mount()
+    await screen.findByRole('option', { name: 'alpha-1' })
+    type('alpha')
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    expect((await screen.findByRole('alert')).textContent).toContain('The request is invalid')
+    const before = lists().length
+    fireEvent.click(screen.getByRole('button', { name: /Retry/ }))
+    await waitFor(() => expect(lists()).toHaveLength(before + 1))
+    expect(lists().at(-1)).toEqual({ limit: 100, name_prefix: 'alpha' })
+    type('beta')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull()
+    await idle(50)
+    expect(lists().filter(query => query.name_prefix === 'alpha')).toHaveLength(2)
+    fireEvent.keyDown(field(), { key: 'Enter' })
+    await screen.findByRole('option', { name: 'beta-1 / account4' })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(lists().at(-1)).toEqual({ limit: 100, name_prefix: 'beta' })
   })
 })
