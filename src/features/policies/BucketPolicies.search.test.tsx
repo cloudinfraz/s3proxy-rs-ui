@@ -290,6 +290,31 @@ describe('no result, errors, late results', () => {
   })
 })
 
+describe('FR-182: no automatic list request while a search is active', () => {
+  const focusBack = () => { window.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('online')) }
+  it('a tab focus or reconnect sends no extra list request with a term; explicit Refresh still does', async () => {
+    install()
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0, refetchOnWindowFocus: 'always' } } })}><BucketPolicies /></QueryClientProvider>)
+    await screen.findByText(row('alpha-bucket'))
+    type('smoke'); enter()
+    await listed()
+    const before = lists().length
+    focusBack()
+    await wait(200)
+    expect(lists()).toHaveLength(before)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(lists()).toHaveLength(before + 1))
+    expect(lists().at(-1)).toStrictEqual({ limit: 100, scope_kind: 'direct', bucket_prefix: 'smoke' })
+  })
+  it('without a term the focus refresh of the ordinary list is kept', async () => {
+    install()
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0, refetchOnWindowFocus: 'always' } } })}><BucketPolicies /></QueryClientProvider>)
+    await screen.findByText(row('alpha-bucket'))
+    focusBack()
+    await waitFor(() => expect(lists().length).toBeGreaterThan(1))
+  })
+})
+
 describe('exact finder (T006) stays', () => {
   it('is present with an empty term and with a term in the Direct scope', async () => {
     install(); renderPage()

@@ -31,7 +31,7 @@ export default function BucketPolicies() {
   const searching = searchable ? term : null
   const cursors = useCursorHistory({ resetKey: `${kind}|${bucketPolicySearchDeclared ? term : ''}` })
   const cursor = cursors.cursor
-  const list = useQuery({ queryKey: searching !== null ? policyKeys.bucketSearch(kind, searching, cursor) : policyKeys.bucketList(kind, cursor), ...(termRejected ? { enabled: false } : {}), ...(searching === null ? {} : { retry: retryBucketSearch }), queryFn: ({ signal }) => {
+  const list = useQuery({ queryKey: searching !== null ? policyKeys.bucketSearch(kind, searching, cursor) : policyKeys.bucketList(kind, cursor), ...(termRejected ? { enabled: false } : {}), ...(searching === null ? {} : { retry: retryBucketSearch, refetchOnWindowFocus: false, refetchOnReconnect: false }), queryFn: ({ signal }) => {
     // An invalid term is never searched and never replaced by the ordinary list (also not by Refresh or Retry).
     if (termRejected) throw new Error('Search term not sent')
     return invokeOperation('listAdminBucketPolicies', { parameters: { query: { limit: 100, scope_kind: kind, after_key: cursor ?? undefined, ...(searching !== null ? { bucket_prefix: searching } : {}) } }, signal })
