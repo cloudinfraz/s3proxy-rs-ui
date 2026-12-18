@@ -190,12 +190,12 @@ test.describe('a focused role search field stays visible when the content above 
     const field = page.getByLabel('Search roles by name')
     await field.focus()
     await expectFocusedFieldVisible(field)
-    await page.evaluate(() => window.scrollTo(0, 0))
-    const away = await page.evaluate(() => window.scrollY)
-    expect(await field.evaluate(element => element.getBoundingClientRect().top > window.innerHeight - 24)).toBe(true)
     const requests = fixture.observed.length
     const release = fixture.holdRequests()
-    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    // Scroll and trigger the refresh in the same task: the page has not even seen the scroll event when the request starts.
+    await page.evaluate(() => { window.scrollTo(0, 0); window.dispatchEvent(new Event('visibilitychange')) })
+    const away = await page.evaluate(() => window.scrollY)
+    expect(await field.evaluate(element => element.getBoundingClientRect().top > window.innerHeight - 24)).toBe(true)
     await expect.poll(() => fixture.observed.length).toBeGreaterThan(requests)
     await page.waitForTimeout(300)
     expect(await page.evaluate(() => window.scrollY), 'the request start must not move the page').toBe(away)

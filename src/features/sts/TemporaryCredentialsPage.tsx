@@ -44,46 +44,51 @@ function pageFocus() {
   return focused instanceof HTMLElement && focused.closest('.page') ? focused : null
 }
 
-/** Returns whether it scrolled the page. */
-function restoreFocusView(wasInteractable: boolean) {
+type FocusView = { interactable: boolean; scrollY: number }
+
+function measureFocusView(view: FocusView) {
   const focused = pageFocus()
-  if (focused === null || !wasInteractable || focusInteractable(focused)) return false
+  view.interactable = focused !== null && focusInteractable(focused)
+  view.scrollY = window.scrollY
+}
+
+function restoreFocusView(view: FocusView) {
+  // A scroll that the last measurement has not seen yet (its event is delivered a frame later) is the user's, never ours: re-measure.
+  if (window.scrollY !== view.scrollY) return measureFocusView(view)
+  const focused = pageFocus()
+  if (focused === null || !view.interactable || focusInteractable(focused)) return
   const rect = focused.getBoundingClientRect()
   const topBar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
   const delta = rect.bottom > window.innerHeight ? rect.bottom - window.innerHeight + focusMargin : rect.top - topBar - focusMargin
-  const before = window.scrollY
   window.scrollBy({ top: delta, behavior: 'instant' })
-  return window.scrollY !== before
+  view.scrollY = window.scrollY
 }
 
 /**
  * Content that arrives or changes above a focused control (late capabilities, an error banner) pushes it down without any scroll,
  * which can leave it outside the viewport or under the top bar (WCAG 2.4.11). The DOM order and the announced status stay untouched.
- * The page is only corrected when the control was interactable at the last scroll, resize or focus and a layout change took that away:
- * a user who scrolled away on purpose, or a background refresh that changed nothing, never moves the page.
+ * The page is only corrected when the control was interactable at the last known scroll position, resize or focus and a layout change
+ * took that away: a user who scrolled away on purpose, or a background refresh that changed nothing, never moves the page.
  */
 function useKeepFocusVisible(...changes: unknown[]) {
-  const wasInteractable = useRef(false)
-  const ownScroll = useRef(false)
-  const restoreRef = useRef(() => {})
+  const view = useRef<FocusView>({ interactable: false, scrollY: 0 })
   useEffect(() => {
-    // The scroll event of our own correction is delivered late, possibly after another layout change: it must not re-measure.
-    const measureScroll = () => { if (ownScroll.current) ownScroll.current = false; else measure() }
-    const restore = () => { if (restoreFocusView(wasInteractable.current)) ownScroll.current = true }
-    restoreRef.current = restore
-    const measure = () => { const focused = pageFocus(); wasInteractable.current = focused !== null && focusInteractable(focused) }
+    const current = view.current
+    const measure = () => { measureFocusView(current) }
+    // The scroll event of our own correction (scrollY already recorded) must not re-measure after a later layout change.
+    const measureScroll = () => { if (window.scrollY !== current.scrollY) measure() }
     measure()
     window.addEventListener('scroll', measureScroll, { passive: true })
     window.addEventListener('resize', measure)
     document.addEventListener('focusin', measure)
     // Layout that settles after the render (wrapped text, late rows) changes the page size without any state change here.
     const page = document.querySelector('.page')
-    const observer = page && typeof ResizeObserver === 'function' ? new ResizeObserver(restore) : null
+    const observer = page && typeof ResizeObserver === 'function' ? new ResizeObserver(() => { restoreFocusView(current) }) : null
     if (page) observer?.observe(page)
     return () => { window.removeEventListener('scroll', measureScroll); window.removeEventListener('resize', measure); document.removeEventListener('focusin', measure); observer?.disconnect() }
   }, [])
   // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run exactly when the content above the control changed
-  useLayoutEffect(() => { restoreRef.current() }, changes)
+  useLayoutEffect(() => { restoreFocusView(view.current) }, changes)
 }
 
 export default function TemporaryCredentialsPage() {
