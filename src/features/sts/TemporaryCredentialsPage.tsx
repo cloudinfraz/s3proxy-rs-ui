@@ -34,7 +34,8 @@ const focusMargin = 8
 function focusInteractable(focused: HTMLElement) {
   const rect = focused.getBoundingClientRect()
   const topBar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
-  const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+  // jsdom has no hit testing; a browser always does.
+  const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : focused
   return rect.top >= topBar && rect.bottom <= window.innerHeight && hit !== null && focused.contains(hit)
 }
 
@@ -77,7 +78,7 @@ function useKeepFocusVisible(...changes: unknown[]) {
     document.addEventListener('focusin', measure)
     // Layout that settles after the render (wrapped text, late rows) changes the page size without any state change here.
     const page = document.querySelector('.page')
-    const observer = page ? new ResizeObserver(restore) : null
+    const observer = page && typeof ResizeObserver === 'function' ? new ResizeObserver(restore) : null
     if (page) observer?.observe(page)
     return () => { window.removeEventListener('scroll', measureScroll); window.removeEventListener('resize', measure); document.removeEventListener('focusin', measure); observer?.disconnect() }
   }, [])
