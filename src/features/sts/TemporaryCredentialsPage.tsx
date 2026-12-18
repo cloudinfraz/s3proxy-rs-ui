@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronLeft, ChevronRight, Clipboard, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router'
@@ -28,11 +28,75 @@ function CopyBlock({ id, label, value }: { id: string; label: string; value: str
   return <div className="sts-code-block"><div className="sts-code-heading"><span>{label}</span><button className="icon-button" type="button" title={`Copy ${label}`} aria-label={`Copy ${label}`} onClick={() => { void copy() }}>{copied === id ? <Check size={16} /> : <Clipboard size={16} />}</button></div><pre><code>{value}</code></pre><span className="visually-hidden" role="status">{copied === id ? `${label} copied` : error ? `${label} could not be copied` : ''}</span></div>
 }
 
+const focusMargin = 8
+
+/** Whether the focused control is inside the viewport, below the sticky top bar, and its center is not covered (WCAG 2.4.11). */
+function focusInteractable(focused: HTMLElement) {
+  const rect = focused.getBoundingClientRect()
+  const topBar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
+  // jsdom has no hit testing; a browser always does.
+  const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : focused
+  return rect.top >= topBar && rect.bottom <= window.innerHeight && hit !== null && focused.contains(hit)
+}
+
+function pageFocus() {
+  const focused = document.activeElement
+  return focused instanceof HTMLElement && focused.closest('.page') ? focused : null
+}
+
+type FocusView = { interactable: boolean; scrollY: number }
+
+function measureFocusView(view: FocusView) {
+  const focused = pageFocus()
+  view.interactable = focused !== null && focusInteractable(focused)
+  view.scrollY = window.scrollY
+}
+
+function restoreFocusView(view: FocusView) {
+  // A scroll that the last measurement has not seen yet (its event is delivered a frame later) is the user's, never ours: re-measure.
+  if (window.scrollY !== view.scrollY) return measureFocusView(view)
+  const focused = pageFocus()
+  if (focused === null || !view.interactable || focusInteractable(focused)) return
+  const rect = focused.getBoundingClientRect()
+  const topBar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
+  const delta = rect.bottom > window.innerHeight ? rect.bottom - window.innerHeight + focusMargin : rect.top - topBar - focusMargin
+  window.scrollBy({ top: delta, behavior: 'instant' })
+  view.scrollY = window.scrollY
+}
+
+/**
+ * Content that arrives or changes above a focused control (late capabilities, an error banner) pushes it down without any scroll,
+ * which can leave it outside the viewport or under the top bar (WCAG 2.4.11). The DOM order and the announced status stay untouched.
+ * The page is only corrected when the control was interactable at the last known scroll position, resize or focus and a layout change
+ * took that away: a user who scrolled away on purpose, or a background refresh that changed nothing, never moves the page.
+ */
+function useKeepFocusVisible(...changes: unknown[]) {
+  const view = useRef<FocusView>({ interactable: false, scrollY: 0 })
+  useEffect(() => {
+    const current = view.current
+    const measure = () => { measureFocusView(current) }
+    // The scroll event of our own correction (scrollY already recorded) must not re-measure after a later layout change.
+    const measureScroll = () => { if (window.scrollY !== current.scrollY) measure() }
+    measure()
+    window.addEventListener('scroll', measureScroll, { passive: true })
+    window.addEventListener('resize', measure)
+    document.addEventListener('focusin', measure)
+    // Layout that settles after the render (wrapped text, late rows) changes the page size without any state change here.
+    const page = document.querySelector('.page')
+    const observer = page && typeof ResizeObserver === 'function' ? new ResizeObserver(() => { restoreFocusView(current) }) : null
+    if (page) observer?.observe(page)
+    return () => { window.removeEventListener('scroll', measureScroll); window.removeEventListener('resize', measure); document.removeEventListener('focusin', measure); observer?.disconnect() }
+  }, [])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run exactly when the content above the control changed
+  useLayoutEffect(() => { restoreFocusView(view.current) }, changes)
+}
+
 export default function TemporaryCredentialsPage() {
   const { roles, cursors, committed: search, searching, termRejected, nextCursor, status, refetch, forgetRestart } = useRoleList({ list: 'sts-page', search: 'sts-search', requireLimits: false })
   const capabilities = useQuery(controlQueries.capabilities)
   const currentCapabilities = capabilities.isError ? null : capabilities.data
   const state = currentCapabilities ? deriveStsReadiness(currentCapabilities) : null
+  useKeepFocusVisible(capabilities.status, capabilities.isFetching, roles.isError)
   const examples = currentCapabilities ? guidanceExamples(currentCapabilities) : null
 
   return <Page title="Temporary credentials" subtitle="AssumeRole readiness, client endpoints, and role session boundaries" action={<RefreshButton pending={capabilities.isFetching || roles.isFetching} refresh={() => { void capabilities.refetch(); refetch() }} />}>
