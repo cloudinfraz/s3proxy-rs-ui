@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronLeft, ChevronRight, Clipboard, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router'
@@ -28,19 +28,61 @@ function CopyBlock({ id, label, value }: { id: string; label: string; value: str
   return <div className="sts-code-block"><div className="sts-code-heading"><span>{label}</span><button className="icon-button" type="button" title={`Copy ${label}`} aria-label={`Copy ${label}`} onClick={() => { void copy() }}>{copied === id ? <Check size={16} /> : <Clipboard size={16} />}</button></div><pre><code>{value}</code></pre><span className="visually-hidden" role="status">{copied === id ? `${label} copied` : error ? `${label} could not be copied` : ''}</span></div>
 }
 
+const focusMargin = 8
+
+/** Whether the focused control is inside the viewport, below the sticky top bar, and its center is not covered (WCAG 2.4.11). */
+function focusInteractable(focused: HTMLElement) {
+  const rect = focused.getBoundingClientRect()
+  const topBar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
+  const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+  return rect.top >= topBar && rect.bottom <= window.innerHeight && hit !== null && focused.contains(hit)
+}
+
+function pageFocus() {
+  const focused = document.activeElement
+  return focused instanceof HTMLElement && focused.closest('.page') ? focused : null
+}
+
+/** Returns whether it scrolled the page. */
+function restoreFocusView(wasInteractable: boolean) {
+  const focused = pageFocus()
+  if (focused === null || !wasInteractable || focusInteractable(focused)) return false
+  const rect = focused.getBoundingClientRect()
+  const topBar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
+  const delta = rect.bottom > window.innerHeight ? rect.bottom - window.innerHeight + focusMargin : rect.top - topBar - focusMargin
+  const before = window.scrollY
+  window.scrollBy({ top: delta, behavior: 'instant' })
+  return window.scrollY !== before
+}
+
 /**
  * Content that arrives or changes above a focused control (late capabilities, an error banner) pushes it down without any scroll,
- * which can leave the focused control outside the viewport (WCAG 2.4.11). The DOM order and the announced status stay untouched;
- * the focused control is scrolled back with the smallest movement only when a change left it out of view.
+ * which can leave it outside the viewport or under the top bar (WCAG 2.4.11). The DOM order and the announced status stay untouched.
+ * The page is only corrected when the control was interactable at the last scroll, resize or focus and a layout change took that away:
+ * a user who scrolled away on purpose, or a background refresh that changed nothing, never moves the page.
  */
 function useKeepFocusVisible(...changes: unknown[]) {
-  useLayoutEffect(() => {
-    const focused = document.activeElement
-    if (!(focused instanceof HTMLElement) || !focused.closest('.page')) return
-    const rect = focused.getBoundingClientRect()
-    if (rect.top < 0 || rect.bottom > window.innerHeight) focused.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run exactly when the content above the control changed
-  }, changes)
+  const wasInteractable = useRef(false)
+  const ownScroll = useRef(false)
+  const restoreRef = useRef(() => {})
+  useEffect(() => {
+    // The scroll event of our own correction is delivered late, possibly after another layout change: it must not re-measure.
+    const measureScroll = () => { if (ownScroll.current) ownScroll.current = false; else measure() }
+    const restore = () => { if (restoreFocusView(wasInteractable.current)) ownScroll.current = true }
+    restoreRef.current = restore
+    const measure = () => { const focused = pageFocus(); wasInteractable.current = focused !== null && focusInteractable(focused) }
+    measure()
+    window.addEventListener('scroll', measureScroll, { passive: true })
+    window.addEventListener('resize', measure)
+    document.addEventListener('focusin', measure)
+    // Layout that settles after the render (wrapped text, late rows) changes the page size without any state change here.
+    const page = document.querySelector('.page')
+    const observer = page ? new ResizeObserver(restore) : null
+    if (page) observer?.observe(page)
+    return () => { window.removeEventListener('scroll', measureScroll); window.removeEventListener('resize', measure); document.removeEventListener('focusin', measure); observer?.disconnect() }
+  }, [])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run exactly when the content above the control changed
+  useLayoutEffect(() => { restoreRef.current() }, changes)
 }
 
 export default function TemporaryCredentialsPage() {
