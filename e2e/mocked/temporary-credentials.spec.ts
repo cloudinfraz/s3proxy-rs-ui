@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { components } from '../../src/api/schema'
 import { capabilities as baseCapabilities, mockControlApi } from './control-fixtures'
 
@@ -145,6 +145,106 @@ test('UI074-03 does not collect, persist, request, or render credential values',
   await expect.poll(() => [...fixture.observed].sort()).toEqual(['GET /admin/capabilities', 'GET /admin/ui/roles?limit=100'])
   await expect(page.getByRole('button', { name: /Copy AWS/ })).toHaveCount(3)
   fixture.verify()
+})
+
+const longEndpoints = {
+  sts_enabled: true, iam_assume_role_enabled: true, iam_account_configured: true, assume_role_ready: true,
+  public_sts_endpoint: `https://${'control-plane-with-a-long-host-name.'.repeat(4)}example.test/${'sts-issuance/'.repeat(8)}`,
+  public_s3_endpoint: `https://${'data-plane-with-a-long-host-name.'.repeat(4)}example.test/${'s3-data/'.repeat(10)}`,
+} satisfies Partial<Capabilities>
+
+/** The focus-visible assertions of the accessibility suite (WCAG 2.4.11): focused, inside the viewport, and not covered. */
+async function expectFocusedFieldVisible(field: Locator) {
+  await expect(field).toBeFocused()
+  await expect.poll(() => field.evaluate(element => {
+    const rect = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    const topbar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
+    return rect.top >= topbar && rect.bottom <= window.innerHeight && hit !== null && (hit === element || element.contains(hit))
+  }), { timeout: 3000 }).toBe(true)
+}
+
+test.describe('a focused role search field stays visible when the content above it changes', () => {
+  test.use({ viewport: { width: 1280, height: 850 } })
+
+  test('when long runtime capabilities arrive late', async ({ page }) => {
+    const fixture = await temporaryCredentialsFixture(page)
+    fixture.setCapabilities(longEndpoints)
+    const release = fixture.holdRequests()
+    await page.goto('/admin/ui/temporary-credentials')
+    await expect(page.getByText('Loading runtime capabilities...')).toBeVisible()
+    const field = page.getByLabel('Search roles by name')
+    await field.focus()
+    await expectFocusedFieldVisible(field)
+    release()
+    await expect(page.getByRole('region', { name: 'Client endpoints' })).toBeVisible()
+    await expectFocusedFieldVisible(field)
+    fixture.verify()
+  })
+
+  test('a background refresh leaves a page the user scrolled away from the field alone', async ({ page }) => {
+    const fixture = await temporaryCredentialsFixture(page)
+    fixture.setCapabilities(longEndpoints)
+    await page.goto('/admin/ui/temporary-credentials')
+    await expect(page.getByRole('region', { name: 'Client endpoints' })).toBeVisible()
+    const field = page.getByLabel('Search roles by name')
+    await field.focus()
+    await expectFocusedFieldVisible(field)
+    const requests = fixture.observed.length
+    const release = fixture.holdRequests()
+    // Scroll and trigger the refresh in the same task: the page has not even seen the scroll event when the request starts.
+    await page.evaluate(() => { window.scrollTo(0, 0); window.dispatchEvent(new Event('visibilitychange')) })
+    const away = await page.evaluate(() => window.scrollY)
+    expect(await field.evaluate(element => element.getBoundingClientRect().top > window.innerHeight - 24)).toBe(true)
+    await expect.poll(() => fixture.observed.length).toBeGreaterThan(requests)
+    await page.waitForTimeout(300)
+    expect(await page.evaluate(() => window.scrollY), 'the request start must not move the page').toBe(away)
+    release()
+    await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled()
+    await page.waitForTimeout(300)
+    expect(await page.evaluate(() => window.scrollY), 'the completion must not move the page').toBe(away)
+    await expect(field).toBeFocused()
+    fixture.verify()
+  })
+
+  test('when a refresh of loaded capabilities fails and then recovers', async ({ page }) => {
+    const fixture = await temporaryCredentialsFixture(page)
+    fixture.setCapabilities(longEndpoints)
+    await page.goto('/admin/ui/temporary-credentials')
+    await expect(page.getByRole('region', { name: 'Client endpoints' })).toBeVisible()
+    const field = page.getByLabel('Search roles by name')
+    await field.focus()
+    await expectFocusedFieldVisible(field)
+    fixture.failures.capabilities = true
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await field.focus()
+    await expectFocusedFieldVisible(field)
+    fixture.failures.capabilities = false
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'Client endpoints' })).toBeVisible()
+    await field.focus()
+    await expectFocusedFieldVisible(field)
+    fixture.verify()
+  })
+})
+
+test.describe('on a real mobile size', () => {
+  test.use({ viewport: { width: 412, height: 839 } })
+
+  test('a focused role search field is inside the viewport and hittable after long late capabilities', async ({ page }) => {
+    const fixture = await temporaryCredentialsFixture(page)
+    fixture.setCapabilities(longEndpoints)
+    const release = fixture.holdRequests()
+    await page.goto('/admin/ui/temporary-credentials')
+    await expect(page.getByText('Loading runtime capabilities...')).toBeVisible()
+    const field = page.getByLabel('Search roles by name')
+    await field.focus()
+    release()
+    await expect(page.getByRole('region', { name: 'Client endpoints' })).toBeVisible()
+    await expectFocusedFieldVisible(field)
+    fixture.verify()
+  })
 })
 
 test('UI074-01 exposes loading, request failures, and explicit recovery', async ({ page }) => {
